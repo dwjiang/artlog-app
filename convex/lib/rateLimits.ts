@@ -5,7 +5,6 @@ import { components } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx } from "../_generated/server";
 
-// Centralize rate-limit tuning here so callers share the same limits.
 const limits = {
   friendRequest: { kind: "fixed window", rate: 20, period: HOUR },
   relationshipChange: { kind: "fixed window", rate: 60, period: MINUTE },
@@ -29,11 +28,11 @@ const limits = {
   narration: { kind: "fixed window", rate: 60, period: HOUR },
   narrationDaily: { kind: "fixed window", rate: 1000, period: DAY },
   docent: { kind: "fixed window", rate: 60, period: HOUR },
-  rightNow: { kind: "fixed window", rate: 60, period: HOUR },
   wantToSee: { kind: "fixed window", rate: 60, period: MINUTE },
   correctFact: { kind: "fixed window", rate: 5, period: DAY },
   appFeedback: { kind: "fixed window", rate: 10, period: DAY },
-  sync: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 10 },
+  // Capacity covers a new phone pulling about 1,000 saves in one go; the rate bounds a device that keeps calling.
+  sync: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 60 },
   photoUpload: { kind: "token bucket", rate: 60, period: MINUTE, capacity: 20 },
   // Separate from `sync` so a backlog of saved scans cannot starve journal and album sync; capacity covers one client batch.
   recognitionUpload: { kind: "token bucket", rate: 30, period: MINUTE, capacity: 20 },

@@ -2,31 +2,23 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { CatalogArtworkScreen } from "./catalog-artwork-screen";
+import { mockCatalog, resetCatalog } from "./catalog-ready-mock";
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
 const mockResearch = jest.fn();
-let mockOffline = false;
-let mockDeviceError: Error | undefined;
-const mockRetryDevice = jest.fn();
 let mockArtwork: unknown;
 let mockEnrichment: unknown;
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, back: mockBack }) }));
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
 jest.mock("@/lib/ui/toast", () => ({ showErrorToast: jest.fn() }));
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => mockResearch }));
 jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({ useCachedNarrationDuration: () => undefined }));
-jest.mock("@/lib/catalog/use-catalog-ready", () => ({
-  useCatalogReady: () => ({
-    ready: !mockDeviceError,
-    offline: mockOffline,
-    error: mockDeviceError,
-    retry: mockRetryDevice,
-    scope: "catalog",
-  }),
-}));
+jest.mock("@/lib/catalog/use-catalog-ready", () => jest.requireActual("@/components/catalog/catalog-ready-mock"));
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment }));
+jest.mock("@/lib/use-server-unreachable", () => ({ useServerUnreachable: () => false }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (_query: never, args: unknown) =>
     args === "skip"
@@ -63,9 +55,7 @@ beforeEach(() => {
   mockPush.mockClear();
   mockBack.mockClear();
   mockResearch.mockReset().mockResolvedValue(true);
-  mockOffline = false;
-  mockDeviceError = undefined;
-  mockRetryDevice.mockClear();
+  resetCatalog();
   mockArtwork = wheat;
   mockEnrichment = told;
 });
@@ -150,13 +140,8 @@ it("offers Try again when a run ends without its story, and researches again fro
 it.each(["before", "after"])(
   "finishes loading when an empty run completes %s the research response, without a writing update",
   async (order) => {
-    let resolveResearch!: (started: boolean) => void;
-    mockResearch.mockImplementationOnce(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveResearch = resolve;
-        }),
-    );
+    const { promise, resolve: resolveResearch } = Promise.withResolvers<boolean>();
+    mockResearch.mockReturnValueOnce(promise);
     mockEnrichment = { ...told, docent: undefined, factSheet: undefined, narrationFacts: undefined };
     const view = await render(<CatalogArtworkScreen artworkId={artworkId} />);
     if (order === "after") await act(async () => resolveResearch(true));
@@ -186,7 +171,7 @@ it("says when a work has no public-domain picture or is no longer in the catalog
 });
 
 it("keeps a loaded answer through a dropped connection and says the phone is offline only before one arrives", async () => {
-  mockOffline = true;
+  mockCatalog.offline = true;
   const view = await render(<CatalogArtworkScreen artworkId={artworkId} />);
   expect(screen.getByLabelText("Stacks of Wheat (End of Summer) by Claude Monet")).toBeOnTheScreen();
   expect(screen.queryByText("You’re offline.")).toBeNull();
@@ -199,9 +184,9 @@ it("keeps a loaded answer through a dropped connection and says the phone is off
 });
 
 it("offers Try again when the device check fails, and checks the device again from it", async () => {
-  mockDeviceError = new Error("device_banned");
+  mockCatalog.error = new Error("device_banned");
   await render(<CatalogArtworkScreen artworkId={artworkId} />);
   expect(screen.getByText("Couldn’t load this artwork.")).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-  expect(mockRetryDevice).toHaveBeenCalledTimes(1);
+  expect(mockCatalog.retry).toHaveBeenCalledTimes(1);
 });

@@ -10,7 +10,8 @@ into `main`, even in workspaces whose checkout predates them.
 Archiving deletes a workspace's gitignored `.env.local`, and restoring it reruns
 setup but not Conductor's Files to copy. `setup-workspace.sh` copies the
 repository root's `.env.local` into local workspaces that lack one before
-`npm ci` runs.
+`npm ci` runs. It also installs the packages in `www/`, which `npm run lint`
+needs.
 
 ## Archive cleanup
 

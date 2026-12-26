@@ -4,8 +4,7 @@ At launch, `appCompatibility:check` checks the iOS build minimum and support
 for the app's bundled recognition model before navigation and sync start.
 Either requirement blocks the whole app, including the saved collection and
 deep links. Deploy this query before distributing a build that calls it.
-Older clients and the deploy check still use `appCompatibility:get` for the
-build minimum.
+Older clients still use `appCompatibility:get` for the build minimum.
 
 The newest row of `minimumIosBuilds` sets the minimum. No row means no minimum.
 Use increasing native build numbers across releases. Numeric dotted builds
@@ -53,6 +52,44 @@ The update button opens Artlog's App Store listing by default. Set
 `EXPO_PUBLIC_APP_STORE_URL` at build time to override the destination, for example
 `itms-beta://` for TestFlight. A failed link leaves the update action available
 for retry.
+
+## Switch off an app feature
+
+`APP_FEATURES_OFF` on the Convex deployment turns features off for everyone
+without an app release. `appCompatibility:check` returns its comma-separated
+names, so an open app follows a change within seconds and a closed app at its
+next online launch. Something already running, such as a playing guide, is not
+stopped.
+
+| Name             | While it is off                                                      |
+| ---------------- | -------------------------------------------------------------------- |
+| `guideStreaming` | A finished audio guide plays once its whole file has been downloaded |
+| `modelLoadAhead` | The recognition model loads with the first scan, not while aiming    |
+
+Switch a feature off on production, and everything back on. Neither command
+needs a deploy, and both require explicit authorization:
+
+```sh
+npx convex env set APP_FEATURES_OFF guideStreaming --prod --env-file .context/production-target.env
+npx convex env remove APP_FEATURES_OFF --prod --env-file .context/production-target.env
+```
+
+`env set` replaces the whole list, so name every feature that has to stay off,
+as in `guideStreaming,modelLoadAhead`. Apps ignore a name they do not know,
+including a misspelled one, and the list still shows it. Compare what they
+receive under `off` letter by letter with the table:
+
+```sh
+npx convex run appCompatibility:check '{"modelVersion": ""}' --prod --env-file .context/production-target.env
+```
+
+A name covers every app version, so switching a repaired feature back on also
+turns it on in the faulty version. Give the repaired one a new name, or raise the
+minimum build first.
+
+The names live in `src/lib/feature-switch.ts`. A feature is also off while the
+app has no list from the server or its last saved answer. A missing or invalid
+list never affects the required update.
 
 ## Breaking backend changes
 

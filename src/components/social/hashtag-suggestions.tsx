@@ -8,7 +8,6 @@ import { TagRow } from "./tag-row";
 
 const SHOWN = 5;
 
-/** Tags already in use that start with the one being typed, busiest first; nothing while no tag is being typed. */
 type Props = {
   query?: string;
   disabled: boolean;

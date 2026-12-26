@@ -10,10 +10,9 @@ it("regenerates a stored crop with the current embedding and ORB extractor", asy
   const descriptors = new ArrayBuffer(32);
   const keypoints = new ArrayBuffer(16);
   const embedder = {
-    modelVersion: "current",
     embed: jest.fn().mockResolvedValue(embedding),
   };
-  jest.mocked(extractOrb).mockResolvedValue({ count: 1, descriptors, keypoints });
+  jest.mocked(extractOrb).mockResolvedValue({ descriptors, keypoints });
 
   await expect(extractFeatures(cropUri, { embedder, orb })).resolves.toEqual({
     vector: [0.12346, -0.76543],

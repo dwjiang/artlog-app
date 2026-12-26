@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { jsonResponse, tavilySeurat } from "./labelFixtures";
+import { tavilySeurat } from "./labelFixtures";
 import { extract, parseSearchResponse, search } from "./tavily";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -9,14 +9,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   vi.stubEnv("TAVILY_API_KEY", "tvly-test");
 });
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe("Tavily search", () => {
-  it("posts the label-verification request shape and parses results, images and credits", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(tavilySeurat));
+  it("posts the label-verification request shape and parses results and credits", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json(tavilySeurat));
     const response = await search({
       query: '"A Sunday on La Grande Jatte" Georges Seurat',
       includeDomains: ["artic.edu"],
@@ -45,14 +41,10 @@ describe("Tavily search", () => {
       url: "https://www.artic.edu/artworks/27992/a-sunday-on-la-grande-jatte-1884",
       score: 0.81133276,
     });
-    expect(response.results[4].images).toHaveLength(2);
-    expect(response.images[0]).toBe(
-      "https://www.artic.edu/iiif/2/2d484387-2509-5e8e-2c43-22f9981972eb/full/843,/0/default.jpg",
-    );
   });
 
   it("searches the open web without a domain filter mode, which Tavily rejects on its own", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
+    fetchMock.mockResolvedValueOnce(Response.json({ results: [] }));
     await search({ query: "harbor", excludeDomains: ["pinterest.com"] });
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.exclude_domains).toEqual(["pinterest.com"]);
@@ -60,7 +52,7 @@ describe("Tavily search", () => {
     expect(body).not.toHaveProperty("include_domains_mode");
   });
 
-  it("adds news options only when requested and tolerates object-shaped images", () => {
+  it("skips malformed results", () => {
     expect(
       parseSearchResponse({
         results: [
@@ -69,52 +61,27 @@ describe("Tavily search", () => {
             title: "t",
             content: "c",
             score: 0.5,
-            published_date: "2026-09-01",
           },
           { bogus: true },
         ],
-        images: [{ url: "https://a.example/i.jpg", description: "d" }, "https://a.example/j.jpg", 7],
         usage: { credits: 2 },
-        answer: "text",
       }),
     ).toEqual({
-      answer: "text",
       credits: 2,
-      requestId: undefined,
-      images: ["https://a.example/i.jpg", "https://a.example/j.jpg"],
       results: [
         {
           url: "https://a.example/x",
           title: "t",
           content: "c",
           score: 0.5,
-          publishedDate: "2026-09-01",
-          images: [],
         },
       ],
     });
   });
 
-  it("includes time_range and include_answer for the news shape", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ results: [] }));
-    await search({
-      query: "q",
-      includeDomains: ["kqed.org"],
-      topic: "news",
-      timeRange: "month",
-      includeAnswer: "basic",
-    });
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({
-      topic: "news",
-      time_range: "month",
-      include_answer: "basic",
-      include_images: false,
-    });
-  });
-
   it("returns full research content from the same basic search, tolerating unavailable extraction", async () => {
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({
+      Response.json({
         results: [
           {
             url: "https://museum.example/one",
@@ -167,7 +134,7 @@ describe("Tavily search", () => {
 
 it("extracts only supplied references and accounts for partial HTTP-200 failures", async () => {
   fetchMock.mockResolvedValueOnce(
-    jsonResponse({
+    Response.json({
       results: [
         { url: "https://auction.example/1", raw_content: "Catalogue text" },
         { url: "https://unrequested.example/3", raw_content: "Ignored" },

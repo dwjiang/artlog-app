@@ -1,14 +1,13 @@
 import type { Visit } from "@/db/schema";
+import { compareText } from "@/shared/compare-text";
 import countryNames from "@/shared/journal/country-names.json";
 import { calendarDate, isCalendarDate } from "@/shared/journal/limits";
 
-import { compareText, matchesSearch, searchTerm } from "./query";
+import { matchesSearch, searchTerm } from "./query";
 
 export type JournalVisit = Visit & {
   city?: string | null;
-  cityKey?: string | null;
   country?: string | null;
-  regionKey?: string;
   regionName?: string;
 };
 const MONTHS = [
@@ -96,62 +95,4 @@ export function groupHistoryByMonth<T extends JournalVisit>(visits: T[]): { key:
     title: `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}`,
     data,
   }));
-}
-
-export type JournalSummary = {
-  key: string;
-  name: string;
-  city?: string | null;
-  country?: string | null;
-  museumCount: number;
-  visitCount: number;
-  latestVisitedOn: string;
-  venueIds: string[];
-};
-
-export function placeIdentity(visit: JournalVisit): {
-  key: string;
-  name: string;
-} {
-  if (visit.cityKey) {
-    return { key: visit.cityKey, name: visit.city || visit.venueName };
-  }
-  if (visit.city) return { key: `venue:${visit.venueId}`, name: visit.city };
-  if (visit.regionKey && visit.regionName) {
-    return { key: visit.regionKey, name: visit.regionName };
-  }
-  if (visit.country) {
-    return {
-      key: `country:${visit.country}`,
-      name: countryName(visit.country),
-    };
-  }
-  return { key: `venue:${visit.venueId}`, name: visit.venueName };
-}
-
-export function summarizeJournal(visits: JournalVisit[], by: "museum" | "place"): JournalSummary[] {
-  const groups = new Map<string, JournalSummary>();
-  for (const visit of visits) {
-    const { key, name } = by === "museum" ? { key: visit.venueId, name: visit.venueName } : placeIdentity(visit);
-    const group = groups.get(key) ?? {
-      key,
-      name,
-      city: visit.city,
-      country: visit.country,
-      museumCount: 0,
-      visitCount: 0,
-      latestVisitedOn: visit.visitedOn,
-      venueIds: [],
-    };
-    group.visitCount++;
-    if (!group.venueIds.includes(visit.venueId)) {
-      group.venueIds.push(visit.venueId);
-    }
-    group.museumCount = group.venueIds.length;
-    if (visit.visitedOn > group.latestVisitedOn) {
-      group.latestVisitedOn = visit.visitedOn;
-    }
-    groups.set(key, group);
-  }
-  return [...groups.values()];
 }

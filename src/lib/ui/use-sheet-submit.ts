@@ -1,7 +1,8 @@
 import { getNetworkStateAsync } from "expo-network";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useMounted } from "@/hooks/use-mounted";
 import { isOffline } from "@/lib/network-state";
 
 import { playSuccessHaptic } from "./haptics";
@@ -23,13 +24,7 @@ export function useSheetSubmit<T>(
   const [busy, setBusy] = useState(false);
   const leave = useDiscardEditsGuard({ edited, busy });
   const inFlight = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   async function submit(input: T) {
     if (inFlight.current) return;

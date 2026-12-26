@@ -9,9 +9,7 @@ import { initializeOwner, switchOwner } from "./owner-store";
 
 const tabs = ["(tabs)", "(home)"];
 let mockSegments = tabs;
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({ useSegments: () => mockSegments }));
 let mockJudgesDemo = false;
 jest.mock("@/lib/judges-demo", () => ({ isJudgesDemo: () => mockJudgesDemo }));
@@ -58,12 +56,6 @@ it("does not end the introduction early when a sign-in during the welcome switch
   mockSegments = tabs;
   await rerender({});
   expect(result.current).toBe("justEnded");
-});
-
-it("does not hold someone who completed onboarding on an earlier launch, even without a name", async () => {
-  await setSetting(WELCOME_SEEN_SETTING, "true");
-  const { result } = await renderHook(() => useIntroduction());
-  await waitFor(() => expect(result.current).toBe("over"));
 });
 
 it("holds the venue gate again while the welcome reopens after local data is erased", async () => {

@@ -12,27 +12,21 @@ import { getVisionRect } from "../../../modules/vision-rect/src";
 import { collectCalibrationEmbeddings, parseCalibrationUrls } from "./calibration-export";
 import { embedder } from "./embedder";
 
-export type CalibrationReport = {
-  modelVersion: string;
-  inputSize: number;
-  embeddingDim: number;
-  normalized: true;
+type CalibrationReport = {
   count: number;
   embedMedianMs: number;
   device: string;
-  simulator: boolean;
-  os: string;
-  exportedAt: string;
 };
 
 /**
  * Dev-only. Embeds the calibration paintings through the production letterbox and model, writes
- * `iphone-embeddings.json` and a report to the cache, and opens the share sheet so the file can be
- * committed as `scripts/data/calibration/iphone-embeddings.json` for the index build's drift check.
+ * `iphone-embeddings.json` to the cache, and opens the share sheet. Not a source for the index build's
+ * drift-check reference: that one uses black-padded pixels from `scripts/model/benchmark`, while the
+ * production letterbox pads with the mean color.
  */
 export async function runCalibrationExport(
   onProgress?: (done: number, total: number) => void,
-): Promise<{ fileUri: string; report: CalibrationReport }> {
+): Promise<{ report: CalibrationReport }> {
   const directory = new Directory(Paths.cache, "calibration");
   const images = new Directory(directory, "images");
   images.create({ intermediates: true, idempotent: true });
@@ -55,22 +49,14 @@ export async function runCalibrationExport(
     onProgress,
   );
   const report: CalibrationReport = {
-    modelVersion: model.modelVersion,
-    inputSize: model.inputSize,
-    embeddingDim: model.embeddingDim,
-    normalized: true,
     count: Object.keys(embeddings).length,
     embedMedianMs,
     device: Device.modelId ?? Device.modelName ?? "unknown",
-    simulator: !Device.isDevice,
-    os: `${Device.osName ?? "iOS"} ${Device.osVersion ?? ""}`.trim(),
-    exportedAt: new Date().toISOString(),
   };
   const embeddingsFile = new File(directory, "iphone-embeddings.json");
   embeddingsFile.writeSync(JSON.stringify(embeddings));
-  new File(directory, "iphone-report.json").writeSync(JSON.stringify(report, null, 2) + "\n");
   await Share.share({ url: embeddingsFile.uri });
-  return { fileUri: embeddingsFile.uri, report };
+  return { report };
 }
 
 async function readCalibrationUrls(): Promise<string[]> {

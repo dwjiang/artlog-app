@@ -1,8 +1,8 @@
 import type { Triggers } from "convex-helpers/server/triggers";
 import { ConvexError } from "convex/values";
 
-import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id, TableNames } from "../_generated/dataModel";
+import { scheduleFileSweep } from "./fileStorage";
 import { VECTOR_ARCHIVE_GRACE_MS, VECTOR_CONTENT_TYPE } from "./vectorStore";
 
 type Reference = Id<"files"> | undefined;
@@ -51,7 +51,7 @@ export function registerFileReferences(fileTriggers: Triggers<DataModel>) {
           ownerPhoto: file.ownerPhoto || ownerPhoto,
           contributionCrop: file.contributionCrop || contributionCrop,
         });
-        if (released && !archive) await ctx.scheduler.runAfter(0, internal.files.discard, { id });
+        if (released && !archive) await scheduleFileSweep(ctx);
       }
     });
   }

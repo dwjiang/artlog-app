@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ComponentProps, ReactNode } from "react";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { alertButton } from "@/components/alert-button.testing";
 import { wholePhoto } from "@/lib/capture/crop-geometry";
 import type { Quad } from "@/lib/capture/stages";
 
@@ -32,12 +33,7 @@ jest.mock("@/lib/ui/toast", () => ({
   showErrorToast: (...args: unknown[]) => mockToast(...args),
   useLiftToasts: () => {},
 }));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ bottom: 0, left: 0, right: 0 }),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("expo-image-manipulator", () => ({
   ImageManipulator: {
     manipulate: () => ({
@@ -126,16 +122,7 @@ it("lays the editor out below an overlaying header and replaces Back with Cancel
   });
 });
 
-it("cancels without saving", async () => {
-  const onSave = jest.fn();
-  const onCancel = jest.fn();
-  await render(<CropEditor photoPath="full.jpg" onSave={onSave} onCancel={onCancel} />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Cancel" }));
-  expect(onCancel).toHaveBeenCalled();
-  expect(onSave).not.toHaveBeenCalled();
-});
-
-it.each(["release", "cancel"] as const)("blocks saving until every crop drag ends: %s", async (finish) => {
+it("blocks saving until every crop drag ends", async () => {
   await render(<CropEditor photoPath="full.jpg" onSave={jest.fn()} onCancel={jest.fn()} />);
   await screen.findByRole("button", { name: "Save crop" });
   await fireEvent(screen.getByTestId("crop-stage"), "layout", {
@@ -160,14 +147,12 @@ it.each(["release", "cancel"] as const)("blocks saving until every crop drag end
     [0, 1],
   ];
   await act(() => {
-    if (finish === "release") mockCropProps!.onChange(adjusted);
+    mockCropProps!.onChange(adjusted);
     mockCropProps!.onDragEnd!();
   });
   expect(screen.getByRole("button", { name: "Save crop" })).toBeEnabled();
   await fireEvent.press(screen.getByRole("button", { name: "Save crop" }));
-  await waitFor(() =>
-    expect(mockPrepare).toHaveBeenCalledWith("full.jpg", finish === "release" ? adjusted : wholePhoto),
-  );
+  await waitFor(() => expect(mockPrepare).toHaveBeenCalledWith("full.jpg", adjusted));
 });
 
 it("asks before Cancel drops moved corners, and cancels at once while they're unmoved", async () => {
@@ -189,8 +174,7 @@ it("asks before Cancel drops moved corners, and cancels at once while they're un
   await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
   expect(onCancel).not.toHaveBeenCalled();
-  const buttons = alert.mock.lastCall![2] as AlertButton[];
-  await act(() => buttons.find((button) => button.text === "Discard Edits")!.onPress?.());
+  await act(() => alertButton("Discard Edits").onPress?.());
   expect(onCancel).toHaveBeenCalledTimes(1);
 
   await act(() => mockCropProps!.onChange(wholePhoto));

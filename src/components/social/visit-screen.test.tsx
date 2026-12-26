@@ -1,6 +1,6 @@
+import * as Sentry from "@sentry/react-native";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
-import type { ReactNode } from "react";
 import { ActionSheetIOS, StyleSheet } from "react-native";
 
 import { Gallery } from "@/constants/theme";
@@ -46,27 +46,12 @@ jest.mock("@/lib/social/use-social-query", () => ({
       : { data: undefined, refresh: mockRefresh },
 }));
 jest.mock("@/lib/social/use-block", () => ({ useBlock: () => ({ block: jest.fn() }) }));
-jest.mock("@/components/settings/account-section", () => ({
-  AccountSection: () => null,
-}));
 jest.mock("expo-router", () => ({
-  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
-  router: { push: (...args: unknown[]) => mockPush(...args), dismissAll: jest.fn(), navigate: jest.fn() },
+  router: { push: (...args: unknown[]) => mockPush(...args), dismissTo: jest.fn() },
   useRouter: () => ({ push: mockPush }),
 }));
-// The frame is decoration with nothing to read, so the test finds it by its finish.
-jest.mock("@/components/collection/wall-frame", () => ({
-  WallFrame: ({ frame, children }: { frame: string; children: ReactNode }) => {
-    const { View } = jest.requireActual("react-native");
-    return <View testID={`frame-${frame}`}>{children}</View>;
-  },
-}));
-jest.mock("expo-image", () => ({
-  Image: (props: object) => {
-    const { View } = jest.requireActual("react-native");
-    return <View accessibilityRole="image" {...props} />;
-  },
-}));
+jest.mock("@/components/collection/wall-frame");
+jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
 
 const artwork = (id: string, title: string, artist = "Claude Monet"): SharedVisit["artworks"]["page"][number] => ({
   itemId: id as never,
@@ -131,22 +116,9 @@ beforeEach(() => {
   mockPages.mockReturnValue(pages());
 });
 
-it("shows the shared visit as its feed card, opening each artwork and the author’s profile", async () => {
+it("shows the shared visit’s date without its year, followed by the city", async () => {
   await render(<VisitScreen postId="post-a" />);
-  expect(screen.getByText("Musée d’Orsay")).toBeOnTheScreen();
   expect(screen.getByText(/Sep 12 · Paris/)).toBeOnTheScreen();
-  expect(screen.getByText("The small details always win.")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "View visit" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "View Still Life" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/artwork",
-    params: { kind: "visit", postId: "post-a", itemId: "c" },
-  });
-  await fireEvent.press(screen.getByRole("button", { name: "View Alex Chen’s profile" }));
-  expect(mockPush).toHaveBeenLastCalledWith({
-    pathname: "/profile/[profileId]",
-    params: { profileId: "alex" },
-  });
 });
 
 it("opens the visit’s museum from its location line", async () => {
@@ -166,22 +138,6 @@ it("marks an artwork that has more than one shared photo", async () => {
   await render(<VisitScreen postId="post-a" />);
   expect(screen.getByRole("button", { name: "View Water Lilies, 3 photos" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "View The Dance" })).toBeOnTheScreen();
-});
-
-it("hangs a shared photo's feed copy in the art band", async () => {
-  process.env.EXPO_PUBLIC_CONVEX_SITE_URL = "https://test.convex.site";
-  const photo = {
-    kind: "photo" as const,
-    width: 300,
-    height: 400,
-    reference: { kind: "sharedVisit" as const, postId: "post-a", itemId: "a" as never, photoLocalId: "photo-a" },
-    feedSize: true as const,
-  };
-  mockVisit = { data: { ...visit, artworks: { ...visit.artworks, page: [{ ...works[0], photos: [photo] }] } } };
-  await render(<VisitScreen postId="post-a" />);
-  const uri = new URL(screen.getByRole("image", { name: "Water Lilies" }).props.source.uri);
-  expect(uri.searchParams.get("photoLocalId")).toBe("photo-a");
-  expect(uri.searchParams.get("size")).toBe("feed");
 });
 
 function framedVisit(cropRevision: number): SharedVisit {
@@ -223,7 +179,9 @@ it("shows the shared original without a frame on crop failure and tries the next
   mockVisit = { data: framedVisit(7) };
   const view = await render(<VisitScreen postId="post-a" />);
   const image = () => screen.getByRole("image", { name: "Water Lilies" });
-  await fireEvent(image(), "error", { error: "404" });
+  await fireEvent(image(), "error", {
+    error: "Download marked as failed because of invalid response status code 404",
+  });
   expect(screen.queryByTestId("frame-gilt")).toBeNull();
   const original = new URL(image().props.source.uri);
   expect(original.searchParams.get("variant")).toBeNull();
@@ -372,7 +330,7 @@ it("names the friends who came along, each opening their profile", async () => {
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "jonah" } });
 });
 
-it("lets a companion remove themselves from the visit", async () => {
+it("lets a companion remove themselves from the visit, and reports a failure to do so", async () => {
   mockVisit = { data: { ...visit, companions: [companion("viewer", "Sam Lee")] } };
   mockLeave.mockResolvedValue(null);
   const sheet = jest.spyOn(ActionSheetIOS, "showActionSheetWithOptions").mockImplementation((options, choose) => {
@@ -391,6 +349,16 @@ it("lets a companion remove themselves from the visit", async () => {
   ]);
   expect(mockLeave).toHaveBeenCalledWith({ postId: "post-a" });
   await waitFor(() => expect(mockToast).toHaveBeenCalledWith("Removed from this visit."));
+
+  mockLeave.mockRejectedValueOnce(new Error("[CONVEX M(visitCompanions:leave)] Server Error"));
+  await fireEvent.press(screen.getByRole("button", { name: "More options" }));
+  await waitFor(() =>
+    expect(mockToast).toHaveBeenCalledWith("Couldn’t remove you from this visit.", expect.any(Function)),
+  );
+  expect(Sentry.captureException).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ tags: { operation: "social.visit.leave" } }),
+  );
 });
 
 it("opens the comments a notification asked for once, not again when the session changes", async () => {

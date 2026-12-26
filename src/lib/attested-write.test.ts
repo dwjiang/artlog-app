@@ -3,24 +3,33 @@ import { ConvexError } from "convex/values";
 import { canAttest, signPayload } from "./attested-write";
 
 const mockGetItem = jest.fn();
+const mockSetItem = jest.fn();
 const mockMutation = jest.fn();
+const mockAction = jest.fn();
+const mockGenerateKey = jest.fn();
+const mockAttestKey = jest.fn();
 const mockAssertion = jest.fn();
 const mockGetAppAttest = jest.fn();
 
 jest.mock("@/lib/installation-storage", () => ({
   installationStorage: {
     getItem: (...args: unknown[]) => mockGetItem(...args),
+    setItem: (...args: unknown[]) => mockSetItem(...args),
   },
 }));
+jest.mock("@/lib/device-credentials", () => ({ getDeviceAuthSecret: async () => "device-secret" }));
 jest.mock("@/lib/convex-client", () => ({
-  convex: { mutation: (...args: unknown[]) => mockMutation(...args) },
+  convex: {
+    mutation: (...args: unknown[]) => mockMutation(...args),
+    action: (...args: unknown[]) => mockAction(...args),
+  },
 }));
 jest.mock("@/lib/app-attest", () => ({
   APP_ATTEST_KEY_ID: "appAttestKeyId",
   getAppAttest: () => mockGetAppAttest(),
 }));
 jest.mock("../../convex/_generated/api", () => ({
-  api: { devices: { createChallenge: "challenge" } },
+  api: { devices: { createChallenge: "challenge", attestDevice: "attest" } },
 }));
 jest.mock("expo-device", () => ({
   get isDevice() {
@@ -35,7 +44,11 @@ beforeEach(() => {
   mockGetItem.mockResolvedValue("saved-key");
   mockMutation.mockResolvedValue({ nonce: "server-nonce" });
   mockAssertion.mockResolvedValue("base64-assertion");
-  mockGetAppAttest.mockReturnValue({ generateAssertion: mockAssertion });
+  mockGetAppAttest.mockReturnValue({
+    generateKey: mockGenerateKey,
+    attestKey: mockAttestKey,
+    generateAssertion: mockAssertion,
+  });
 });
 
 it("signs the stored key with the exact nonce.payloadJson contract", async () => {
@@ -88,14 +101,75 @@ it.each(["keychain", "challenge", "assertion"])(
   },
 );
 
-it("snapshots the payload before waiting for a challenge", async () => {
-  const payload = { value: 1 };
-  mockMutation.mockImplementation(async () => {
-    payload.value = 2;
-    return { nonce: "server-nonce" };
+describe("when the phone no longer holds the saved key", () => {
+  let savedKey: string;
+  let heldKeys: Set<string>;
+
+  beforeEach(() => {
+    savedKey = "lost-key";
+    heldKeys = new Set();
+    mockGetItem.mockImplementation(async () => savedKey);
+    mockSetItem.mockImplementation(async (_key: string, value: string) => {
+      savedKey = value;
+    });
+    mockMutation.mockImplementation(async (_ref: string, { purpose }: { purpose: string }) => ({
+      nonce: `${purpose}-nonce`,
+    }));
+    let made = 0;
+    mockGenerateKey.mockImplementation(async () => `fresh-key-${++made}`);
+    mockAttestKey.mockResolvedValue("attestation");
+    mockAction.mockImplementation(async (_ref: string, { keyId }: { keyId: string }) => {
+      heldKeys.add(keyId);
+    });
+    mockAssertion.mockImplementation(async (keyId: string) => {
+      if (heldKeys.has(keyId)) return `signed-by-${keyId}`;
+      throw Object.assign(new Error("Invalid key provided"), { code: "ERR_APP_INTEGRITY_INVALID_KEY" });
+    });
   });
-  expect((await signPayload(payload))?.payloadJson).toBe('{"value":1}');
-  expect(mockAssertion).toHaveBeenCalledWith("saved-key", 'server-nonce.{"value":1}');
+
+  it("attests a new key with the device secret and signs with it", async () => {
+    expect(await signPayload({ a: 1 })).toEqual({
+      nonce: "assert-nonce",
+      assertionBase64: "signed-by-fresh-key-1",
+      payloadJson: '{"a":1}',
+    });
+    expect(mockAttestKey).toHaveBeenCalledWith("fresh-key-1", "attest-nonce");
+    expect(mockAction).toHaveBeenCalledWith("attest", {
+      keyId: "fresh-key-1",
+      attestationBase64: "attestation",
+      nonce: "attest-nonce",
+      deviceSecret: "device-secret",
+    });
+    expect(savedKey).toBe("fresh-key-1");
+
+    await signPayload({ a: 2 });
+    expect(mockGenerateKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes one new key for writes signed at the same time", async () => {
+    const signed = await Promise.all([signPayload({ a: 1 }), signPayload({ a: 2 })]);
+    expect(signed.map((write) => write?.assertionBase64)).toEqual(["signed-by-fresh-key-1", "signed-by-fresh-key-1"]);
+    expect(mockGenerateKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed replacement and starts over on the next write", async () => {
+    mockAction.mockRejectedValueOnce(new Error("offline"));
+    await expect(signPayload({ a: 1 })).rejects.toThrow("offline");
+    expect(savedKey).toBe("lost-key");
+    expect((await signPayload({ a: 1 }))?.assertionBase64).toBe("signed-by-fresh-key-2");
+  });
+
+  it("gives up when the phone refuses the new key too", async () => {
+    mockAction.mockResolvedValue(undefined);
+    await expect(signPayload({})).rejects.toMatchObject({ code: "ERR_APP_INTEGRITY_INVALID_KEY" });
+    expect(mockGenerateKey).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("keeps the saved key when signing fails for another reason", async () => {
+  mockAssertion.mockRejectedValue(Object.assign(new Error("down"), { code: "ERR_APP_INTEGRITY_SYSTEM_FAILURE" }));
+  await expect(signPayload({})).rejects.toThrow("down");
+  expect(mockGenerateKey).not.toHaveBeenCalled();
 });
 
 it("signs a pre-serialized payload verbatim", async () => {

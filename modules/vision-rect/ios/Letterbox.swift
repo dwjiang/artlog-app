@@ -52,15 +52,7 @@ struct RGBXBitmap {
     guard let pointer = context.data else { throw VisionRectError("Bitmap has no backing store") }
     let bytes = pointer.assumingMemoryBound(to: UInt8.self)
     let data = Array(UnsafeBufferPointer(start: bytes, count: context.bytesPerRow * height))
-    if context.bytesPerRow == width * 4 {
-      return RGBXBitmap(width: width, height: height, data: data)
-    }
-    var packed = [UInt8](repeating: 0, count: width * height * 4)
-    for row in 0..<height {
-      let source = row * context.bytesPerRow
-      packed.replaceSubrange(row * width * 4..<(row + 1) * width * 4, with: data[source..<source + width * 4])
-    }
-    return RGBXBitmap(width: width, height: height, data: packed)
+    return RGBXBitmap(width: width, height: height, data: data)
   }
 
   /// Per-channel arithmetic mean, rounded half up like `int(mean + 0.5)` in `letterbox.py`.

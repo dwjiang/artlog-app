@@ -3,7 +3,7 @@ import { useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { setSetting } from "@/db/repos/settings";
 import { canAttest, signPayload } from "@/lib/attested-write";
@@ -20,7 +20,7 @@ import { appleSignIn } from "./apple-sign-in";
 import { completeJournalClaim, pauseCollectionSync, resumeCollectionSync } from "./collection-sync";
 import { eraseLocalData } from "./erase-local-data";
 import { googleSignIn, googleSignInAvailable } from "./google-sign-in";
-import { anonymousOwner, switchOwner } from "./owner-store";
+import { anonymousOwner, switchOwner, useLocalOwner } from "./owner-store";
 import { offerProfileSetup } from "./profile-setup-offer";
 
 type AccountOperation = "auth.apple_sign_in" | "auth.google_sign_in" | "auth.sign_out" | "auth.delete_account";
@@ -56,20 +56,11 @@ export function useAccount() {
   const device = useDeviceStatus();
   const ready = device.status === "ready";
   const account = useQuery(api.accounts.me, ready ? {} : "skip");
+  const owner = useLocalOwner();
+  // The server never answers offline; until it does, the journal's owner tells an account from a guest.
+  const signedIn = account?.linked ?? owner.startsWith("account:");
   const { signIn, signOut: endSession } = useAuthActions();
-  const [available, setAvailable] = useState(false);
   const [state, setState] = useState<AccountState>({ status: "idle" });
-  useEffect(() => {
-    let active = true;
-    void AppleAuthentication.isAvailableAsync()
-      .then((value) => {
-        if (active) setAvailable(value);
-      })
-      .catch((cause: unknown) => reportError(cause, "auth.apple_availability", { level: "warning" }));
-    return () => {
-      active = false;
-    };
-  }, []);
 
   async function perform(name: AccountOperation, operation: () => Promise<void | false>) {
     if (operationInFlight || !ready) return;
@@ -173,13 +164,12 @@ export function useAccount() {
       } finally {
         resumeDeviceIdentity();
       }
-      router.dismissAll();
-      router.navigate("/");
+      router.dismissTo("/");
     });
 
   return {
     account,
-    available,
+    signedIn,
     googleAvailable: googleSignInAvailable,
     busy: state.status === "running",
     operation: state.status === "running" ? state.operation : undefined,

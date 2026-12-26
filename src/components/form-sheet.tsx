@@ -85,10 +85,8 @@ export function FormSheet({
  */
 export function FormSheetTextArea({
   minHeight,
-  onChange,
-  onContentSizeChange,
   ...props
-}: Omit<TextInputProps, "style" | "multiline"> & { minHeight: number }) {
+}: Omit<TextInputProps, "style" | "multiline" | "onChange" | "onContentSizeChange"> & { minHeight: number }) {
   const revealEnd = use(RevealEnd);
   const { onFieldChange, onFieldContentSizeChange } = useTypingReveal((atEnd) => {
     if (atEnd) revealEnd();
@@ -100,14 +98,8 @@ export function FormSheetTextArea({
       placeholderTextColor={Gallery.muted}
       {...props}
       multiline
-      onChange={(event) => {
-        onFieldChange(event);
-        onChange?.(event);
-      }}
-      onContentSizeChange={(event) => {
-        onFieldContentSizeChange();
-        onContentSizeChange?.(event);
-      }}
+      onChange={onFieldChange}
+      onContentSizeChange={onFieldContentSizeChange}
       style={[styles.input, { minHeight }]}
     />
   );
@@ -123,6 +115,5 @@ const styles = StyleSheet.create({
     ...GroupedPanel,
     color: Gallery.ink,
     fontSize: 16,
-    textAlignVertical: "top",
   },
 });

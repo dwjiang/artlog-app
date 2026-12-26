@@ -64,16 +64,11 @@ it("names the country of museums that only carry a country region and pluralises
   expect(screen.getByText(/Location unavailable · 0 artworks/)).toBeOnTheScreen();
 });
 
-it("keeps dates unambiguous in month and museum groups and when navigating by VoiceOver", async () => {
-  const visits = [visit("fr", { city: "Paris" })];
-  const view = await render(<VisitTimeline visits={visits} />);
+it("keeps dates unambiguous in month groups and when navigating by VoiceOver", async () => {
+  await render(<VisitTimeline visits={[visit("fr", { city: "Paris" })]} />);
   expect(screen.getByRole("header", { name: "February 2024" })).toBeOnTheScreen();
   expect(screen.getByText("Feb 29 · Paris · 0 artworks")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Museum, Feb 29, 2024, 0 artworks" })).toBeOnTheScreen();
-
-  await view.rerender(<VisitTimeline visits={visits} groupByMuseum />);
-  expect(screen.getByRole("header", { name: "Museum" })).toBeOnTheScreen();
-  expect(screen.getByText("Feb 29, 2024 · Paris · 0 artworks")).toBeOnTheScreen();
 });
 
 it("marks shared visits from one owner-scoped query rather than one per row", async () => {

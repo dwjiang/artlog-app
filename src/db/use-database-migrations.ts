@@ -4,11 +4,11 @@ import { eraseLocalData, hasPendingErase, onEraseFailure } from "@/lib/account/e
 import { initializeOwner } from "@/lib/account/owner-store";
 import { getInstallationId } from "@/lib/installation-storage";
 
-import { db, describeDatabase } from "./client";
+import { db } from "./client";
 import { appliedMigrationCount, bundledMigrationCount, migrateDatabase } from "./migrate-database";
 import { getSetting } from "./repos/settings";
 
-export type MigrationState =
+type MigrationState =
   | { status: "migrating" }
   | { status: "ready" }
   | { status: "failed"; error: Error; diagnostics: Record<string, string | number | null> };
@@ -33,9 +33,8 @@ export function useDatabaseMigrations(): MigrationState {
       try {
         const installationId = getInstallationId();
         applied = appliedMigrationCount(db);
-        await migrateDatabase(db, installationId, (next) => {
-          step = next;
-        });
+        step = "migrate";
+        await migrateDatabase(db);
         if (!active) return;
         step = "erase";
         if (hasPendingErase()) {
@@ -49,7 +48,7 @@ export function useDatabaseMigrations(): MigrationState {
         }
         if (!active) return;
         unsubscribe = onEraseFailure((error) => fail("erase", error));
-        if (__DEV__) console.debug("Local database ready", describeDatabase());
+        if (__DEV__) console.debug("Local database ready", db.$client.databasePath, appliedMigrationCount(db));
         setState({ status: "ready" });
       } catch (error) {
         fail(step, error);

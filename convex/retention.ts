@@ -10,24 +10,26 @@ import { resetMultiView } from "./revert";
 import { deleteEmbedding } from "./scanEmbeddings";
 
 const BATCH = 50;
+// Each holds a file per speech segment, all released in the same transaction.
+const NARRATION_BATCH = 10;
 export const expireBatch = internalMutation({
   args: {},
   returns: v.boolean(),
   handler: async (ctx) => {
     let more = false;
     const now = Date.now();
-    const narrations = await ctx.db
-      .query("narrationFailures")
-      .withIndex("by_expiresAt", (q) => q.lte("expiresAt", now))
-      .take(BATCH);
-    for (const row of narrations) await ctx.db.delete("narrationFailures", row._id);
-    more ||= narrations.length === BATCH;
-    const challenges = await ctx.db
-      .query("attestChallenges")
-      .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
-      .take(BATCH);
-    for (const row of challenges) await ctx.db.delete("attestChallenges", row._id);
-    more ||= challenges.length === BATCH;
+    for (const [table, batch] of [
+      ["narrationFailures", NARRATION_BATCH],
+      ["attestChallenges", BATCH],
+      ["notifications", BATCH],
+    ] as const) {
+      const expired = await ctx.db
+        .query(table)
+        .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
+        .take(batch);
+      for (const row of expired) await ctx.db.delete(table, row._id);
+      more ||= expired.length === batch;
+    }
     const scans = await ctx.db
       .query("scans")
       .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))
@@ -65,12 +67,6 @@ export const expireBatch = internalMutation({
       await feedbackChanged(ctx, row.objectId);
     }
     more ||= events.length === BATCH;
-    const notifications = await ctx.db
-      .query("notifications")
-      .withIndex("by_expiresAt", (q) => q.lte("expiresAt", now))
-      .take(BATCH);
-    for (const row of notifications) await ctx.db.delete("notifications", row._id);
-    more ||= notifications.length === BATCH;
     const removals = await ctx.db
       .query("deviceRemovals")
       .withIndex("by_expiresAt", (q) => q.gt("expiresAt", 0).lte("expiresAt", now))

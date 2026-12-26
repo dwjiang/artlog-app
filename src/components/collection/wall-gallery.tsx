@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { PixelRatio, Pressable, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -13,10 +13,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
-import { ThemedText as Text } from "@/components/themed-text";
+import { ThemedText as Text, useTextScale } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { playLightHaptic, playSelectionHaptic } from "@/lib/ui/haptics";
-import { dropWallPiece, resizeWallLayout, type WallCorner, type Wallpaper } from "@/lib/wall/wall-layout";
+import { dropWallPiece, labelRoom, resizeWallLayout, type WallCorner, type Wallpaper } from "@/lib/wall/wall-layout";
 import {
   constrainWallPiece,
   wallPieceBounds,
@@ -39,6 +39,9 @@ const LIFT = 0.03;
 // jump when an artwork crosses the wall.
 const SPRING = { reduceMotion: ReduceMotion.System };
 const PIXEL = PixelRatio.get();
+const LABEL = { top: 14, gap: 2, line: 16, maxScale: 1.3 };
+// The next artwork may cover this share of a label's last line, about what hangs below the letters' baseline.
+const COVERED_LINE = 0.3;
 
 type Placement = Pick<WallLayout, "x" | "y" | "width">;
 type Point = { x: number; y: number };
@@ -76,11 +79,31 @@ function snap(points: number) {
   return Math.round(points * PIXEL) / PIXEL;
 }
 
+/** The label lines that stay readable in the room under an artwork: at least one each for the artist and the title. */
+function labelLines(room: number, textScale: number) {
+  if (room === Infinity) return undefined;
+  return Math.max(2, Math.floor((room - LABEL.top - LABEL.gap) / (LABEL.line * textScale) + COVERED_LINE));
+}
+
+/** The same objects while a new read of the wall changes nothing, so only the artworks that changed are drawn again. */
+function useUnchangedPieces(pieces: WallPiece[]): WallPiece[] {
+  const [kept, setKept] = useState(pieces);
+  if (pieces === kept) return kept;
+  const known = new Map(kept.map((piece) => [piece.localId, piece]));
+  const next = pieces.map((piece) => {
+    const previous = known.get(piece.localId);
+    return previous && JSON.stringify(previous) === JSON.stringify(piece) ? previous : piece;
+  });
+  if (next.length === kept.length && next.every((piece, index) => piece === kept[index])) return kept;
+  setKept(next);
+  return next;
+}
+
 export function WallGallery({
-  pieces,
+  pieces: currentPieces,
   wallpaper,
   width,
-  minHeight = pieces.length > 0 ? 580 : 440,
+  minHeight,
   editing = false,
   locked = false,
   bottomInset = 0,
@@ -114,6 +137,12 @@ export function WallGallery({
   header?: ReactNode;
   children?: ReactNode;
 }) {
+  const pieces = useUnchangedPieces(currentPieces);
+  // The handlers change with every saved artwork. Read from here, a new one draws nothing again.
+  const handlers = useRef({ onSelect, onArrange });
+  useEffect(() => {
+    handlers.current = { onSelect, onArrange };
+  }, [onSelect, onArrange]);
   const labelColor = wallpaperInk(wallpaper.color);
   const { left, right } = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -124,6 +153,12 @@ export function WallGallery({
   // earlier move's position.
   const drag = useSharedValue<Point>({ x: 0, y: 0 });
   const rest = useSharedValue({ id: "", x: 0, y: 0, since: 0, shown: true });
+  // A worklet copies everything it captures. Gestures read the artworks from here, or each artwork on a full wall would
+  // hold its own copy of the whole wall.
+  const hung = useSharedValue<WallPiece[]>([]);
+  useEffect(() => {
+    hung.set(pieces);
+  }, [hung, pieces]);
   const preview = useFrameCallback(({ timestamp }) => {
     const active = gesture.get();
     if (active.kind !== "moving") return;
@@ -133,7 +168,7 @@ export function WallGallery({
       rest.set({ ...current, since: timestamp, shown: false });
     } else if (!anchor.shown && timestamp - anchor.since >= DWELL_MS) {
       rest.set({ ...anchor, shown: true });
-      const next = dropWallPiece(pieces, current.id, current, width);
+      const next = dropWallPiece(hung.get(), current.id, current, width);
       const before = arrangement.get();
       if (Object.keys(next).some((id) => id !== current.id && !(before[id] && samePlacement(before[id], next[id])))) {
         scheduleOnRN(playSelectionHaptic);
@@ -155,11 +190,17 @@ export function WallGallery({
     });
   }, [pieces, arrangement]);
 
-  function arrange(next: WallArrangement) {
-    if (!onArrange?.(next)) arrangement.set({});
-  }
+  const select = useCallback((piece: WallPiece) => handlers.current.onSelect(piece), []);
+  const arrange = useCallback(
+    (next: WallArrangement) => {
+      if (!handlers.current.onArrange?.(next)) arrangement.set({});
+    },
+    [arrangement],
+  );
 
-  const canvasMinHeight = minHeight - (header ? headerHeight : 0);
+  const rooms = pieces.map((piece) => labelRoom(piece, pieces, width) * width);
+  // Kept out of the parameters: the React Compiler skips a component with a conditional default.
+  const canvasMinHeight = (minHeight ?? (pieces.length > 0 ? 580 : 440)) - (header ? headerHeight : 0);
   return (
     <View style={{ width: left + width + right }}>
       <WallBackdrop wallpaper={wallpaper} joined={joined} bottomInset={backgroundBottomInset} />
@@ -179,11 +220,12 @@ export function WallGallery({
             onPress={onDeselect}
           />
         )}
-        {pieces.map((piece) => (
+        {pieces.map((piece, index) => (
           <Hanging
             key={piece.localId}
             piece={piece}
-            pieces={pieces}
+            room={rooms[index]}
+            hung={hung}
             scrollGesture={scrollGesture}
             width={width}
             editing={editing}
@@ -193,7 +235,7 @@ export function WallGallery({
             arrangement={arrangement}
             gesture={gesture}
             drag={drag}
-            onSelect={onSelect}
+            onSelect={select}
             onArrange={arrange}
           />
         ))}
@@ -230,9 +272,10 @@ function usePlacement(layout: WallLayout) {
 
 type HangingPlacement = ReturnType<typeof usePlacement>;
 
-function Hanging({
+const Hanging = memo(function Hanging({
   piece,
-  pieces,
+  room,
+  hung,
   scrollGesture,
   width,
   editing,
@@ -246,7 +289,9 @@ function Hanging({
   selected,
 }: {
   piece: WallPiece;
-  pieces: WallPiece[];
+  /** The points between this artwork and the next one its label would run into. */
+  room: number;
+  hung: SharedValue<WallPiece[]>;
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   width: number;
   editing: boolean;
@@ -265,6 +310,9 @@ function Hanging({
   const origin = useSharedValue({ x: layout.x, y: layout.y });
   const artworkWidth = layout.width * width;
   const artworkHeight = wallPieceBounds(piece, width).height * width;
+  const textScale = useTextScale(LABEL.maxScale);
+  const lines = labelLines(room, textScale);
+  const [artistLines, setArtistLines] = useState(1);
   // A detector that unmounts mid-gesture never finalizes, so its artwork releases the wall here.
   useEffect(
     () => () => {
@@ -312,7 +360,7 @@ function Hanging({
     })
     .onEnd((event, success) => {
       if (!success || !owns(gesture, piece.localId, "moving")) return;
-      const next = dropWallPiece(pieces, piece.localId, follow(event), width);
+      const next = dropWallPiece(hung.get(), piece.localId, follow(event), width);
       glide(next[piece.localId] ?? layout, { x: event.velocityX / width, y: event.velocityY / width });
       arrangement.set(next);
       scheduleOnRN(playLightHaptic);
@@ -403,7 +451,7 @@ function Hanging({
               moveDown: { y: layout.y + 0.025 },
             };
             if (patches[actionName]) {
-              onArrange({ [piece.localId]: constrainWallPiece(piece, patches[actionName], pieces, width) });
+              onArrange({ [piece.localId]: constrainWallPiece(piece, patches[actionName], hung.get(), width) });
             }
           }}
           onPress={() => onSelect(piece)}
@@ -420,10 +468,20 @@ function Hanging({
               puts it under the saved artwork; this offset cancels that in the same commit as the saved size. */}
           <Animated.View style={[styles.label, labelPlace]}>
             <View style={[styles.lines, { transform: [{ translateY: -snap(artworkHeight) }] }]}>
-              <Text maxFontSizeMultiplier={1.3} style={[styles.artist, { color: labelColor }]}>
+              <Text
+                maxFontSizeMultiplier={LABEL.maxScale}
+                numberOfLines={lines && lines - 1}
+                // A missing name measures no lines but still takes up one.
+                onTextLayout={(event) => setArtistLines(Math.max(1, event.nativeEvent.lines.length))}
+                style={[styles.artist, { color: labelColor }]}
+              >
                 {piece.artwork.artist}
               </Text>
-              <Text maxFontSizeMultiplier={1.3} style={[styles.title, { color: labelColor }]}>
+              <Text
+                maxFontSizeMultiplier={LABEL.maxScale}
+                numberOfLines={lines && Math.max(1, lines - artistLines)}
+                style={[styles.title, { color: labelColor }]}
+              >
                 {piece.artwork.title}
               </Text>
             </View>
@@ -441,7 +499,7 @@ function Hanging({
               artworkHeight={artworkHeight}
               enabled={movable}
               pan={pan}
-              pieces={pieces}
+              hung={hung}
               scrollGesture={scrollGesture}
               placement={placement}
               arrangement={arrangement}
@@ -452,7 +510,7 @@ function Hanging({
       </Animated.View>
     </GestureDetector>
   );
-}
+});
 
 function ResizeCorner({
   corner,
@@ -462,7 +520,7 @@ function ResizeCorner({
   artworkHeight,
   enabled,
   pan,
-  pieces,
+  hung,
   scrollGesture,
   placement,
   arrangement,
@@ -476,7 +534,7 @@ function ResizeCorner({
   artworkHeight: number;
   enabled: boolean;
   pan: ReturnType<typeof Gesture.Pan>;
-  pieces: WallPiece[];
+  hung: SharedValue<WallPiece[]>;
   scrollGesture?: ReturnType<typeof Gesture.Native>;
   placement: HangingPlacement;
   arrangement: SharedValue<WallArrangement>;
@@ -501,7 +559,7 @@ function ResizeCorner({
       artworkWidth / artworkHeight,
     );
     const current = { ...layout, x: placement.x.get(), y: placement.y.get(), width: placement.size.get() };
-    const constrained = constrainWallPiece({ ...piece, layout: current }, next, pieces, wallWidth);
+    const constrained = constrainWallPiece({ ...piece, layout: current }, next, hung.get(), wallWidth);
     placement.jump(constrained);
     return constrained;
   }
@@ -545,10 +603,10 @@ function ResizeCorner({
 const styles = StyleSheet.create({
   hanging: { position: "absolute", left: 0, top: 0, padding: 22 },
   scaled: { transformOrigin: "top left", pointerEvents: "none" },
-  label: { marginTop: 14, pointerEvents: "none" },
-  lines: { gap: 2 },
-  artist: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
-  title: { fontSize: 12, lineHeight: 16 },
+  label: { marginTop: LABEL.top, pointerEvents: "none" },
+  lines: { gap: LABEL.gap },
+  artist: { fontSize: 12, lineHeight: LABEL.line, fontWeight: "600" },
+  title: { fontSize: 12, lineHeight: LABEL.line },
   cornerTarget: {
     position: "absolute",
     left: 0,

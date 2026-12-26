@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .train import VERSION
+from .train import RULES, VERSION
 
 if TYPE_CHECKING:
     from .train import TrainingResult
@@ -57,7 +57,7 @@ def write_report(result: "TrainingResult", *, out: Path, provenance: dict | None
             "artwork counts as wrong."
         ),
         "",
-        "| Outcome | Queries | Correct artwork | Wrong artwork | Precision | Correct / all queries |",
+        "| Outcome | Queries | Correct artwork | Wrong artwork | Precision | Recall |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for name, row in metrics["outcomes"].items():
@@ -94,7 +94,12 @@ def write_report(result: "TrainingResult", *, out: Path, provenance: dict | None
                 "nonzero predictions. Soft: the highest observed "
                 "top-1 probability retaining ≥ 0.90 correct-object recall, capped at confident. "
                 "These thresholds are selected on this holdout; this is a tuning estimate, not an "
-                "independent museum-photo evaluation. All rule constants remain at v1."
+                "independent museum-photo evaluation."
+            ),
+            "",
+            (
+                "Rule constants, set by hand rather than fitted: "
+                f"{json.dumps({name: config[name] for name in RULES})}."
             ),
             "",
             (
@@ -128,7 +133,8 @@ def write_report(result: "TrainingResult", *, out: Path, provenance: dict | None
             "## Low-texture rule sweep",
             "",
             (
-                "Diagnostic only, at the selected thresholds; retains the v1 80-keypoint / 15-inlier "
+                "Diagnostic only, at the selected thresholds; the fit itself uses the "
+                f"{config['lowTextureKeypoints']}-keypoint / {config['textured']['minInliers']}-inlier "
                 "rules. The verifier itself requires 15 inliers for a valid homography, so a 10-inlier "
                 "rule cannot relax that requirement."
             ),

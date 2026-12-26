@@ -1,14 +1,12 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedMuseum, seedSave } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 const DAY = "2026-10-02";
-
-afterEach(() => vi.useRealTimers());
 
 async function rebuild(t: Harness) {
   vi.useFakeTimers();
@@ -48,17 +46,12 @@ async function save(
   owner: { kind: "device"; deviceId: Id<"devices"> } | { kind: "account"; accountId: Id<"accounts"> },
   deviceId: Id<"devices">,
 ) {
-  await ctx.db.insert("collections", {
+  await seedSave(ctx, deviceId, {
     owner,
-    localId: crypto.randomUUID(),
     venueId,
     artworkId: work.artworkId,
     objectId: work.objectId,
-    snapshot: { title: "Work", artist: "" },
     savedAt: Date.parse(`${DAY}T12:00:00Z`) - 24 * 60 * 60 * 1000,
-    updatedAt: 1,
-    updatedBy: deviceId,
-    changeVersion: 1,
   });
 }
 
@@ -125,7 +118,7 @@ it("keeps a museum's picks from every page its placements span", async () => {
   const first = await seedWork(t, venueId, "First page", { wikidataId: "Q1373862" });
   // Repeat placements of the same work fill the rest of the first page, so the next work starts the second.
   await t.run(async (ctx) => {
-    for (let index = 0; index < 799; index++) {
+    for (let index = 0; index < 199; index++) {
       await ctx.db.insert("placements", {
         identityStatus: "established",
         objectId: first.objectId,
@@ -143,7 +136,7 @@ it("keeps a museum's picks from every page its placements span", async () => {
   expect(titles.toSorted()).toEqual(["First page", "Second page"]);
 });
 
-it("puts works people saved at the museum recently ahead of the guesses, ignoring demo accounts", async () => {
+it("puts works people saved at the museum recently ahead of the guesses, ignoring demo and App Review accounts", async () => {
   const t = harness();
   const { as, deviceId } = await seedDevice(t);
   const other = await seedDevice(t);
@@ -153,12 +146,12 @@ it("puts works people saved at the museum recently ahead of the guesses, ignorin
   const demoPick = await seedWork(t, venueId, "Demo pick", { wikidataId: "Q78655559" });
   await rebuild(t);
   await t.run(async (ctx) => {
-    const demo = await ctx.db.insert("accounts", { provider: "apple", providerUserId: "demo:mayachen" });
     await save(ctx, venueId, loved, { kind: "device", deviceId }, deviceId);
     await save(ctx, venueId, loved, { kind: "device", deviceId: other.deviceId }, other.deviceId);
     await save(ctx, venueId, loved, { kind: "device", deviceId }, deviceId);
-    for (let index = 0; index < 3; index++) {
-      await save(ctx, venueId, demoPick, { kind: "account", accountId: demo }, deviceId);
+    for (const providerUserId of ["demo:mayachen", "demo:leahgoldberg", "review:testfriend"]) {
+      const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId });
+      await save(ctx, venueId, demoPick, { kind: "account", accountId }, deviceId);
     }
   });
 

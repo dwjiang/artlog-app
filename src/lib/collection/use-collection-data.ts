@@ -1,13 +1,11 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useEffect } from "react";
-
-import { selectArtworkEncounters, selectAllArtworkPhotos } from "@/db/repos/artwork-album";
-import { listSavedWorks } from "@/db/repos/saved-works";
+import { selectArtworkEncounters } from "@/db/repos/artwork-album";
+import { listDeletedSaveIds, listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useVenueMetadata } from "@/lib/journal/use-venue-metadata";
 import { visitSummaries } from "@/lib/journal/visit-summaries";
-import { reportError } from "@/lib/observability";
 
 import { useRemovedWorkIds } from "./pending-removals";
 import { linkedVisitSearchTerms } from "./search";
@@ -15,17 +13,14 @@ import { linkedVisitSearchTerms } from "./search";
 export function useCollectionData() {
   const owner = useLocalOwner();
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
-  const photos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
   const removedIds = useRemovedWorkIds(owner);
-  const worksQuery = useLiveQuery(listSavedWorks(owner, true), [owner]);
+  const worksQuery = useLiveQuery(listSavedWorks(owner), [owner]);
+  const deletedQuery = useLiveQuery(listDeletedSaveIds(owner), [owner]);
   const visitsQuery = useLiveQuery(listVisits(owner), [owner]);
-  const hiddenIds = [
-    ...new Set([
-      ...worksQuery.data.filter((row) => row.owner === owner && row.deletedAt !== null).map((row) => row.localId),
-      ...removedIds,
-    ]),
-  ];
-  const rows = worksQuery.data.filter((row) => row.owner === owner && !hiddenIds.includes(row.localId));
+  const deletedIds = deletedQuery.data.filter((row) => row.owner === owner).map((row) => row.localId);
+  const hiddenIds = [...new Set([...deletedIds, ...removedIds])];
+  const hidden = new Set(hiddenIds);
+  const rows = worksQuery.data.filter((row) => row.owner === owner && !hidden.has(row.localId));
   const visits = visitsQuery.data.filter((row) => row.owner === owner);
   const { metadata, ready } = useVenueMetadata(
     [...visits.map((row) => row.venueId), ...rows.flatMap((row) => (row.venueId ? [row.venueId] : []))],
@@ -34,17 +29,11 @@ export function useCollectionData() {
   const visitTerms = linkedVisitSearchTerms(owner, encounters.data, visits, metadata);
   const works = rows.map((row) => ({
     ...row,
-    photoCount: photos.data.filter((photo) => photo.owner === owner && photo.savedLocalId === row.localId).length,
-    visitCount: encounters.data.filter(
-      (encounter) => encounter.owner === owner && encounter.savedLocalId === row.localId,
-    ).length,
     city: row.venueId ? metadata.get(row.venueId)?.city : undefined,
     visitSearchTerms: visitTerms.get(row.localId),
   }));
-  const error = worksQuery.error ?? visitsQuery.error ?? encounters.error ?? photos.error;
-  useEffect(() => {
-    if (error) reportError(error, "collection.load");
-  }, [error]);
+  const error = worksQuery.error ?? deletedQuery.error ?? visitsQuery.error ?? encounters.error;
+  useReportError(error, "collection.load");
   return {
     owner,
     works,
@@ -52,7 +41,11 @@ export function useCollectionData() {
     visits: visitSummaries(visits, works, metadata, owner, encounters.data),
     loading:
       !error
-      && (!worksQuery.updatedAt || !visitsQuery.updatedAt || !encounters.updatedAt || !photos.updatedAt || !ready),
+      && (!worksQuery.updatedAt
+        || !deletedQuery.updatedAt
+        || !visitsQuery.updatedAt
+        || !encounters.updatedAt
+        || !ready),
     error,
   };
 }

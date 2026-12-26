@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "./_generated/api";
 import { fileHash, fileStorage, FILE_LEASE_MS } from "./lib/fileStorage";
 import { r2 } from "./lib/r2";
 import { harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function fixture() {
   const t = harness({ transactionLimits: true });
@@ -50,13 +48,9 @@ it("verifies 32 files concurrently and accepts the batch only after every file p
   for (const file of files) await r2.put(file.id, body);
   const originalHead = vi.mocked(r2.head).getMockImplementation()!;
   let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const released = new Promise<void>((resolve) => (release = resolve));
   let startWave!: () => void;
-  const waveStarted = new Promise<void>((resolve) => {
-    startWave = resolve;
-  });
+  const waveStarted = new Promise<void>((resolve) => (startWave = resolve));
   let active = 0;
   let peak = 0;
   const head = vi.spyOn(r2, "head").mockImplementation(async (key) => {
@@ -136,5 +130,7 @@ it("leaves interrupted uploads on the existing expiry path and never resurrects 
   vi.setSystemTime(Date.now() + FILE_LEASE_MS + 1);
   await expect(t.action(internal.ingestFiles.complete, { ids: [file.id] })).rejects.toThrow("file_missing");
   await t.mutation(internal.files.expire, {});
-  expect(await t.run((ctx) => ctx.db.get("files", file.id))).toMatchObject({ state: "deleting" });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(await t.run((ctx) => ctx.db.get("files", file.id))).toBeNull();
+  expect(await r2.get(file.id)).toBeNull();
 });

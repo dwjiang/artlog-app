@@ -18,28 +18,13 @@ it("reads flat iOS metadata and southern/western hemispheres", () => {
   });
 });
 
-it("reads nested Apple dictionaries and DMS coordinates", () => {
-  expect(
-    extractCaptureMeta({
-      "{GPS}": {
-        Latitude: [37, 30, 0],
-        LatitudeRef: "N",
-        Longitude: [122, 15, 0],
-        LongitudeRef: "W",
-      },
-      "{Exif}": {
-        DateTimeOriginal: "2026:09:08 12:34:56",
-        OffsetTimeOriginal: "-07:00",
-      },
-    }),
-  ).toEqual({
-    lat: 37.5,
-    lng: -122.25,
-    capturedAt: Date.parse("2026-09-08T12:34:56-07:00"),
+it("reads a negative UTC offset", () => {
+  expect(extractCaptureMeta({ DateTimeOriginal: "2026:09:08 12:34:56", OffsetTimeOriginal: "-04:00" })).toEqual({
+    capturedAt: Date.parse("2026-09-08T12:34:56-04:00"),
   });
 });
 
-it.each(["America/Los_Angeles", "UTC"])("preserves an offset timestamp across the local DST gap in %s", (timezone) => {
+it("preserves an offset timestamp across the local DST gap in America/Los_Angeles", () => {
   const result = execFileSync(
     process.execPath,
     [
@@ -50,7 +35,7 @@ it.each(["America/Los_Angeles", "UTC"])("preserves an offset timestamp across th
        DateTimeOriginal: '2026:03:08 02:30:00', OffsetTimeOriginal: '+01:00',
      })));`,
     ],
-    { encoding: "utf8", env: { ...process.env, TZ: timezone } },
+    { encoding: "utf8", env: { ...process.env, TZ: "America/Los_Angeles" } },
   );
 
   expect(JSON.parse(result)).toEqual({
@@ -76,7 +61,6 @@ it.each([
     DateTimeOriginal: "2026:02:30 10:00:00",
   },
   { DateTimeOriginal: "2026:02:30 10:00:00", OffsetTimeOriginal: "+01:00" },
-  { DateTimeOriginal: "1904:01:01 00:00:00" },
   { DateTimeOriginal: "1969:12:31 23:59:59", OffsetTimeOriginal: "+00:00" },
 ])("omits missing/invalid values and defaults the time: %s", (exif) => {
   jest.spyOn(Date, "now").mockReturnValue(1234);

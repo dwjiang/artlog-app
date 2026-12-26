@@ -1,5 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useEffect, useMemo } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -10,9 +8,10 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectVisitArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { photoUnrecoverable } from "@/lib/files/photo-transfer-needed";
 import { captureFileUri } from "@/lib/files/photos";
-import { reportError } from "@/lib/observability";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playToggleHaptic } from "@/lib/ui/haptics";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -21,25 +20,6 @@ import { ShareTileImage } from "./share-artwork-tile";
 import { VisitPage, VisitSymbol, visitStyles } from "./visit-ui";
 
 const KIND_LABELS = { full: "full artwork", detail: "detail", label: "museum label" } as const;
-
-function SelectAllButton({
-  allSelected,
-  disabled,
-  onChange,
-}: {
-  allSelected: boolean;
-  disabled?: boolean;
-  onChange: (all: boolean) => void;
-}) {
-  return (
-    <GalleryButton
-      label={allSelected ? "Deselect all" : "Select all"}
-      fullWidth={false}
-      disabled={disabled}
-      onPress={() => onChange(!allSelected)}
-    />
-  );
-}
 
 export function SharePhotoPicker({
   work,
@@ -61,28 +41,25 @@ export function SharePhotoPicker({
     visitId,
     work.owner,
   ]);
-  useEffect(() => {
-    if (error) reportError(error, "visit.share-photos.load");
-  }, [error]);
-  const photos = useMemo(
-    () => data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId)),
-    [data, work.owner, work.cropStorageId],
-  );
+  useReportError(error, "visit.share-photos.load");
+  const photos = data.filter((row) => row.owner === work.owner && !photoUnrecoverable(row, work.cropStorageId));
   const selected = selectedIds.filter((id) => photos.some((photo) => photo.localId === id));
+  const allSelected = photos.every((photo) => selected.includes(photo.localId));
   const columns = gridColumns(fontScale > 1.15 || width < 350 ? 2 : 3, width, fontScale);
   const gap = Spacing.two;
   const size = (width - 2 * PanelLayout.paddingHorizontal - (columns - 1) * gap) / columns;
   return (
     <VisitPage>
       <View style={styles.selection}>
-        <Text style={visitStyles.fine}>
+        <Text style={visitStyles.caption}>
           {`${selected.length} of ${photos.length} ${photos.length === 1 ? "photo" : "photos"} selected`}
         </Text>
         {photos.length > 0 && (
-          <SelectAllButton
+          <GalleryButton
+            label={allSelected ? "Deselect all" : "Select all"}
+            fullWidth={false}
             disabled={disabled}
-            allSelected={photos.every((photo) => selected.includes(photo.localId))}
-            onChange={(all) => onChange(all ? photos.map((photo) => photo.localId) : [])}
+            onPress={() => onChange(allSelected ? [] : photos.map((photo) => photo.localId))}
           />
         )}
       </View>
@@ -118,6 +95,7 @@ export function SharePhotoPicker({
                   <LoadingImage
                     uri={captureFileUri(photo.path)}
                     label={`${KIND_LABELS[photo.kind]} photo`}
+                    thumbnail
                     style={{ width: size, height: size }}
                     contentFit="contain"
                   />

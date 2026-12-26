@@ -1,23 +1,17 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, settings, visits } from "@/db/schema";
 import { onCollectionChange } from "@/lib/account/sync-events";
-import { parseSeenVisits, seenVisitsKey } from "@/lib/journal/visit-seen";
+import { parseIdList } from "@/lib/journal/not-a-visit";
+import { seenVisitsKey } from "@/lib/journal/visit-seen";
 
-import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  acknowledgeAlbum,
-  addArtworkPhoto,
-  linkArtworkVisit,
-  pendingAlbum,
-  selectArtworkEncounters,
-} from "./artwork-album";
+import type { Doc, Id } from "../../../convex/_generated/dataModel";
+import { acknowledgeAlbum, linkArtworkVisit, pendingAlbum, selectArtworkEncounters } from "./artwork-album";
+import { addArtworkPhoto } from "./artwork-album.testing";
 import * as repo from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const venueId = "museum-1" as Id<"museums">;
 const first = "00000000-0000-4000-8000-000000000001";
 const second = "00000000-0000-4000-8000-000000000002";
@@ -27,6 +21,16 @@ const visit = {
   venueName: "Museum",
   visitedOn: "2024-02-29",
   timeZone: "UTC",
+};
+const remoteVisit: Doc<"visits"> = {
+  ...visit,
+  visibility: "public",
+  _id: "remote" as never,
+  _creationTime: 1,
+  owner: { kind: "device", deviceId: "device" as never },
+  updatedAt: 2,
+  updatedBy: "device" as never,
+  changeVersion: 1,
 };
 beforeEach(async () => {
   await db.delete(savedWorks);
@@ -194,20 +198,7 @@ it("accepts a remote visit the server stamped after this device crossed local mi
   jest.useFakeTimers().setSystemTime(Date.parse("2024-02-29T23:59:50Z"));
   try {
     await repo.upsertVisitsFromRemote([
-      {
-        visibility: "public" as const,
-        _id: "remote" as never,
-        _creationTime: 1,
-        owner: { kind: "device", deviceId: "device" as never },
-        localId: first,
-        venueId,
-        venueName: "Museum",
-        visitedOn: "2024-03-01",
-        timeZone: "UTC",
-        updatedAt: Date.parse("2024-03-01T00:00:10Z"),
-        updatedBy: "device" as never,
-        changeVersion: 1,
-      },
+      { ...remoteVisit, visitedOn: "2024-03-01", updatedAt: Date.parse("2024-03-01T00:00:10Z") },
     ]);
     expect(await repo.getVisit(first)).toMatchObject({
       visitedOn: "2024-03-01",
@@ -216,6 +207,17 @@ it("accepts a remote visit the server stamped after this device crossed local mi
   } finally {
     jest.useRealTimers();
   }
+});
+
+it("writes nothing for a visit this phone already has, and still takes a changed one", async () => {
+  const writes = () => db.get<{ count: number }>(sql`select total_changes() as count`).count;
+  await repo.upsertVisitsFromRemote([remoteVisit]);
+  const before = writes();
+  await repo.upsertVisitsFromRemote([remoteVisit]);
+  expect(writes()).toBe(before);
+
+  await repo.upsertVisitsFromRemote([{ ...remoteVisit, reflection: "Edited elsewhere", updatedAt: 3 }]);
+  expect(await repo.getVisit(first)).toMatchObject({ reflection: "Edited elsewhere", syncedAt: 3 });
 });
 
 it("discards a visit for good, keeping its artworks and photos but not its notes or links", async () => {
@@ -258,45 +260,21 @@ it("discards a visit for good, keeping its artworks and photos but not its notes
   expect(() => linkArtworkVisit("kept", first, owner)).toThrow("Visit is unavailable");
 });
 
+it("lists only the asked owner's visits to push", async () => {
+  await repo.upsertVisit({ ...visit, reflection: "Private note" }, "account:other");
+  expect(await repo.listUnsyncedVisits()).toEqual([]);
+  expect(await repo.listUnsyncedVisits("account:other")).toEqual([expect.objectContaining({ localId: first })]);
+});
+
 it("applies a discard made on another device", async () => {
-  await repo.upsertVisitsFromRemote([
-    {
-      visibility: "public" as const,
-      _id: "remote" as never,
-      _creationTime: 1,
-      owner: { kind: "device", deviceId: "device" as never },
-      localId: first,
-      venueId,
-      venueName: "Museum",
-      visitedOn: visit.visitedOn,
-      timeZone: "UTC",
-      deletedAt: 5,
-      updatedAt: 6,
-      updatedBy: "device" as never,
-      changeVersion: 1,
-    },
-  ]);
+  await repo.upsertVisitsFromRemote([{ ...remoteVisit, deletedAt: 5, updatedAt: 6 }]);
   expect(await repo.listVisits()).toEqual([]);
   expect(await repo.getVisit(first, undefined, { discarded: true })).toMatchObject({ deletedAt: 5, syncedAt: 6 });
 });
 
 it("unlinks artworks from a visit discarded on another device, including a link whose push is in flight", async () => {
   const owner = "account:me";
-  const remote = {
-    visibility: "public" as const,
-    _id: "remote" as never,
-    _creationTime: 1,
-    owner: { kind: "device" as const, deviceId: "device" as never },
-    localId: first,
-    venueId,
-    venueName: "Museum",
-    visitedOn: visit.visitedOn,
-    timeZone: "UTC",
-    updatedAt: 2,
-    updatedBy: "device" as never,
-    changeVersion: 1,
-  };
-  await repo.upsertVisitsFromRemote([remote], owner);
+  await repo.upsertVisitsFromRemote([remoteVisit], owner);
   const work = { owner, title: "Painting", artist: "Artist", savedAt: 1, syncedAt: 1 };
   await db.insert(savedWorks).values([
     { ...work, localId: "synced-link" },
@@ -307,7 +285,7 @@ it("unlinks artworks from a visit discarded on another device, including a link 
     { owner, savedLocalId: "new-link", visitLocalId: first },
   ]);
   const inFlight = pendingAlbum(owner);
-  await repo.upsertVisitsFromRemote([{ ...remote, deletedAt: 5, updatedAt: 6, changeVersion: 2 }], owner);
+  await repo.upsertVisitsFromRemote([{ ...remoteVisit, deletedAt: 5, updatedAt: 6, changeVersion: 2 }], owner);
   // The server answers the in-flight live link with the discard's tombstone unchanged, so no later page repeats it.
   acknowledgeAlbum(inFlight, owner);
   expect(selectArtworkEncounters(owner).all()).toEqual([]);
@@ -371,23 +349,10 @@ it("counts a visit the server sends already ended as seen, so only one that ends
   const owner = "account:seen";
   const noon = Date.parse("2024-02-29T12:00Z");
   const [arrivedEnded, endedElsewhere, endsHere] = [3, 4, 5].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
-  const remote = {
-    visibility: "public" as const,
-    _id: "remote" as never,
-    _creationTime: 1,
-    owner: { kind: "device" as const, deviceId: "device" as never },
-    venueId,
-    venueName: "Museum",
-    visitedOn: visit.visitedOn,
-    timeZone: "UTC",
-    startedAt: noon,
-    updatedAt: noon + 10,
-    updatedBy: "device" as never,
-    changeVersion: 1,
-  };
+  const remote = { ...remoteVisit, startedAt: noon, updatedAt: noon + 10 };
   const seen = async () =>
     new Set(
-      parseSeenVisits(
+      parseIdList(
         (
           await db
             .select()

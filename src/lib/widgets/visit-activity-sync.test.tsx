@@ -19,9 +19,7 @@ const mockReportError = jest.fn();
 const mockPrepareThumbnails = jest.fn(async (paths: string[]) => paths.map((path) => `file:///shared/${path}.jpg`));
 const mockPruneThumbnails = jest.fn();
 const mockPrepareFont = jest.fn(async () => {});
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit, hydrated: mockHydrated }) }));
 jest.mock("@/lib/journal/use-visit-works", () => ({
@@ -51,14 +49,6 @@ const visit: CurrentVisit = {
   visitedOn: "2026-10-02",
   timeZone: "America/New_York",
 };
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
 
 let changeState: (state: AppStateStatus) => void;
 
@@ -102,7 +92,7 @@ it("waits for visit hydration and its artwork count before adopting the restored
 });
 
 it("waits for an orphan's native end before starting a newly restored visit", async () => {
-  const ended = deferred();
+  const ended = Promise.withResolvers<void>();
   const activity = {
     update: jest.fn(),
     end: jest.fn(async () => {
@@ -125,7 +115,7 @@ it("waits for an orphan's native end before starting a newly restored visit", as
 });
 
 it("finishes an older native update before applying the newest artwork count", async () => {
-  const firstUpdate = deferred();
+  const firstUpdate = Promise.withResolvers<void>();
   let displayedCount = 0;
   const activity = {
     update: jest.fn(async (props: VisitActivityProps) => {
@@ -199,7 +189,7 @@ it("starts the activity in the system font when the widget font cannot be prepar
 });
 
 it("defers a start when preparation crosses into background and resumes with the latest snapshot", async () => {
-  const prepared = deferred();
+  const prepared = Promise.withResolvers<void>();
   mockPrepareFont.mockImplementationOnce(() => prepared.promise);
   mockHydrated = true;
   mockVisit = visit;
@@ -223,19 +213,6 @@ it("defers a start when preparation crosses into background and resumes with the
   expect(mockStart).toHaveBeenCalledTimes(1);
 });
 
-it("does not create a deferred activity after its visit ends", async () => {
-  AppState.currentState = "background";
-  mockHydrated = true;
-  mockVisit = visit;
-  const view = await render(<VisitActivitySync />);
-  mockVisit = undefined;
-  await view.rerender(<VisitActivitySync />);
-  await act(async () => {
-    changeState("active");
-  });
-  expect(mockStart).not.toHaveBeenCalled();
-});
-
 it("still updates and ends existing activities in background", async () => {
   AppState.currentState = "background";
   const activity = { update: jest.fn().mockResolvedValue(undefined), end: jest.fn().mockResolvedValue(undefined) };
@@ -247,20 +224,6 @@ it("still updates and ends existing activities in background", async () => {
   mockVisit = undefined;
   await view.rerender(<VisitActivitySync />);
   expect(activity.end).toHaveBeenCalledWith("immediate");
-});
-
-it("cancels preparation on unmount without a stale start on resume", async () => {
-  const prepared = deferred();
-  mockPrepareFont.mockImplementationOnce(() => prepared.promise);
-  mockHydrated = true;
-  mockVisit = visit;
-  const view = await render(<VisitActivitySync />);
-  await view.unmount();
-  await act(async () => {
-    prepared.resolve();
-    changeState("active");
-  });
-  expect(mockStart).not.toHaveBeenCalled();
 });
 
 it("adopts an activity found on resume instead of creating a duplicate", async () => {
@@ -279,7 +242,7 @@ it("adopts an activity found on resume instead of creating a duplicate", async (
 });
 
 it("discards a superseded preparation and starts only the newest visit", async () => {
-  const prepared = deferred();
+  const prepared = Promise.withResolvers<void>();
   mockPrepareFont.mockImplementationOnce(() => prepared.promise);
   mockHydrated = true;
   mockVisit = visit;

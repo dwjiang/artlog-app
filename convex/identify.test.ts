@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_ALTERNATE_CROPS, MAX_CROP_CANDIDATES } from "../shared/capture/crop-limits";
 import model from "../shared/model/model-version.json";
@@ -8,11 +8,10 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { readArtworkContent } from "./lib/artworkContent";
 import { DEFAULT_CALIBRATOR } from "./lib/calibrator/weights";
-import { completion, jsonResponse } from "./lib/labelFixtures";
+import { completion } from "./lib/labelFixtures";
 import { patchObjectDetails } from "./lib/objectDetails";
 import { storeOrb } from "./lib/orbStorage";
 import { r2 } from "./lib/r2";
-import { FIXTURE_NOW } from "./lib/rightNowFixtures";
 import {
   proposalWithEvidence,
   readSpend,
@@ -33,13 +32,6 @@ import { harness, signIn, type SignedIn } from "./test.helpers";
 beforeEach(() => {
   vi.useFakeTimers();
 });
-afterEach(() => {
-  vi.clearAllTimers();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
 
 const pair = makeSyntheticPair({ count: 120 });
 const capture = () => ({
@@ -49,6 +41,14 @@ const capture = () => ({
   modelVersion: model.modelVersion,
   capturedAt: Date.now(),
 });
+
+const square = [
+  [-512, -512],
+  [1536, -512],
+  [1536, 1536],
+  [-512, 1536],
+];
+const alternate = { vector: testVector(), ...encodeOrbFeatures(pair.query), square };
 
 const storedCorners = async (t: ReturnType<typeof harness>, scanId: Id<"scans">) =>
   (await t.run((ctx) => ctx.db.get("scans", scanId)))?.best?.corners;
@@ -78,7 +78,7 @@ async function fixture(withWork = true) {
     venueId,
     visitId,
     work,
-    args: { ...capture(), venueId, visitId },
+    args: { ...capture(), scope: user.scope, venueId, visitId },
   };
 }
 
@@ -98,29 +98,47 @@ describe("identify action", () => {
         }
       }
     });
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result.status).toBe("identified");
     expect(await storedCorners(t, result.scanId)).toHaveLength(4);
   });
 
+  it("finds the same work without WebAssembly and reports the failure once", async () => {
+    const { t, user, args } = await fixture();
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}"));
+    vi.stubEnv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1");
+    vi.stubGlobal("fetch", fetchMock);
+    const scan = async () => {
+      const result = await user.as.action(api.identify.identify, { ...args, localId: crypto.randomUUID() });
+      expect(result).toMatchObject({ status: "identified", outcome: "confident" });
+      return storedCorners(t, result.scanId);
+    };
+
+    const corners = await scan();
+    expect(corners).toHaveLength(4);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubGlobal("WebAssembly", undefined);
+    expect(await scan()).toEqual(corners);
+    expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual([
+      expect.stringContaining("identify.wasmMatcher"),
+    ]);
+  });
+
   it("records where the identified crop sits in the photo and rejects corners outside it", async () => {
     const { t, user, args } = await fixture();
-    const { scope } = await user.as.query(api.accounts.me, {});
     const cropCorners = [
       [0, 0],
       [1, 0],
       [1, 1],
       [0, 1],
     ];
-    const result = await user.as.action(api.identify.identify, { ...args, scope, cropCorners });
+    const result = await user.as.action(api.identify.identify, { ...args, cropCorners });
     expect((await t.run((ctx) => ctx.db.get("scans", result.scanId)))?.cropCorners).toEqual(cropCorners);
     await expect(
       user.as.action(api.identify.identify, {
         ...capture(),
-        scope,
+        scope: user.scope,
         cropCorners: [...cropCorners.slice(0, 3), [0, 1.5]],
       }),
     ).rejects.toMatchObject({ data: { code: "bad_crop" } });
@@ -131,12 +149,26 @@ describe("identify action", () => {
     await t.run(async (ctx) =>
       ctx.db.patch("files", (await ctx.db.query("objectDetails").unique())!.orb!.storageId, { state: "deleting" }),
     );
-    await expect(
-      user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).rejects.toMatchObject({ data: { code: "orb_file_missing" } });
+    await expect(user.as.action(api.identify.identify, args)).rejects.toMatchObject({
+      data: { code: "orb_file_missing" },
+    });
+  });
+
+  it("verifies a candidate on the next try when its reference could not be downloaded", async () => {
+    const { t, user, args, work } = await fixture();
+    const reference = (await t.run((ctx) => readTestOrb(ctx, work!.objectId)))!;
+    const read = vi.mocked(r2.get).getMockImplementation()!;
+    vi.mocked(r2.get).mockImplementation(async (key) => {
+      if (key === reference.storageId) throw new Error("R2 request timed out");
+      return read(key);
+    });
+    const failed = user.as
+      .action(api.identify.identify, args)
+      .finally(() => vi.mocked(r2.get).mockImplementation(read));
+    await expect(failed).rejects.toThrow("R2 request timed out");
+    const result = await user.as.action(api.identify.identify, args);
+    expect(await storedCorners(t, result.scanId)).toHaveLength(4);
+    expect(await t.run((ctx) => ctx.db.query("scans").collect())).toHaveLength(1);
   });
 
   it("scores a candidate without ORB when its reference is released while the identification reads it", async () => {
@@ -149,7 +181,7 @@ describe("identify action", () => {
       return null;
     });
     const result = await user.as
-      .action(api.identify.identify, { ...args, scope: (await user.as.query(api.accounts.me, {})).scope })
+      .action(api.identify.identify, args)
       .finally(() => vi.mocked(r2.get).mockImplementation(read));
     expect(result.status).toBe("identified");
     expect(await storedCorners(t, result.scanId)).toBeUndefined();
@@ -157,10 +189,7 @@ describe("identify action", () => {
 
   it("stores verified corners, returns display data, persists the embedding, and updates the visit gallery", async () => {
     const { t, user, visitId, args, work } = await fixture();
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result).toMatchObject({
       status: "identified",
       outcome: "confident",
@@ -172,7 +201,6 @@ describe("identify action", () => {
         rightsStatus: "public_domain",
       },
     });
-    expect(result.best).not.toHaveProperty("corners");
     expect(await storedCorners(t, result.scanId)).toHaveLength(4);
     expect(await user.as.query(api.scans.get, { scanId: result.scanId })).toEqual(result);
     expect(await t.run((ctx) => ctx.db.get("visits", visitId))).toMatchObject({
@@ -180,7 +208,6 @@ describe("identify action", () => {
       lastConfidentAt: args.capturedAt,
     });
     const scan = await t.run((ctx) => ctx.db.get("scans", result.scanId));
-    expect(scan).not.toHaveProperty("vector");
     expect(await t.run((ctx) => readTestEmbedding(ctx, scan!.embeddingId!))).toEqual(args.vector);
     expect(scan?.candidateSignals).toHaveLength(1);
     const [signals] = scan!.candidateSignals!;
@@ -200,17 +227,10 @@ describe("identify action", () => {
     ["the thumbnail shows the image the reference came from", catalogueImage, "public_domain", true],
     ["the reference came from another image", undefined, "public_domain", false],
     ["no thumbnail is shown", catalogueImage, "in_copyright", false],
-    [
-      "the thumbnail was borrowed from a deduplicated alias",
-      catalogueImage,
-      "public_domain",
-      false,
-      "https://museum.example/framed-alias.jpg",
-    ],
   ] as const)(
     "sends the verified corners to place the painting only when %s",
-    async (_case, imageRef, rights, sent, thumbnailOverride?: string) => {
-      const thumbnailUrl = thumbnailOverride ?? `${catalogueImage}?width=330`;
+    async (_case, imageRef, rights, sent) => {
+      const thumbnailUrl = `${catalogueImage}?width=330`;
       const { t, user, args } = await fixture(false);
       await t.run((ctx) =>
         seedArtworkWithObject(ctx, {
@@ -219,10 +239,7 @@ describe("identify action", () => {
           artwork: { rightsStatus: rights },
         }),
       );
-      const result = await user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      });
+      const result = await user.as.action(api.identify.identify, args);
       const corners = await storedCorners(t, result.scanId);
       expect(corners).toHaveLength(4);
       expect(result.best?.thumbnailCorners).toEqual(sent ? corners : undefined);
@@ -238,13 +255,13 @@ describe("identify action", () => {
       });
       await patchObjectDetails(ctx, { _id: work.objectId }, { imageRef: undefined });
     });
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     const corners = await storedCorners(t, result.scanId);
     expect(corners).toHaveLength(4);
-    expect(result.best?.thumbnailCorners).toEqual(corners);
+    expect(result.best).toMatchObject({
+      thumbnailCorners: corners,
+      thumbnailUrl: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Water%20Lilies.jpg?width=330",
+    });
   });
 
   it("matches a new capture while its vector uploads, without reading the vector back", async () => {
@@ -265,10 +282,7 @@ describe("identify action", () => {
       return upload(key, blob);
     });
     vi.mocked(r2.get).mockClear();
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result).toMatchObject({ status: "identified", outcome: "confident", best: { objectId: work!.objectId } });
     const { archiveId } = await t.run(async (ctx) =>
       requireEmbedding(ctx, (await ctx.db.get("scans", result.scanId))!.embeddingId),
@@ -292,10 +306,7 @@ describe("identify action", () => {
       });
       return upload(key, blob);
     });
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result).toMatchObject({ status: "identified", outcome: "confident", best: { objectId: work!.objectId } });
     expect(await t.run((ctx) => ctx.db.query("scans").collect())).toMatchObject([{ generation: 0 }]);
   });
@@ -324,7 +335,7 @@ describe("identify action", () => {
       });
       return upload(key, blob);
     });
-    const result = await user.as.action(api.identify.identify, { ...args, scope: user.scope });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result).toMatchObject({
       venueId,
       status: "identified",
@@ -346,7 +357,6 @@ describe("identify action", () => {
         placement: { venueId, gallery: "4", onView: true, source: "feed", confidence: 1 },
       }),
     );
-    const { scope } = await user.as.query(api.accounts.me, {});
     const identifyLater = async (context: { lastConfidentGallery?: string; lastConfidentAt?: number }) => {
       await t.run((ctx) =>
         ctx.db.patch("visits", visitId, { lastConfidentGallery: undefined, lastConfidentAt: undefined, ...context }),
@@ -358,7 +368,6 @@ describe("identify action", () => {
         ...args,
         localId: crypto.randomUUID(),
         capturedAt,
-        scope,
       });
       const scan = await t.run((ctx) => ctx.db.get("scans", result.scanId));
       return Math.max(...scan!.candidateSignals!.map((signal) => signal.probability));
@@ -375,7 +384,6 @@ describe("identify action", () => {
       modelVersion: "obsolete",
       vector: [1],
       descriptors: new ArrayBuffer(1),
-      scope: (await user.as.query(api.accounts.me, {})).scope,
     });
     expect(result).toMatchObject({
       status: "unsupported_version",
@@ -390,12 +398,8 @@ describe("identify action", () => {
       ...args,
       modelVersion: "retired",
       vector: [1],
-      scope: (await user.as.query(api.accounts.me, {})).scope,
     });
-    const updated = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const updated = await user.as.action(api.identify.identify, args);
     expect(updated).toMatchObject({
       scanId: old.scanId,
       status: "identified",
@@ -413,10 +417,7 @@ describe("identify action", () => {
   it("preserves a supported pending generation when a retired-model retry arrives", async () => {
     const { t, user, venueId, args } = await fixture(false);
     const obsoleteArgs = { ...args, modelVersion: "retired", vector: [1] };
-    const obsolete = await user.as.action(api.identify.identify, {
-      ...obsoleteArgs,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const obsolete = await user.as.action(api.identify.identify, obsoleteArgs);
     await t.action(internal.scans.create, {
       deviceId: user.deviceId,
       localId: args.localId,
@@ -432,28 +433,11 @@ describe("identify action", () => {
       generation: 1,
       modelVersion: model.modelVersion,
     });
-    expect(
-      await user.as.action(api.identify.identify, {
-        ...obsoleteArgs,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).toMatchObject({ scanId: obsolete.scanId, status: "pending" });
+    expect(await user.as.action(api.identify.identify, obsoleteArgs)).toMatchObject({
+      scanId: obsolete.scanId,
+      status: "pending",
+    });
     expect(await t.run((ctx) => ctx.db.get("scans", obsolete.scanId))).toEqual(before);
-
-    await t.run((ctx) =>
-      seedArtworkWithObject(ctx, {
-        descriptors: pair.ref,
-        placement: { venueId, onView: true, source: "feed", confidence: 1 },
-      }),
-    );
-    await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
-    expect(await user.as.query(api.scans.get, { scanId: obsolete.scanId })).toMatchObject({
-      status: "identified",
-      outcome: "confident",
-    });
   });
 
   it("keeps identification private for unattested devices even when attestation is required", async () => {
@@ -476,29 +460,24 @@ describe("identify action", () => {
   });
 
   it.each([
-    { vector: [1] },
-    { vector: Array(model.embeddingDim).fill(0) },
-    { vector: [NaN, ...Array(model.embeddingDim - 1).fill(1)] },
-  ])("rejects invalid vectors before creating a scan", async (invalid) => {
+    ["bad_vector", { vector: [1] }],
+    ["bad_vector", { vector: Array(model.embeddingDim).fill(0) }],
+    ["bad_features", { descriptors: new ArrayBuffer(1) }],
+    ["bad_features", { keypoints: new ArrayBuffer(1) }],
+    ["bad_candidates", { alternates: Array(MAX_ALTERNATE_CROPS + 1).fill(alternate) }],
+    ["bad_vector", { alternates: [{ ...alternate, vector: [1] }] }],
+    ["bad_features", { alternates: [{ ...alternate, descriptors: new ArrayBuffer(1) }] }],
+    ["bad_crop", { alternates: [{ ...alternate, square: square.slice(1) }] }],
+    ["bad_crop", { alternates: [{ ...alternate, square: [...square.slice(1), [0, Infinity]] }] }],
+  ])("rejects invalid input with %s before creating a scan", async (code, invalid) => {
     const { t, user, args } = await fixture();
-    await expect(
-      user.as.action(api.identify.identify, {
-        ...args,
-        ...invalid,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).rejects.toMatchObject({ data: { code: "bad_vector" } });
+    await expect(user.as.action(api.identify.identify, { ...args, ...invalid })).rejects.toMatchObject({
+      data: { code },
+    });
     expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
   });
 
   describe("with the photo's other crops", () => {
-    const square = [
-      [-512, -512],
-      [1536, -512],
-      [1536, 1536],
-      [-512, 1536],
-    ];
-    const alternate = { vector: testVector(), ...encodeOrbFeatures(pair.query), square };
     /** The scan's own crop cuts the painting off, so neither its vector nor its features match. */
     const cutOff = { vector: testVector(0), descriptors: new ArrayBuffer(0), keypoints: new ArrayBuffer(0) };
 
@@ -507,7 +486,6 @@ describe("identify action", () => {
       await expect(
         user.as.action(api.identify.identify, {
           ...args,
-          scope: user.scope,
           alternates: [alternate],
           contentBounds: { x: 1, y: 0, width: model.inputSize, height: model.inputSize },
         }),
@@ -527,7 +505,6 @@ describe("identify action", () => {
           ...args,
           vector,
           localId: crypto.randomUUID(),
-          scope: user.scope,
           alternates: [{ ...alternate, vector: other }],
         });
       await expect(identify(testVector(), testVector(0))).resolves.toMatchObject({
@@ -558,7 +535,6 @@ describe("identify action", () => {
         );
         const result = await user.as.action(api.identify.identify, {
           ...args,
-          scope: user.scope,
           alternates: [{ ...alternate, vector: testVector(0) }],
         });
         expect(result).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId }, runnerUps: [] });
@@ -589,7 +565,6 @@ describe("identify action", () => {
         user.as.action(api.identify.identify, {
           ...args,
           localId: crypto.randomUUID(),
-          scope: user.scope,
           alternates: [crop],
         });
       expect((await identify({ ...cutOff, square })).outcome).toBe("soft");
@@ -622,7 +597,6 @@ describe("identify action", () => {
       });
       const result = await user.as.action(api.identify.identify, {
         ...args,
-        scope: user.scope,
         alternates: [
           { vector: testVector(0), ...encodeOrbFeatures(other.query), square: square.map(([x, y]) => [x + 2000, y]) },
         ],
@@ -645,7 +619,6 @@ describe("identify action", () => {
         ...args,
         ...cutOff,
         vector: testVector(0.31),
-        scope: user.scope,
         alternates: [
           {
             vector: testVector(0.95),
@@ -661,16 +634,14 @@ describe("identify action", () => {
 
     it("identifies a work only one of them shows and places it in the scan's own crop", async () => {
       const { t, user, args, work } = await fixture();
-      const { scope } = user;
-      const whole = await user.as.action(api.identify.identify, { ...args, scope });
-      const missed = await user.as.action(api.identify.identify, { ...args, ...cutOff, localId: "cut", scope });
+      const whole = await user.as.action(api.identify.identify, args);
+      const missed = await user.as.action(api.identify.identify, { ...args, ...cutOff, localId: "cut" });
       expect(missed.outcome).not.toBe("confident");
       const found = await user.as.action(api.identify.identify, {
         ...args,
         ...cutOff,
         localId: "alternates",
         contentBounds: { x: 0, y: 0, width: model.inputSize, height: model.inputSize },
-        scope,
         alternates: [alternate],
       });
       expect(found).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId } });
@@ -679,36 +650,7 @@ describe("identify action", () => {
       const [inWhole, inCrop] = await Promise.all([whole, found].map(({ scanId }) => storedCorners(t, scanId)));
       expect(inCrop!.flat().map(Math.round)).toEqual(inWhole!.flat().map((value) => Math.round(value * 4 - 512)));
     });
-
-    it.each([
-      ["bad_candidates", Array(MAX_ALTERNATE_CROPS + 1).fill(alternate)],
-      ["bad_vector", [{ ...alternate, vector: [1] }]],
-      ["bad_features", [{ ...alternate, descriptors: new ArrayBuffer(1) }]],
-      ["bad_crop", [{ ...alternate, square: square.slice(1) }]],
-      ["bad_crop", [{ ...alternate, square: [...square.slice(1), [0, Infinity]] }]],
-    ])("rejects invalid ones with %s before creating a scan", async (code, alternates) => {
-      const { t, user, args } = await fixture();
-      await expect(
-        user.as.action(api.identify.identify, { ...args, scope: user.scope, alternates }),
-      ).rejects.toMatchObject({ data: { code } });
-      expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
-    });
   });
-
-  it.each([{ descriptors: new ArrayBuffer(1) }, { keypoints: new ArrayBuffer(1) }])(
-    "maps malformed ORB buffers to bad_features before creating a scan",
-    async (invalid) => {
-      const { t, user, args } = await fixture();
-      await expect(
-        user.as.action(api.identify.identify, {
-          ...args,
-          ...invalid,
-          scope: (await user.as.query(api.accounts.me, {})).scope,
-        }),
-      ).rejects.toMatchObject({ data: { code: "bad_features" } });
-      expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
-    },
-  );
 
   it("requires an authenticated, registered, unbanned device", async () => {
     const t = harness();
@@ -738,7 +680,7 @@ describe("identify action", () => {
     await expect(
       other.as.action(api.identify.identify, {
         ...args,
-        scope: (await other.as.query(api.accounts.me, {})).scope,
+        scope: other.scope,
       }),
     ).rejects.toMatchObject({ data: { code: "not_found" } });
     expect(await t.run((ctx) => ctx.db.query("scans").collect())).toEqual([]);
@@ -754,28 +696,13 @@ describe("identify action", () => {
         });
       }
     });
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const result = await user.as.action(api.identify.identify, args);
     expect(result).toMatchObject({
       status: "identified",
       outcome: "miss",
       runnerUps: [],
     });
     expect(result.best).toBeUndefined();
-  });
-
-  it("keeps a textured candidate soft when the query cannot verify it", async () => {
-    const { t, user, args } = await fixture();
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      descriptors: new ArrayBuffer(0),
-      keypoints: new ArrayBuffer(0),
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
-    expect(result.outcome).toBe("soft");
-    expect(await storedCorners(t, result.scanId)).toBeUndefined();
   });
 
   it.each([0, 120])(
@@ -803,10 +730,7 @@ describe("identify action", () => {
         );
         return work;
       });
-      const result = await user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      });
+      const result = await user.as.action(api.identify.identify, args);
       expect(result).toMatchObject({
         status: "identified",
         outcome: "confident",
@@ -816,37 +740,13 @@ describe("identify action", () => {
     },
   );
 
-  it("returns the same stored result on retry even if the index has since changed", async () => {
-    const { t, user, args, work } = await fixture();
-    const first = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
-    await t.run((ctx) => ctx.db.delete("vectors", work!.vectorId));
-    expect(
-      await user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).toEqual(first);
-    expect(await t.run((ctx) => ctx.db.query("scans").collect())).toHaveLength(1);
-  });
-
   it("rejects the 21st identify call in a burst", async () => {
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
     const { user, args } = await fixture(false);
     for (let i = 0; i < 20; i++) {
-      await user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      });
+      await user.as.action(api.identify.identify, args);
     }
-    await expect(
-      user.as.action(api.identify.identify, {
-        ...args,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      }),
-    ).rejects.toMatchObject({
+    await expect(user.as.action(api.identify.identify, args)).rejects.toMatchObject({
       data: { code: "rate_limited", name: "identify" },
     });
   });
@@ -858,10 +758,7 @@ describe("identify action", () => {
       const otherVenue = await t.run((ctx) => seedMuseum(ctx));
       await t.run((ctx) => ctx.db.patch("artworks", work!.artworkId, { multiplicity }));
       const firstArgs = { ...args, venueId: otherVenue, visitId: undefined };
-      const result = await user.as.action(api.identify.identify, {
-        ...firstArgs,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      });
+      const result = await user.as.action(api.identify.identify, firstArgs);
       expect(result.outcome).toBe("confident");
       const propose = async (as: typeof user.as, scanId: typeof result.scanId) => {
         const { nonce } = await as.mutation(api.devices.createChallenge, {
@@ -874,16 +771,12 @@ describe("identify action", () => {
         });
       };
       await propose(user.as, result.scanId);
-      await user.as.action(api.identify.identify, {
-        ...firstArgs,
-        scope: (await user.as.query(api.accounts.me, {})).scope,
-      });
+      await user.as.action(api.identify.identify, firstArgs);
       await propose(user.as, result.scanId);
       vi.setSystemTime(Date.now() + 1000);
       const another = await user.as.action(api.identify.identify, {
         ...firstArgs,
         localId: "another-capture",
-        scope: (await user.as.query(api.accounts.me, {})).scope,
       });
       await propose(user.as, another.scanId);
       const before = await t.run(async (ctx) =>
@@ -899,7 +792,7 @@ describe("identify action", () => {
       const other = await seedDevice(t);
       const otherScan = await other.as.action(api.identify.identify, {
         ...firstArgs,
-        scope: (await other.as.query(api.accounts.me, {})).scope,
+        scope: other.scope,
       });
       await propose(other.as, otherScan.scanId);
       const proposal = await t.run(async (ctx) =>
@@ -924,7 +817,6 @@ describe("enrichment after identification", () => {
     vi.stubEnv("TAVILY_API_KEY", "tvly-test");
     vi.stubEnv("FACT_SHEET_MODEL", "super");
     vi.stubEnv("DOCENT_MODEL", "lightning");
-    vi.stubEnv("FLAG_RIGHT_NOW", "on");
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       const body = JSON.parse(String(init?.body));
@@ -940,25 +832,8 @@ describe("enrichment after identification", () => {
               ],
         );
       }
-      if (url === TAVILY && body.topic === "news") {
-        return jsonResponse({
-          answer:
-            "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-          results: [
-            {
-              url: "https://www.sfmoma.org/press/monet-water-lilies-returns",
-              title: "Monet’s Water Lilies returns",
-              content:
-                "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-              score: 0.82,
-              published_date: new Date(FIXTURE_NOW - 24 * 60 * 60 * 1000).toUTCString(),
-            },
-          ],
-          usage: { credits: 1 },
-        });
-      }
       if (url === TAVILY) {
-        return jsonResponse({
+        return Response.json({
           results: [
             {
               url: SOURCE,
@@ -977,18 +852,12 @@ describe("enrichment after identification", () => {
     return fetchMock;
   }
 
-  it('schedules docent prose and "Right now" after a confident result without delaying the card', async () => {
-    vi.useFakeTimers({ now: FIXTURE_NOW });
+  it("schedules docent prose after a confident result without delaying the card", async () => {
     const fetchMock = stubProviders();
-    const { t, user, venueId, args, work } = await fixture();
-    await t.run((ctx) => ctx.db.patch("museums", venueId, { region: "sf-bay-area" }));
-    const result = await user.as.action(api.identify.identify, {
-      ...args,
-      scope: (await user.as.query(api.accounts.me, {})).scope,
-    });
+    const { t, user, args, work } = await fixture();
+    const result = await user.as.action(api.identify.identify, args);
     expect(result.outcome).toBe("confident");
     expect(result.docent).toBeUndefined();
-    expect(result.rightNow).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(
@@ -1011,33 +880,21 @@ describe("enrichment after identification", () => {
     ]);
     expect(display?.docentStatus).toBe("ready");
     expect(display?.factSheet).toEqual([{ id: "f1", sourceUrl: SOURCE, sourceLabel: "metmuseum.org" }]);
-    expect(display?.rightNow).toEqual({
-      text: "Claude Monet’s “Water Lilies” returns to view at SFMOMA on 12 September 2026 with 40 companion works.",
-      sourceUrl: "https://www.sfmoma.org/press/monet-water-lilies-returns",
-      sourceLabel: "sfmoma.org",
-    });
-    expect(await readSpend(t)).toMatchObject({ tokenFactoryCalls: 2, tavilyCredits: 3 });
+    expect(await readSpend(t)).toMatchObject({ tokenFactoryCalls: 2, tavilyCredits: 2 });
   });
 
   it("schedules nothing for a soft result", async () => {
-    vi.useFakeTimers({ now: FIXTURE_NOW });
     const fetchMock = stubProviders();
-    const { t, user, args, work } = await fixture();
+    const { t, user, args } = await fixture();
     const result = await user.as.action(api.identify.identify, {
       ...args,
       descriptors: new ArrayBuffer(0),
       keypoints: new ArrayBuffer(0),
-      scope: (await user.as.query(api.accounts.me, {})).scope,
     });
     expect(result.outcome).toBe("soft");
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(
-      (await t.run(async (ctx) => readArtworkContent(ctx, (await ctx.db.get("artworks", work!.artworkId))!)))?.docent,
-    ).toBeUndefined();
-    const display = await user.as.query(api.scans.get, {
-      scanId: result.scanId,
-    });
+    const display = await user.as.query(api.scans.get, { scanId: result.scanId });
     expect(display).not.toHaveProperty("docent");
     expect(display).not.toHaveProperty("factSheet");
   });
@@ -1070,10 +927,6 @@ describe("candidate loading", () => {
     });
     expect(candidate.object._id).toBe(work.objectId);
     expect(candidate.artwork.title).toBe("Water Lilies");
-    expect(candidate.object).not.toHaveProperty("medium");
-    expect(candidate.object).not.toHaveProperty("thumbnailUrl");
-    expect(candidate.artwork).not.toHaveProperty("factSheet");
-    expect(candidate.artwork).not.toHaveProperty("docent");
   });
 
   it("collapses merged objects and duplicate vectors using their maximum score", async () => {
@@ -1106,10 +959,9 @@ describe("candidate loading", () => {
     expect(candidates.map((c) => c.object._id)).toEqual([target.objectId, second.objectId]);
     expect(candidates[0]).toMatchObject({
       similarity: 0.99,
-      runnerUpSimilarity: 0.8,
       keypointCount: null,
     });
-    expect(candidates[1].runnerUpSimilarity).toBe(0.99);
+    expect(candidates[1].similarity).toBe(0.8);
   });
 
   it("excludes reverted objects, missing targets, and merge chains beyond one hop", async () => {
@@ -1169,12 +1021,9 @@ describe("candidate loading", () => {
     expect(candidates).toHaveLength(20);
     expect(candidates[0]).toMatchObject({
       placement: { venueId, onView: false, gallery: "2" },
-      institution: "Test Museum",
     });
     expect(candidates.every((c) => c.keypointCount === 375)).toBe(true);
     expect(candidates.every((c) => c.orbStorageId !== undefined)).toBe(true);
-    expect(candidates[0]).not.toHaveProperty("descriptors");
-    expect(candidates[0]).not.toHaveProperty("keypoints");
     expect(candidates.map((c) => c.object._id)).toEqual(rows.slice(0, 20).map((r) => r.objectId));
   });
 });

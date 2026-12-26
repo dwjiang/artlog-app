@@ -13,10 +13,12 @@ export const VISIT_VISIBILITY = {
   public: { label: "Public", icon: "globe" },
 } as const;
 
-const CHOICES = ["private", "friends", "public"] as const;
+export const VISIBILITY_OPTIONS = (["private", "friends", "public"] as const).map((value) => ({
+  value,
+  label: VISIT_VISIBILITY[value].label,
+}));
 const LABEL = "Visibility";
 
-/** Chooses who can see a visit and its shared version, as a form row. */
 export function VisitVisibilityPicker({
   value,
   onChange,
@@ -39,19 +41,15 @@ export function VisitVisibilityPicker({
         value={value}
         onChange={onChange}
         disabled={disabled}
-        options={CHOICES.map((choice) => ({
-          value: choice,
-          label: VISIT_VISIBILITY[choice].label,
-        }))}
+        options={VISIBILITY_OPTIONS}
       />
-      {note && <Text style={visitStyles.fine}>{note}</Text>}
+      {note && <Text style={visitStyles.caption}>{note}</Text>}
     </View>
   );
 }
 
 export type VisitAudienceFilterValue = VisitVisibility | "all";
 
-/** Narrows a list of visits to one visibility, offering only the visibilities the viewer can see. */
 export function VisitAudienceFilter({
   value,
   choices,
@@ -68,10 +66,7 @@ export function VisitAudienceFilter({
       onChange={onChange}
       options={[
         { value: "all", label: "All Visits" },
-        ...CHOICES.filter((choice) => choices.includes(choice)).map((choice) => ({
-          value: choice,
-          label: VISIT_VISIBILITY[choice].label,
-        })),
+        ...VISIBILITY_OPTIONS.filter((option) => choices.includes(option.value)),
       ]}
     />
   );

@@ -1,6 +1,5 @@
 import { useConvex } from "convex/react";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ScrollView, View } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -8,76 +7,95 @@ import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery } from "@/constants/theme";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { useListening } from "@/lib/audio/use-listening";
+import { reportWhenOnline } from "@/lib/audio/narration-diagnostics";
+import { offeredGuide, rememberedGuide, rememberGuide } from "@/lib/audio/remembered-guide";
+import { useListeningTracks } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
+import { reportError } from "@/lib/observability";
 import { playLightHaptic } from "@/lib/ui/haptics";
-import { withTimeout } from "@/lib/with-timeout";
+import { showErrorToast } from "@/lib/ui/toast";
+import { useServerUnreachable } from "@/lib/use-server-unreachable";
+import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 
 import { api } from "../../../convex/_generated/api";
 import { ArtworkThumbnail } from "./artwork-thumbnail";
 
 const NARRATION_LOOKUP_TIMEOUT_MS = 15_000;
-type AddRequest = { status: "idle" } | { status: "pending"; localId: string } | { status: "error"; message: string };
 
-export function AddSavedWorks() {
+// The player around this list re-renders with every playback position, and a render here draws every saved work.
+export const AddSavedWorks = memo(function AddSavedWorks() {
   const owner = useLocalOwner();
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
-  const works = data.filter((work) => work.owner === owner && !work.deletedAt);
+  const works = data.filter((work) => work.owner === owner);
   const client = useConvex();
-  const audio = useListening();
-  const [request, setRequest] = useState<AddRequest>({ status: "idle" });
-  const pending = request.status === "pending" ? request.localId : undefined;
-  const add = async (work: SavedWork) => {
-    if (!work.artworkId || pending) return;
+  const serverUnreachable = useServerUnreachable();
+  const audio = useListeningTracks();
+  const [pending, setPending] = useState<string>();
+  const add = async (work: SavedWork, unreachable = serverUnreachable) => {
+    const { artworkId } = work;
+    if (!artworkId || pending) return;
     const scope = captureOwner();
-    setRequest({ status: "pending", localId: work.localId });
-    // Every outcome leaves pending, so no lookup keeps the list disabled; one for a replaced owner ends silently.
-    const settle = (message?: string) =>
-      setRequest(message && scope.isOwnerCurrent() ? { status: "error", message } : { status: "idle" });
+    setPending(work.localId);
+    // A lookup for a replaced owner ends silently, as does one that Stop Listening outran: the queue is empty, and a
+    // work added now would start behind the next guide.
+    const wanted = () => scope.isOwnerCurrent() && !!audio.controller.snapshot().current;
+    // Every outcome leaves pending, so no lookup keeps the list disabled.
+    const settle = (message?: string, onRetry?: () => void) => {
+      setPending(undefined);
+      if (message && wanted()) showErrorToast(message, onRetry);
+    };
     try {
-      // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
-      const enriched = await withTimeout(
-        client.query(api.artworks.enrichment, { artworkId: work.artworkId }),
-        NARRATION_LOOKUP_TIMEOUT_MS,
-        "Narration lookup timed out",
-      );
-      if (!scope.isOwnerCurrent()) {
+      let guide = unreachable ? rememberedGuide(artworkId) : undefined;
+      let thumbnailUrl: string | undefined;
+      if (!guide) {
+        // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
+        const enriched = await withTimeout(
+          client.query(api.artworks.enrichment, { artworkId }),
+          NARRATION_LOOKUP_TIMEOUT_MS,
+          "Narration lookup timed out",
+        );
+        guide = offeredGuide(enriched);
+        thumbnailUrl = enriched?.thumbnailUrl;
+        rememberGuide(artworkId, guide);
+      }
+      if (!wanted()) {
         settle();
         return;
       }
-      if (!enriched?.narrationAvailable) {
+      if (!guide) {
         settle(`Narration isn’t available for ${work.title} yet.`);
         return;
       }
       playLightHaptic();
       audio.controller.enqueue({
         work: {
-          artworkId: work.artworkId,
+          artworkId,
           title: work.title,
           artist: work.artist,
           date: work.date || undefined,
           savedId: work.localId,
-          imageUri: work.cropPath ? captureFileUri(work.cropPath) : enriched.thumbnailUrl,
-          facts: enriched.narrationFacts ?? [],
-          researchUpdatedAt: enriched.narrationResearchUpdatedAt,
-          opening: enriched.narrationOpening,
-          renderId: enriched.narrationRenderId,
+          imageUri: work.cropPath ? captureFileUri(work.cropPath) : thumbnailUrl,
+          ...guide,
         },
       });
       settle();
-    } catch {
-      settle("Couldn’t load narration. Check your connection and try again.");
+    } catch (cause) {
+      const operation = "narration.queue.lookup";
+      const data = { artworkId };
+      if (cause instanceof TimeoutError) {
+        void reportWhenOnline(cause.message, operation, data);
+        settle("Couldn’t load narration. Check your connection and try again.", () => void add(work, true));
+      } else {
+        reportError(cause, operation, { data });
+        settle("Narration is unavailable right now.", () => void add(work));
+      }
     }
   };
   return (
     <ScrollView contentContainerStyle={{ padding: 24, gap: 12 }}>
-      {request.status === "error" && (
-        <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-          {request.message}
-        </Text>
-      )}
       {works.length === 0 && (
         <Text themeColor="textSecondary">
           {loadError
@@ -102,7 +120,11 @@ export function AddSavedWorks() {
               borderColor: Gallery.softBorder,
             }}
           >
-            <ArtworkThumbnail uri={work.cropPath ? captureFileUri(work.cropPath) : undefined} title={work.title} />
+            <ArtworkThumbnail
+              uri={work.cropPath ? captureFileUri(work.cropPath) : undefined}
+              title={work.title}
+              size={44}
+            />
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 14, fontWeight: "600" }}>{work.title}</Text>
               <Text variant="metadata" themeColor="textSecondary">
@@ -126,4 +148,4 @@ export function AddSavedWorks() {
       })}
     </ScrollView>
   );
-}
+});

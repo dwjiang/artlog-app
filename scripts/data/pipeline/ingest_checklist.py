@@ -77,13 +77,9 @@ def validate_payload(payload: Any) -> dict[str, Any]:
 
 def load_payload(path: Path, *, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
     if path.suffix.lower() == ".json":
-        if metadata is not None:
-            raise ValueError("JSON contains its own exhibition metadata")
         return validate_payload(json.loads(path.read_text(encoding="utf-8-sig")))
     if path.suffix.lower() != ".csv":
         raise ValueError("checklist must be a .json or .csv file")
-    if metadata is None:
-        raise ValueError("CSV requires venue and exhibition metadata")
     works = []
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
@@ -108,8 +104,7 @@ def load_payload(path: Path, *, metadata: dict[str, Any] | None = None) -> dict[
 
 
 def ingest(writer: ConvexWriter, payload: dict[str, Any]) -> dict[str, Any]:
-    # Validate the whole file before committing its first batch; retries are server-idempotent.
-    payload = validate_payload(payload)
+    # Batches commit separately; a rerun after a failure is safe because the server is idempotent.
     placed = 0
     unresolved = []
     for start in range(0, len(payload["works"]), MAX_WORKS):

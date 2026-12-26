@@ -1,5 +1,4 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet } from "react-native";
 
@@ -13,6 +12,8 @@ import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { listVisits } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { readPhotoSession, updatePhotoSession, type CaptureVisitChoice } from "@/lib/capture/photo-draft";
 import { captureVisitChoice } from "@/lib/capture/visit-choice";
@@ -74,9 +75,7 @@ function CaptureContext({
   capturedAt?: number;
 }) {
   const visits = useLiveQuery(listVisits(owner), [owner]);
-  useEffect(() => {
-    if (visits.error) reportError(visits.error, "capture.load_visits");
-  }, [visits.error]);
+  useReportError(visits.error, "capture.load_visits");
   const { visit: open } = useVenue();
   const [openedAt] = useState(Date.now);
   const captureTime = capturedAt ?? openedAt;
@@ -85,13 +84,7 @@ function CaptureContext({
       captureVisitChoice({ visitLocalId: visitId, venueId, capturedAt: captureTime }, readPhotoSession(owner, draftId)),
     ),
   );
-  const [venue, setVenue] = useState<{
-    name: string;
-    visitedOn: string;
-    timeZone: string;
-    today: boolean;
-    day: string;
-  }>();
+  const [venue, setVenue] = useState<Awaited<ReturnType<typeof venueVisitLabel>>>();
   const availableVisits = visits.data.filter((visit) => visit.owner === owner);
   const venueOption = venueId && !visitId ? venueId : undefined;
   const noVisits = !!visits.updatedAt && !visits.error && availableVisits.length === 0 && !venueOption;
@@ -121,11 +114,13 @@ function CaptureContext({
         : undefined;
   const marked = selected === VENUE_OPTION && venueVisit ? venueVisit.localId : selected;
 
+  const navigation = useNavigation();
   function choose(value: string, choice: CaptureVisitChoice) {
     try {
       updatePhotoSession(owner, draftId, { visit: choice });
       setSelected(value);
-      router.back();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused()) router.back();
     } catch (error) {
       reportError(error, "capture.save_visit");
       showErrorToast("Couldn’t save this visit choice. Your previous selection is unchanged.", () =>

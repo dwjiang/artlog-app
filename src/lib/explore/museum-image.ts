@@ -1,6 +1,7 @@
 import type { ImageContentPosition } from "expo-image";
 import { useNetworkState } from "expo-network";
 
+import { atCommonsWidth } from "@/lib/catalog/catalog-image";
 import { museumCover } from "@/lib/explore/museum-summary";
 import type { ExploreCatalog, ExploreMuseum } from "@/lib/explore/types";
 import { isOffline } from "@/lib/network-state";
@@ -26,9 +27,6 @@ const SPOTS: Record<MuseumImageSpot, { commonsWidth: number; still: LookAroundSt
   page: { commonsWidth: 1280, still: "large" },
 };
 
-// The backend links Commons' FilePath redirect with a `width`, which Commons accepts at any of its standard widths.
-const atWidth = (imageUrl: string, width: number) => imageUrl.replace(/([?&]width=)\d+/, `$1${width}`);
-
 /**
  * The museum's Commons photo, else a Look Around still from the phone, else the artwork of its most pressing show.
  * `loading` holds while an earlier choice may still arrive.
@@ -46,7 +44,7 @@ export function useMuseumImage(
   if (!museum) return { loading: false };
   if (commons.photo) {
     const source = { kind: "commons", photo: commons.photo } as const;
-    const uri = atWidth(commons.photo.imageUrl, commonsWidth);
+    const uri = atCommonsWidth(commons.photo.imageUrl, commonsWidth);
     return { image: { uri, label: `Photo of ${museum.name}`, source }, loading: false };
   }
   if (!commonsSettled) return { loading: true };

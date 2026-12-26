@@ -1,19 +1,16 @@
 import { DESCRIPTOR_BYTES, KEYPOINT_FLOATS, type OrbFeatures } from "./features";
-import { applyHomography, type Point, ransacHomography, type RansacOptions } from "./homography";
-import { matchDescriptors, type MatchOptions } from "./match";
+import { applyHomography, type Point, ransacHomography } from "./homography";
+import { type DescriptorMatcher, matchDescriptors } from "./match";
 
-export type VerifyOptions = MatchOptions
-  & RansacOptions & {
-    minInliers?: number;
-    inputSize: number;
-    /** At least one geometric inlier must fall in this region of the query. */
-    inlierInRegion?: (x: number, y: number) => boolean;
-  };
+export type VerifyOptions = {
+  inputSize: number;
+  match?: DescriptorMatcher;
+  /** At least one geometric inlier must fall in this region of the query. */
+  inlierInRegion?: (x: number, y: number) => boolean;
+};
 
 export type VerifyResult = {
-  matchCount: number;
   inlierCount: number;
-  homography: number[] | null;
   corners: Point[] | null;
   verified: boolean;
 };
@@ -28,26 +25,13 @@ export function hasEnoughOrbFeatures({ descriptors }: { descriptors: ArrayBuffer
 }
 
 export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOptions): VerifyResult {
-  const minInliers = opts.minInliers ?? MIN_INLIERS;
   if (query.count < 4 || ref.count < 4) {
-    return {
-      matchCount: 0,
-      inlierCount: 0,
-      homography: null,
-      corners: null,
-      verified: false,
-    };
+    return { inlierCount: 0, corners: null, verified: false };
   }
-  const matches = matchDescriptors(query, ref, opts);
-  const { H, inlierCount, inlierMask } = ransacHomography(matches, query, ref, opts);
+  const matches = (opts.match ?? matchDescriptors)(query, ref);
+  const { H, inlierCount, inlierMask } = ransacHomography(matches, query, ref);
   if (H === null) {
-    return {
-      matchCount: matches.length,
-      inlierCount,
-      homography: null,
-      corners: null,
-      verified: false,
-    };
+    return { inlierCount, corners: null, verified: false };
   }
   const size = opts.inputSize;
   const corners: Point[] = [
@@ -58,12 +42,10 @@ export function verifyOrb(query: OrbFeatures, ref: OrbFeatures, opts: VerifyOpti
   ];
   const { inlierInRegion } = opts;
   return {
-    matchCount: matches.length,
     inlierCount,
-    homography: Array.from(H),
     corners,
     verified:
-      inlierCount >= minInliers
+      inlierCount >= MIN_INLIERS
       && isSaneQuad(H, corners, size)
       && (!inlierInRegion
         || matches.some(({ queryIdx }, i) => {

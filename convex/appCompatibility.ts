@@ -1,13 +1,14 @@
 import { v } from "convex/values";
 
 import { isIosBuildSupported, parseIosBuild } from "../shared/app-compatibility";
-import { query, type QueryCtx } from "./_generated/server";
+import { env, query, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
+import { envList } from "./lib/envList";
 import { isSupported } from "./lib/modelVersion";
 
 const latestRaise = (ctx: QueryCtx) => ctx.db.query("minimumIosBuilds").order("desc").first();
 
-// Older releases and the deploy check read only the build minimum.
+// Older releases read only the build minimum.
 export const get = query({
   args: {},
   returns: v.union(v.string(), v.null()),
@@ -17,10 +18,16 @@ export const get = query({
 // This has to work before sign-in and before any scan or journal data loads.
 export const check = query({
   args: { modelVersion: v.string() },
-  returns: v.object({ minimum: v.union(v.string(), v.null()), modelSupported: v.boolean() }),
+  returns: v.object({
+    minimum: v.union(v.string(), v.null()),
+    modelSupported: v.boolean(),
+    off: v.array(v.string()),
+  }),
   handler: async (ctx, { modelVersion }) => ({
     minimum: (await latestRaise(ctx))?.build ?? null,
     modelSupported: isSupported(modelVersion),
+    // Each app build ignores the names it does not know.
+    off: envList(env.APP_FEATURES_OFF ?? ""),
   }),
 });
 

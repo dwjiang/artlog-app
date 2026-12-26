@@ -29,7 +29,7 @@ export function filterWorks<T extends Searchable>(works: T[], query: string): T[
 
 export function linkedVisitSearchTerms(
   owner: string,
-  encounters: Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId" | "deletedAt">[],
+  encounters: readonly Pick<ArtworkEncounter, "owner" | "savedLocalId" | "visitLocalId">[],
   visits: (Pick<Visit, "owner" | "localId" | "venueName"> & {
     venueId: string;
   })[],
@@ -38,7 +38,7 @@ export function linkedVisitSearchTerms(
   const byVisit = new Map(visits.filter((visit) => visit.owner === owner).map((visit) => [visit.localId, visit]));
   const terms = new Map<string, string[]>();
   for (const encounter of encounters) {
-    if (encounter.owner !== owner || encounter.deletedAt !== null) continue;
+    if (encounter.owner !== owner) continue;
     const visit = byVisit.get(encounter.visitLocalId);
     if (!visit) continue;
     const city = metadata.get(visit.venueId)?.city;
@@ -51,8 +51,11 @@ export function linkedVisitSearchTerms(
   return terms;
 }
 
+// A day, month or edition can come before the year: "12 May 1890", "12/05/1890", "No. 4, 1912".
+const NUMBER_BEFORE_YEAR = /\b\d{1,2}\b(?!\s*(?:BCE?|CE|AD)\b)(?=.*\b\d{4}\b)/gi;
+
 export function artworkYear(date?: string | null): number | undefined {
-  const match = date?.match(/\b(\d{1,4})(?:\s*(?:BCE?|CE|AD)\b|(?=\b))/i);
+  const match = date?.replaceAll(NUMBER_BEFORE_YEAR, "").match(/\b(\d{1,4})(?:\s*(?:BCE?|CE|AD)\b|(?=\b))/i);
   if (!match) return undefined;
   return /\bBCE?\b/i.test(date!) ? -Number(match[1]) : Number(match[1]);
 }

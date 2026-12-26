@@ -23,19 +23,22 @@ const FRAMING_PROBLEMS: Partial<Record<Guidance, string>> = {
 // Detection reclassifies the framing every frame; a hint appears, switches or clears only once it holds this long.
 const HINT_SETTLE_MS = 600;
 
+/** `quiet` keeps VoiceOver from speaking the caption while it does not apply to what is on screen. */
 export function CaptureFeedback({
   controller,
   detecting,
   busy,
+  quiet,
 }: {
   controller: CaptureController;
   detecting: boolean;
   busy: boolean;
+  quiet: boolean;
 }) {
   return (
-    <View style={styles.feedback} accessibilityLiveRegion="polite">
+    <View style={styles.feedback}>
       {busy ? (
-        <OverlayCaption>Identifying artwork</OverlayCaption>
+        <OverlayCaption quiet={quiet}>Identifying artwork</OverlayCaption>
       ) : (
         detecting && <FramingHint controller={controller} />
       )}
@@ -70,12 +73,7 @@ export function CaptureOutline({ controller, preview }: { controller: CaptureCon
     })
     .join(" ");
   return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={StyleSheet.absoluteFill}
-    >
+    <View pointerEvents="none" accessibilityElementsHidden style={StyleSheet.absoluteFill}>
       <Canvas style={StyleSheet.absoluteFill}>
         {holding && <Path path={outline} color={Gallery.highlight} style="stroke" strokeWidth={1} opacity={0.45} />}
         <Path
@@ -128,12 +126,7 @@ export function CaptureShutter({
       busy={busy}
       onPress={onPress}
     >
-      <View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.ring}
-      >
+      <View pointerEvents="none" accessibilityElementsHidden style={styles.ring}>
         <Canvas style={StyleSheet.absoluteFill}>
           <Path path={ring} color={Gallery.accent} style="stroke" strokeWidth={3} strokeCap="round" end={progress} />
         </Canvas>

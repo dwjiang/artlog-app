@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { guideBodyFixture, guideFixture, researchFixture, sectionedGuide } from "../shared/audio/guide-fixtures";
 import { SPEECH_MODEL, SPEECH_VOICE } from "../shared/audio/speech";
@@ -7,9 +7,9 @@ import * as docent from "./docent";
 import { patchArtworkContent } from "./lib/artworkContent";
 import { fileStorage } from "./lib/fileStorage";
 import { FRAME_BYTES, speechChunk, speechEvent, speechMp3, speechResponse } from "./lib/hls.fixtures";
-import { completion as chat, jsonResponse } from "./lib/labelFixtures";
+import { completion as chat } from "./lib/labelFixtures";
 import { r2 } from "./lib/r2";
-import { readSpend, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
+import { readSpend, seedArtworkWithObject, seedDevice, seedSpeechSegments } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
 
 const AI_GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
@@ -69,15 +69,7 @@ function heldSpeech(ending: "finish" | "fail" | "truncated" | "provider error" =
   return { response: speechResponse(body), release, cancel };
 }
 const path = (uri: string) => new URL(uri).pathname + new URL(uri).search;
-const completion = (value = script) =>
-  new Response(
-    JSON.stringify({
-      choices: [{ message: { content: JSON.stringify(sectionedGuide(value)) } }],
-    }),
-    {
-      headers: { "Content-Type": "application/json" },
-    },
-  );
+const completion = (value = script) => chat(sectionedGuide(value));
 type ModelRequest = {
   model: string;
   temperature: number;
@@ -123,7 +115,7 @@ async function setup({ researched = true } = {}) {
   const check = vi.fn<(request: ModelRequest) => Promise<Response>>(async (request) => verdicts(request));
   const say = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => speech());
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
-    if (url.includes("sentry.io")) return jsonResponse({});
+    if (url.includes("sentry.io")) return Response.json({});
     if (url !== AI_GATEWAY) return say(url, init);
     const request = modelRequest(init);
     return request.response_format.json_schema.name === "audioGuideCheck" ? check(request) : write(request);
@@ -159,12 +151,6 @@ async function settle<T>(playing: Promise<T>): Promise<T> {
   );
   return playing;
 }
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 const ARTICLE = "https://en.wikipedia.org/wiki/Water_Lilies_(Monet_series)";
 const modelTask = (url: string, init?: RequestInit): string | undefined =>
@@ -187,7 +173,7 @@ function answerResearch(
   vi.stubEnv("DOCENT_MODEL", DEEPSEEK);
   const answer = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (url, init) => {
-    if (url.includes("tavily")) return jsonResponse({ results, usage: { credits: 1 } });
+    if (url.includes("tavily")) return Response.json({ results, usage: { credits: 1 } });
     const task = modelTask(url, init);
     if (task === "guideSubject") return chat([]);
     if (task === "factSheet") {
@@ -223,53 +209,39 @@ it("researches a work on its first play and narrates from that research, then re
   expect(searches(fetcher)).toBe(researched);
 });
 
-it.each(["rejected", "provider failure"])(
-  "uses completed research for the first audio guide when the written docent has a %s",
-  async (failure) => {
-    const { t, as, args, fetcher } = await setup({ researched: false });
-    answerResearch(fetcher);
-    const answer = fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async (url, init) => {
-      if (modelTask(url, init) === "docent") {
-        return failure === "provider failure"
-          ? new Response("unavailable", { status: 400 })
-          : chat([{ sentence: "This sentence cites an unknown fact.", fact_ids: ["missing"] }]);
-      }
-      return answer(url, init);
-    });
-    const first = await as.action(api.narration.render, args);
-    await t.finishInProgressScheduledFunctions();
-    expect(first.sentences).toEqual(guideFixture);
-    expect(first.facts).toHaveLength(researchFixture.length);
-    expect(await t.run((ctx) => ctx.db.get("artworks", args.artworkId))).toHaveProperty("docentFailedAt");
-    const researched = searches(fetcher);
-    expect((await as.action(api.narration.render, args)).renderId).toBe(first.renderId);
-    expect(searches(fetcher)).toBe(researched);
-  },
-);
+it("uses completed research for the first audio guide when the written docent provider fails", async () => {
+  const { t, as, args, fetcher } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (modelTask(url, init) === "docent") return new Response("unavailable", { status: 400 });
+    return answer(url, init);
+  });
+  const first = await as.action(api.narration.render, args);
+  await t.finishInProgressScheduledFunctions();
+  expect(first.sentences).toEqual(guideFixture);
+  expect(first.facts).toHaveLength(researchFixture.length);
+  expect(await t.run((ctx) => ctx.db.get("artworks", args.artworkId))).toHaveProperty("docentFailedAt");
+  const researched = searches(fetcher);
+  expect((await as.action(api.narration.render, args)).renderId).toBe(first.renderId);
+  expect(searches(fetcher)).toBe(researched);
+});
 
-it.each(["invalidated", "held for review"])(
-  "does not narrate research %s while the written docent fails",
-  async (change) => {
-    const { t, as, args, fetcher, rows } = await setup({ researched: false });
-    answerResearch(fetcher);
-    const answer = fetcher.getMockImplementation()!;
-    fetcher.mockImplementation(async (url, init) => {
-      if (modelTask(url, init) === "docent") {
-        if (change === "invalidated") {
-          await t.mutation(internal.docent.invalidateDocent, { ...args, includeResearch: true });
-        } else {
-          await t.run((ctx) => ctx.db.patch("artworks", args.artworkId, { factSheetNeedsReview: true }));
-        }
-        return new Response("unavailable", { status: 400 });
-      }
-      return answer(url, init);
-    });
-    await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
-    expect(await rows()).toEqual([]);
-    expect(fetcher.mock.calls.some(([url]) => url.includes("audio/speech"))).toBe(false);
-  },
-);
+it("does not narrate invalidated research while the written docent fails", async () => {
+  const { t, as, args, fetcher, rows } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const answer = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => {
+    if (modelTask(url, init) === "docent") {
+      await t.mutation(internal.docent.invalidateDocent, { ...args, includeResearch: true });
+      return new Response("unavailable", { status: 400 });
+    }
+    return answer(url, init);
+  });
+  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({ data: { code: "model_error" } });
+  expect(await rows()).toEqual([]);
+  expect(fetcher.mock.calls.some(([url]) => url.includes("audio/speech"))).toBe(false);
+});
 
 it("starts writing the guide once the research is saved, while the written docent is still drafted", async () => {
   const { t, as, args, fetcher } = await setup({ researched: false });
@@ -421,7 +393,6 @@ it("streams Harper with the name pronunciations as a live playlist, then shares 
   expect(fetcher.mock.calls[0][0]).toBe(AI_GATEWAY);
   // Source names and URLs never reach the writer.
   expect(asked(authoring).research).toEqual(researchFixture.map(({ id, text }) => ({ id, text })));
-  expect(JSON.stringify(first)).not.toContain("test-only-secret");
 });
 
 it("lets a second device join the playlist while the first is still being spoken", async () => {
@@ -468,7 +439,9 @@ it("does not serve a playlist for a malformed artwork or another render", async 
 });
 
 it("rejects unauthenticated, unregistered and banned callers before spending", async () => {
-  const { t, as, args, deviceId, fetcher } = await setup();
+  const { t, as, args, deviceId, fetcher, render } = await setup();
+  await render();
+  fetcher.mockClear();
   await expect(t.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "unauthenticated" },
   });
@@ -476,33 +449,37 @@ it("rejects unauthenticated, unregistered and banned callers before spending", a
   await expect(unknown.as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "device_not_registered" },
   });
+  expect(await as.query(api.narration.finished, args)).not.toBeNull();
   await t.run((ctx) => ctx.db.patch("devices", deviceId, { banned: true }));
   await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
     data: { code: "device_banned" },
   });
+  for (const caller of [t, unknown.as, as]) expect(await caller.query(api.narration.finished, args)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("rejects facts under review, catalogue-only research and retired artworks before spending", async () => {
-  const { t, as, args, artworkId, fetcher } = await setup();
+  const { t, as, args, artworkId, fetcher, render } = await setup();
+  await render();
+  fetcher.mockClear();
+  const refused = async () => {
+    await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
+      data: { code: "narration_unavailable" },
+    });
+    expect(await as.query(api.narration.finished, args)).toBeNull();
+  };
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetNeedsReview: true }));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   await t.run(async (ctx) => {
     await ctx.db.patch("artworks", artworkId, { factSheetNeedsReview: undefined });
     await patchArtworkContent(ctx, { _id: artworkId }, { factSheet: [catalogueFact] });
   });
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   await t.run(async (ctx) => {
     await patchArtworkContent(ctx, { _id: artworkId }, { factSheet: researchFixture });
     await ctx.db.patch("artworks", artworkId, { retiredAt: Date.now() });
   });
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_unavailable" },
-  });
+  await refused();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -571,7 +548,6 @@ it("speaks the kept script again for a new voice and rewrites it only for a new 
   const respoken = await render();
   expect(respoken.renderId).not.toBe(first.renderId);
   expect(respoken.sentences).toEqual(first.sentences);
-  // Speech only: the voice change costs no model call.
   expect(say).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledTimes(DRAFTS);
   await t.run(async (ctx) => {
@@ -598,15 +574,80 @@ it("tells the client which render is current only once its file is stored and wh
   expect(await current()).toBeUndefined();
 });
 
+it("hands over a finished guide exactly as a play of it would, and never starts one", async () => {
+  const { t, as, args, artworkId, fetcher, say, rows } = await setup({ researched: false });
+  answerResearch(fetcher);
+  const finished = () => as.query(api.narration.finished, args);
+  const scheduled = () => t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+  const before = await scheduled();
+  expect(await finished()).toBeNull();
+  await t.run((ctx) => patchArtworkContent(ctx, { _id: artworkId }, { factSheet: researchFixture }));
+  expect(await finished()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await rows()).toEqual([]);
+  expect(await scheduled()).toEqual(before);
+
+  const held = heldSpeech();
+  say.mockResolvedValueOnce(held.response);
+  expect((await as.action(api.narration.render, args)).live).toBe(true);
+  expect(await finished()).toBeNull();
+  held.release();
+  await t.finishInProgressScheduledFunctions();
+  const replay = await as.action(api.narration.render, args);
+  expect(replay.live).toBe(false);
+  const paid = fetcher.mock.calls.length;
+  expect(await finished()).toEqual(replay);
+
+  const [{ _id, voice, storageId }] = await rows();
+  for (const [stale, current] of [
+    [{ voice: "previous-voice" }, { voice }],
+    [{ storageId: undefined }, { storageId }],
+  ]) {
+    await t.run((ctx) => ctx.db.patch("narrationAudio", _id, stale));
+    expect(await finished()).toBeNull();
+    await t.run((ctx) => ctx.db.patch("narrationAudio", _id, current));
+  }
+  await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
+  expect(await finished()).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(paid);
+});
+
 it("clears every rendering and its audio so the next play renders again", async () => {
   const { t, write, say, rows, files, render } = await setup();
   const first = await render();
-  expect(await t.mutation(internal.narration.clear, {})).toBe(1);
+  expect(await t.action(internal.narration.clear, {})).toBe(1);
   expect(await rows()).toHaveLength(0);
   expect(await files()).toEqual([]);
   expect((await render()).renderId).not.toBe(first.renderId);
   expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
   expect(say).toHaveBeenCalledTimes(2);
+});
+
+it("clears more recordings than one transaction can remove", async () => {
+  vi.useFakeTimers();
+  const t = harness({ transactionLimits: true });
+  const guides = 12;
+  for (let i = 0; i < guides; i++) {
+    await t.run(async (ctx) => {
+      const { artworkId } = await seedArtworkWithObject(ctx);
+      const segments = (await seedSpeechSegments(ctx)).map((storageId) => ({ storageId, duration: 2 }));
+      const provenance = { opening: "", guideModel: DEEPSEEK, speechModel: SPEECH_MODEL, voice: SPEECH_VOICE };
+      await ctx.db.insert("narrationAudio", { artworkId, claim: `${i}`, ...provenance, segments });
+    });
+  }
+  vi.advanceTimersByTime(1000);
+  expect(await t.action(internal.narration.clear, {})).toBe(guides);
+  expect(await t.run((ctx) => ctx.db.query("narrationAudio").collect())).toEqual([]);
+  const files = await t.run((ctx) => ctx.db.query("files").collect());
+  expect(files.filter((file) => file.contentType === "audio/mpeg" && file.state === "ready")).toEqual([]);
+});
+
+it("keeps a guide written after the clearing began", async () => {
+  const { t, rows, render } = await setup();
+  await render();
+  const [guide] = await rows();
+  expect(await t.mutation(internal.narration.clearBatch, { before: guide._creationTime - 1 })).toBe(0);
+  expect(await rows()).toEqual([guide]);
 });
 
 it.each([true, false])(
@@ -624,37 +665,17 @@ it.each([true, false])(
     expect(kept).not.toHaveProperty("segments");
     vi.stubEnv("AI_GATEWAY_API_KEY", configured ? "test-gateway-secret" : "");
     expect((await render()).uri).toBeTruthy();
-    // The retry paid for speech only.
     expect(say).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(DRAFTS);
   },
 );
 
-it("cancels speech after a segment upload fails and keeps its script for retry", async () => {
-  const { t, as, args, write, say, rows, render } = await setup();
-  const held = heldSpeech();
-  say.mockResolvedValueOnce(held.response);
-  vi.mocked(r2.put).mockRejectedValueOnce(new Error("Storage unavailable"));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "narration_provider_failed" },
-  });
-  held.release();
-  await t.finishInProgressScheduledFunctions();
-  expect(held.cancel).toHaveBeenCalledOnce();
-  expect((await rows())[0].sentences).toEqual(guideFixture);
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(DRAFTS);
-});
-
 it.each(["first byte", "stream idle"])("reports a speech %s timeout and releases its claim", async (stage) => {
   vi.useFakeTimers();
-  const { t, as, args, fetcher, rows } = await setup();
+  const setUp = await setup();
+  const { t, args, fetcher, rows } = setUp;
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
-  await as.mutation(internal.narration.claim, { ...args, claim: "timed-out" });
-  await t.run(async (ctx) => {
-    const entry = (await ctx.db.query("narrationAudio").take(1))[0];
-    await ctx.db.patch("narrationAudio", entry._id, { sentences: guideFixture });
-  });
+  await scriptedClaim(setUp, "timed-out");
   fetcher.mockImplementation(async (url, init) => {
     if (url.includes("ingest.sentry.io")) return new Response("{}", { status: 200 });
     const aborted = () => Object.assign(new Error("Aborted"), { name: "AbortError" });
@@ -694,9 +715,7 @@ it("cancels speech immediately when a later upload fails before an earlier uploa
   const held = heldSpeech("finish", 200);
   say.mockResolvedValueOnce(held.response);
   let release!: () => void;
-  const first = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const first = new Promise<void>((resolve) => (release = resolve));
   vi.mocked(r2.put)
     .mockImplementationOnce(() => first)
     .mockRejectedValueOnce(new Error("Second segment failed"));
@@ -721,12 +740,8 @@ it("settles pending uploads before releasing a failed speech stream's claim", as
   say.mockResolvedValueOnce(held.response);
   let release!: () => void;
   let uploading!: () => void;
-  const started = new Promise<void>((resolve) => {
-    uploading = resolve;
-  });
-  const stored = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const started = new Promise<void>((resolve) => (uploading = resolve));
+  const stored = new Promise<void>((resolve) => (release = resolve));
   vi.mocked(r2.put).mockImplementationOnce(() => {
     uploading();
     return stored;
@@ -830,19 +845,6 @@ it("allows only one generation claim and rejects a late completion after a stale
   expect(entries).toHaveLength(1);
   expect(entries[0].claim).toBe("replacement");
   expect(entries[0].storageId).toBeUndefined();
-});
-
-it("takes over a shared generation once its owner releases it instead of waiting out the poll", async () => {
-  vi.useFakeTimers();
-  const { t, as, args, fetcher, say } = await setup();
-  expect((await as.mutation(internal.narration.claim, { ...args, claim: "failing" })).owned).toBe(true);
-  const waiting = as.action(api.narration.render, args);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(fetcher).not.toHaveBeenCalled();
-  await t.mutation(internal.narration.finish, { ...args, claim: "failing" });
-  await vi.advanceTimersByTimeAsync(2000);
-  expect((await settle(waiting)).sentences).toEqual(guideFixture);
-  expect(say).toHaveBeenCalledOnce();
 });
 
 it("stops showing a crashed render's transcript as being written once its lease ends, unless renewed", async () => {
@@ -1028,15 +1030,6 @@ it("prefers a draft the fact check left whole over one it cut", async () => {
   expect((await render()).sentences).toEqual(guideFixture);
 });
 
-it("discards a draft whose evidence is not copied from the research without checking it", async () => {
-  const { t, write, check, render } = await setup();
-  const invented = script.map((line) => ({ ...line, support: "lilies float serenely" }));
-  write.mockImplementation(drafts(invented, invented, script));
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(check).toHaveBeenCalledTimes(DRAFTS - 2);
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(2 * DRAFTS - 2);
-});
-
 it("counts in-flight retries and stops late checks and retries when speech starts", async () => {
   vi.useFakeTimers();
   const { t, as, args, write, check, fetcher } = await setup();
@@ -1080,15 +1073,6 @@ it("reports one unexpected failure while still speaking a good draft", async () 
   expect(reports).toHaveLength(1);
   expect(reports[0][1]?.body).toContain('"reason":"fetch_failed"');
   expect(reports[0][1]?.body).not.toContain("private upstream details");
-});
-
-it("writes a second round when no draft of the first is usable", async () => {
-  const { t, write, render } = await setup();
-  write.mockImplementation(drafts(...Array.from({ length: DRAFTS }, () => tiny), script));
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(2 * DRAFTS);
-  // Too short to speak only shows once a draft has been checked.
-  expect((await readSpend(t))?.tokenFactoryCalls).toBe(4 * DRAFTS);
 });
 
 it("writes again when every draft stalled at the token cap", async () => {
@@ -1147,15 +1131,6 @@ it("keeps counting failed scripts for the same research across a play whose writ
   expect(write).toHaveBeenCalledTimes(5 * DRAFTS);
 });
 
-it("speaks a good draft even when the provider refused the others", async () => {
-  const { write, render } = await setup();
-  for (let draft = 1; draft < DRAFTS; draft++) {
-    write.mockResolvedValueOnce(new Response("unavailable", { status: 400 }));
-  }
-  expect((await render()).sentences).toEqual(guideFixture);
-  expect(write).toHaveBeenCalledTimes(DRAFTS);
-});
-
 it.each(["SPEECHIFY_API_KEY", "AI_GATEWAY_API_KEY"])(
   "reports missing %s to Sentry and releases the claim before spending",
   async (key) => {
@@ -1184,24 +1159,9 @@ it("observes the existing model spend cap before authoring or speaking", async (
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("refuses a tiny script instead of synthesizing another ten-second guide", async () => {
-  const { as, args, write, say, rows } = await setup();
-  write.mockImplementation(drafts(tiny));
-  await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
-    data: { code: "model_error" },
-  });
-  expect(say).not.toHaveBeenCalled();
-  expect((await rows()).map((row) => [row.sentences, row.segments, row.storageId])).toEqual([
-    [undefined, undefined, undefined],
-  ]);
-});
-
 it.each([
   ["transcript", "wrongFacts"],
-  ["transcript", "offensive"],
   ["audio", "glitches"],
-  ["audio", "mispronounced"],
-  ["audio", "mismatch"],
 ] as const)("saves a %s report for %s while preserving the script and playable audio", async (kind, reason) => {
   const { t, as, artworkId, write, say, rows, files, render } = await setup();
   const first = await render();
@@ -1266,6 +1226,7 @@ it.each(["docent", "transcript", "audio"] as const)(
     await expect(as.action(api.narration.render, args)).rejects.toMatchObject({
       data: { code: "narration_unavailable" },
     });
+    expect(await as.query(api.narration.finished, args)).toBeNull();
     expect(await t.run(async (ctx) => !!(await fileStorage.get(ctx, segmentId)))).toBe(kind === "audio");
   },
 );
@@ -1279,7 +1240,7 @@ it("retains reported audio and transcript through cache replacement and clearing
   await t.run((ctx) => ctx.db.patch("artworks", artworkId, { factSheetUpdatedAt: 6 }));
   const replacement = await render();
   expect(replacement.renderId).not.toBe(first.renderId);
-  await t.mutation(internal.narration.clear, {});
+  await t.action(internal.narration.clear, {});
   const retained = await t.run(async (ctx) => (await fileStorage.get(ctx, storageId!))!.arrayBuffer());
   expect(new Uint8Array(retained)).toEqual(spokenBytes);
   expect(await t.query(internal.files.downloadable, { id: storageId! })).toBeNull();

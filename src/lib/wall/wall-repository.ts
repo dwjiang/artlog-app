@@ -1,16 +1,19 @@
-import { tagFailure } from "@/lib/failure-step";
+import { rethrowTagged } from "@/lib/failure-step";
+import { createListeners } from "@/lib/listeners";
 import { convexErrorCode } from "@/lib/network-error";
 
-import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
+import { copyWallDraft, type WallDraft } from "./wall-layout";
+import type { OwnerWall, WallTransport } from "./wall-transport";
 
-type LayoutDraft = Omit<LayoutInput, "scope" | "revision">;
 export type WallState<Wall> = {
   acknowledged: Wall | null;
-  layoutDraft: LayoutDraft | null;
+  layoutDraft: WallDraft | null;
   pending: boolean;
+  /** Another screen's save of this wall is under way. */
+  savingElsewhere?: boolean;
 };
 type State = WallState<OwnerWall>;
-type Session = {
+export type Session = {
   owner: string;
   scope?: string;
   token: string | null;
@@ -22,11 +25,23 @@ type Dependencies = {
   online: () => Promise<boolean>;
   subscribeOwner: (listener: () => void) => () => void;
 };
+type Peer = { saving: () => boolean; follow: (saved?: OwnerWall) => void };
+// An account has one wall, but each screen keeps its own copy, and a save can outlive its screen. The other copies take
+// the wall it returns, and their screens hold edits until then, since one based on the older wall would conflict.
+const peers = new Set<Peer>();
+function announce(saved?: OwnerWall) {
+  for (const peer of peers) peer.follow(saved);
+}
 const empty = (): State => ({
   acknowledged: null,
   layoutDraft: null,
   pending: false,
 });
+
+/** Every return to a screen reads the wall again. Keeping the wall it already shows, when nothing changed, redraws nothing. */
+export function sameWall(read: unknown, shown: unknown) {
+  return JSON.stringify(read) === JSON.stringify(shown);
+}
 
 export function createWallRepository(deps: Dependencies) {
   let state = empty();
@@ -35,10 +50,10 @@ export function createWallRepository(deps: Dependencies) {
   let reading = 0;
   let layoutRevision: number | null = null;
   const requests = new Set<AbortController>();
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   function update(patch: Partial<State>) {
     state = { ...state, ...patch };
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
   function clear() {
     generation++;
@@ -47,19 +62,42 @@ export function createWallRepository(deps: Dependencies) {
     requests.clear();
     layoutRevision = null;
     state = empty();
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
+  const self: Peer = {
+    saving: () => state.pending,
+    follow: (saved) => {
+      const savingElsewhere = [...peers].some((peer) => peer !== self && peer.saving());
+      const newer =
+        saved && saved.scope === deps.capture().scope && saved.revision > (state.acknowledged?.revision ?? -1);
+      if (newer) {
+        reading++;
+        update({ acknowledged: saved, savingElsewhere });
+      } else if (savingElsewhere !== !!state.savingElsewhere) {
+        update({ savingElsewhere });
+      }
+    },
+  };
   let unsubscribe: (() => void) | undefined;
+  function join() {
+    peers.add(self);
+    unsubscribe ??= deps.subscribeOwner(clear);
+  }
+  function leave() {
+    peers.delete(self);
+    unsubscribe?.();
+    unsubscribe = undefined;
+  }
   function request() {
     const session = deps.capture();
     const version = generation;
     const controller = new AbortController();
-    if (disposed || !session.scope || !session.token || !session.owner.startsWith("account:")) {
+    if (!session.scope || !session.token || !session.owner.startsWith("account:")) {
       throw new Error("Wall account is not ready");
     }
     requests.add(controller);
     function check() {
-      if (disposed || version !== generation || !session.isCurrent() || controller.signal.aborted) {
+      if (version !== generation || !session.isCurrent() || controller.signal.aborted) {
         throw new Error("Wall request cancelled");
       }
     }
@@ -87,7 +125,7 @@ export function createWallRepository(deps: Dependencies) {
       if (acknowledged.scope !== current.scope) {
         throw new Error("Wall account changed");
       }
-      if (read === reading) update({ acknowledged });
+      if (read === reading && !sameWall(acknowledged, state.acknowledged)) update({ acknowledged });
     } catch (error) {
       current.check();
       throw error;
@@ -105,8 +143,11 @@ export function createWallRepository(deps: Dependencies) {
       current.finish();
       throw new Error("Refresh your wall first");
     }
+    // A retry can come from a toast after the screen has closed.
+    join();
     reading++;
     update({ pending: true });
+    announce();
     try {
       await current.ready();
       const result = await deps.transport.setLayout(
@@ -126,15 +167,13 @@ export function createWallRepository(deps: Dependencies) {
         acknowledged: result,
         ...(state.layoutDraft === layoutDraft ? { layoutDraft: null } : {}),
       });
+      announce(result);
     } catch (error) {
       current.check();
       // The stale wall stays acknowledged until the fresh one arrives, so a draft is never left without a wall to edit
       // or retry against; a retry after a failed refetch just conflicts and refetches again.
       if (convexErrorCode(error) === "conflict") {
-        const fresh = await deps.transport.getMine(current.context).catch((refreshError: unknown) => {
-          tagFailure(refreshError, { step: "conflict_refresh" });
-          throw refreshError;
-        });
+        const fresh = await deps.transport.getMine(current.context).catch(rethrowTagged({ step: "conflict_refresh" }));
         current.check();
         if (fresh.scope !== current.scope) {
           throw new Error("Wall account changed");
@@ -145,46 +184,34 @@ export function createWallRepository(deps: Dependencies) {
       throw error;
     } finally {
       current.finish();
-      if (!current.context.signal.aborted && !disposed) {
+      if (!current.context.signal.aborted) {
         update({ pending: false });
+        announce();
       }
+      if (disposed) leave();
     }
   }
   return {
     connect: () => {
       disposed = false;
-      unsubscribe ??= deps.subscribeOwner(clear);
+      join();
+      self.follow();
     },
     getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     refresh,
-    setLayoutDraft: (draft: LayoutDraft) => {
+    setLayoutDraft: (draft: WallDraft) => {
       if (!state.acknowledged) throw new Error("Refresh your wall first");
       if (!state.layoutDraft) layoutRevision = state.acknowledged.revision;
-      update({
-        layoutDraft: {
-          color: draft.color,
-          pattern: draft.pattern,
-          items: draft.items.map((item) => ({
-            placementId: item.placementId,
-            saveLocalId: item.saveLocalId,
-            photoLocalId: item.photoLocalId,
-            layout: { ...item.layout },
-          })),
-        },
-      });
+      update({ layoutDraft: copyWallDraft(draft) });
     },
     publishLayout,
     discardDrafts: () => update({ layoutDraft: null }),
     dispose: () => {
       disposed = true;
-      unsubscribe?.();
-      unsubscribe = undefined;
+      // A save under way outlives its screen, and keeps its draft for a retry if it fails.
+      if (state.pending) return;
+      leave();
       clear();
     },
   };

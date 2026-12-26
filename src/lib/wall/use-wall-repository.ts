@@ -5,7 +5,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { publishableWallItems } from "@/db/repos/artwork-album";
 import { flushCollectionMedia } from "@/lib/account/collection-sync";
 import { captureOwner, subscribeOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { tagFailure } from "@/lib/failure-step";
+import { rethrowTagged } from "@/lib/failure-step";
 
 import { createLocalWallRepository } from "./local-wall-repository";
 import { createWallRepository } from "./wall-repository";
@@ -15,23 +15,17 @@ function createSession() {
   let token: string | null = null;
   const repository = createWallRepository({
     transport: (() => {
-      const transport = createWallTransport(process.env.EXPO_PUBLIC_CONVEX_URL!);
+      const transport = createWallTransport();
       return {
         ...transport,
         setLayout: async (...args: Parameters<typeof transport.setLayout>) => {
           await flushCollectionMedia({
             photoLocalIds: args[0].items.flatMap((item) => (item.photoLocalId ? [item.photoLocalId] : [])),
-          }).catch((error: unknown) => {
-            tagFailure(error, { step: "flush_media" });
-            throw error;
-          });
+          }).catch(rethrowTagged({ step: "flush_media" }));
           const [layout, context] = args;
           return transport
             .setLayout({ ...layout, items: publishableWallItems(captureOwner().owner, layout.items) }, context)
-            .catch((error: unknown) => {
-              tagFailure(error, { step: "set_layout" });
-              throw error;
-            });
+            .catch(rethrowTagged({ step: "set_layout" }));
         },
       };
     })(),
@@ -63,6 +57,6 @@ export function useWallRepository() {
     repository.connect();
     return () => repository.dispose();
   }, [repository]);
-  const state = useSyncExternalStore(repository.subscribe, repository.getSnapshot, repository.getSnapshot);
+  const state = useSyncExternalStore(repository.subscribe, repository.getSnapshot);
   return { ...state, repository };
 }

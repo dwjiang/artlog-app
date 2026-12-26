@@ -7,6 +7,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 import { DEMO_BOT_ISSUER } from "./demoBot";
+import { sha256Hex } from "./sha256";
 
 /** The signed-in Convex Auth user. The demo bot's service token names no user, so it reads as signed out. */
 export async function authUserId(ctx: { auth: Auth }): Promise<Id<"users"> | null> {
@@ -18,6 +19,11 @@ export async function requireAuthUserId(ctx: QueryCtx | MutationCtx | ActionCtx)
   const userId = await authUserId(ctx);
   if (userId === null) throw new ConvexError({ code: "unauthenticated" });
   return userId;
+}
+
+/** The anonymous sign-in account of a phone's random 256-bit credential; only this hash is stored on the server. */
+export function anonymousAccountId(secret: string): Promise<string> {
+  return sha256Hex(secret);
 }
 
 export async function findDeviceForUser(

@@ -20,7 +20,7 @@ export type Warper = {
   /**
    * Warps the likeliest crop first: the painting boundary, or the whole frame when an unguided photo's boundary is
    * missing or small. Then the alternatives recognition may prefer, such as a painting shown on a phone.
-   * No candidates when a guided capture's boundary is not on the still.
+   * No candidates when a guided capture's still has no usable boundary.
    * Finds boundaries in preview coordinates and warps them from the upright photo; `turns` are clockwise
    * quarter turns from the preview, where `quad` was detected, to the upright photo.
    */
@@ -37,19 +37,17 @@ export type Warper = {
 export type CropRanker = (vectors: number[][]) => Promise<number>;
 
 export type Triage = {
-  check(cropUri: string): Promise<{ ok: true } | { ok: false; reason: "blur" | "glare"; message: string }>;
+  check(cropUri: string): Promise<{ ok: true } | { ok: false; message: string }>;
 };
 
 export type Embedder = {
   embed(cropUri: string): Promise<Float32Array>;
-  modelVersion: string;
 };
 
 export type OrbExtractor = {
   extract(cropUri: string): Promise<{
     descriptors: ArrayBuffer;
     keypoints: ArrayBuffer;
-    count: number;
   }>;
 };
 
@@ -83,7 +81,7 @@ export type CaptureTimings = Partial<
   total: number;
 };
 export type CaptureResult = (
-  | { kind: "retake"; reason: "boundary" | "blur" | "glare"; message: string }
+  | { kind: "retake"; message: string }
   | {
       kind: "sent";
       scanId: IdentifyResponse["scanId"];
@@ -92,7 +90,7 @@ export type CaptureResult = (
   | { kind: "queued"; localId: string }
 ) & { timings: CaptureTimings };
 
-/** The local capture store: every capture is persisted before any network call. */
+/** The local capture store: every capture is persisted before it is sent to identify. */
 export type CaptureStore = {
   /** Moves the photo and crop into place and inserts the row; `identifying` claims it for the inline identify. */
   enqueue(payload: CapturePayload, status: "queued" | "identifying"): Promise<void>;
@@ -112,10 +110,11 @@ export type CaptureDependencies = {
   isOnline: () => boolean;
   /** Cancels an abandoned attempt before persistence begins. */
   isCurrent?: () => boolean;
-  recognizeOffline?: (payload: CapturePayload) => Promise<void>;
   /** Syncs a visit's pending edits before identification uses its museum, including visits with an existing remote ID. */
   resolveVisitId?: (visitLocalId: string) => Promise<CapturePayload["visitId"]>;
   store: CaptureStore;
+  /** The photo and its scan are on the phone, so nothing is lost if the capture is abandoned from here on. */
+  onStored?: () => void;
   /** Retain presentation images before enqueue moves their files. Visual errors must not fail capture. */
   onPrepared?: (painting: PreparedPainting) => Promise<void>;
 };

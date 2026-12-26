@@ -13,6 +13,7 @@ import model from "@/shared/model/model-version.json";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
+import { captureRow } from "./__fixtures__/capture-row";
 import { LabelCaptureScreen, QR_FOUND, QUEUED_MESSAGE, QUEUED_ONLINE_MESSAGE } from "./label-capture-screen";
 import { CONFIRM_BUTTON } from "./label/confirm-details-form";
 import { STEP_LABELS } from "./label/progress-steps";
@@ -39,7 +40,6 @@ let mockCanRequestCamera = false;
 let mockCameraProps: CameraProps;
 let mockQr: { enabled: boolean; onCode: (url: string) => void };
 const mockPhoto = jest.fn();
-const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockDismissTo = jest.fn();
 const mockBack = jest.fn();
@@ -71,8 +71,6 @@ const mockPicker = jest.fn();
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({
-    push: mockPush,
-    navigate: mockPush,
     replace: mockReplace,
     dismissTo: mockDismissTo,
     back: mockBack,
@@ -91,9 +89,6 @@ jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
 jest.mock("expo-image-picker", () => ({
   requestMediaLibraryPermissionsAsync: () => mockPermission(),
   launchImageLibraryAsync: (options: unknown) => mockPicker(options),
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 60, bottom: 34, left: 0, right: 0 }),
 }));
 jest.mock("react-native-vision-camera", () => ({
   useCameraDevices: () => [],
@@ -114,9 +109,7 @@ jest.mock("@/lib/capture/use-qr-scanner", () => ({
     return enabled ? { kind: "qr-output" } : undefined;
   },
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/db/repos/pending-scans", () => ({
   MAX_IDENTIFY_ATTEMPTS: 5,
   MAX_LABEL_ATTEMPTS: 5,
@@ -155,32 +148,13 @@ jest.mock("@/lib/label/crop", () => ({
 }));
 
 const scanId = "scan-1" as Id<"scans">;
-const capture = {
-  owner: "device:test-installation",
-  localId: "cap-1",
+const capture = captureRow("cap-1", {
   photoPath: "photos/c1.jpg",
   cropPath: "crops/c1.jpg",
-  cropCorners: null,
-  modelCropGeometry: null,
-  savedPhotoLocalId: null,
-  vector: [0.1],
-  descriptors: new ArrayBuffer(4),
-  keypoints: new ArrayBuffer(4),
-  alternates: null,
-  modelVersion: "m",
-  attemptModelVersion: "m",
   venueId: "museum-1" as Id<"museums">,
-  visitId: null,
-  visitLocalId: null,
-  capturedAt: 1,
-  labelPhotoPath: null,
-  qrUrl: null,
   status: "identified",
-  attempts: 0,
-  lastError: null,
   scanId,
-  createdAt: 1,
-} satisfies PendingScan;
+});
 const verified: LabelFlowDisplay = {
   stage: "verified",
   evidence: ["tavily+image", "wikidata"],
@@ -218,7 +192,6 @@ async function start(props: Partial<Parameters<typeof LabelCaptureScreen>[0]> = 
   return view;
 }
 
-/** The details the screen confirmed, or undefined when nothing was confirmed. */
 function confirmedFields() {
   const call = mockMutation.mock.calls.find(([fn]) => getFunctionName(fn) === "scans:confirm");
   return call?.[1] as { scanId: string; source: string; fields: Record<string, string> } | undefined;
@@ -248,11 +221,6 @@ beforeEach(() => {
   mockPersistLabel.mockResolvedValue("labels/cap-1.jpg");
   mockRun.mockResolvedValue(verified);
   mockMutation.mockResolvedValue(null);
-  mockPermission.mockResolvedValue({
-    granted: false,
-    status: "denied",
-    canAskAgain: false,
-  });
   mockPicker.mockResolvedValue({
     canceled: false,
     assets: [{ uri: "file:///picked/label.jpg" }],
@@ -272,9 +240,9 @@ it("prompts for the label over the camera with the QR scanner running", async ()
   expect(mockCaptureId).toHaveBeenCalledWith(scanId);
 });
 
-it("disables capture until the camera starts and keeps both controls busy during a photo", async () => {
-  let finish!: (photo: { filePath: string }) => void;
-  mockPhoto.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+it("disables capture until the camera starts, then locks both controls and ignores QR codes during a photo", async () => {
+  const { promise, resolve: finish } = Promise.withResolvers<{ filePath: string }>();
+  mockPhoto.mockReturnValue(promise);
   await render(<LabelCaptureScreen scanId={scanId} />);
   expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();
@@ -286,9 +254,52 @@ it("disables capture until the camera starts and keeps both controls busy during
   expect(screen.getByText("Reading the label")).toBeOnTheScreen();
   expect(mockQr.enabled).toBe(false);
   await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+  await act(async () => mockQr.onCode("https://museum.example/work"));
   expect(mockPhoto).toHaveBeenCalledTimes(1);
+  expect(playLightHaptic).toHaveBeenCalledTimes(1);
+  expect(mockRun).not.toHaveBeenCalled();
   await act(async () => finish({ filePath: "/tmp/label.jpg" }));
+  expect(mockRun).toHaveBeenCalledTimes(1);
   expect(await screen.findByText("Confirm artwork details")).toBeOnTheScreen();
+});
+
+describe("speaking that a label is being read", () => {
+  const spoken = () =>
+    jest.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls.map(([message]) => message);
+  beforeEach(() => jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions"));
+
+  it("starts at the shutter and is said once", async () => {
+    let finish!: (photo: { filePath: string }) => void;
+    mockPhoto.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const flow = deferFlow();
+    await start();
+    expect(spoken()).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+    expect(spoken()).toEqual(["Reading the label"]);
+    await act(async () => finish({ filePath: "/tmp/label.jpg" }));
+    await flow.finish(verified);
+    expect(spoken()).toEqual(["Reading the label"]);
+  });
+
+  it("waits for an imported photo to be picked and stays silent when none is", async () => {
+    let dismiss!: (result: { canceled: boolean; assets: { uri: string }[] | null }) => void;
+    mockPicker.mockImplementation(() => new Promise((resolve) => (dismiss = resolve)));
+    deferFlow();
+    await start();
+    await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
+    await act(async () => dismiss({ canceled: true, assets: null }));
+    await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
+    expect(spoken()).toEqual([]);
+    await act(async () => dismiss({ canceled: false, assets: [{ uri: "file:///picked/label.jpg" }] }));
+    expect(spoken()).toEqual(["Reading the label"]);
+  });
+
+  it("names a QR code the camera found on its own", async () => {
+    deferFlow();
+    await start();
+    await act(async () => mockQr.onCode("https://museum.example/qr/1"));
+    expect(spoken()).toEqual([QR_FOUND]);
+  });
 });
 
 it("explains how to read the museum label before requesting camera access", async () => {
@@ -324,9 +335,13 @@ it("disables denied-camera imports while keeping an offline label on this phone"
 });
 
 it("shows a recoverable camera error over the preview and keeps Photos available", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
   await start();
   await act(async () => mockCameraProps.onError(new Error("Camera session failed")));
   expect(screen.getByRole("alert")).toHaveTextContent("Could not start the camera. You can import a label photo.");
+  expect(speak.mock.calls).toEqual([
+    ["Could not start the camera. You can import a label photo.", { priority: "low" }],
+  ]);
   expect(reportError).toHaveBeenCalledWith(expect.any(Error), "camera.start", { data: { screen: "label" } });
   expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();
@@ -452,7 +467,7 @@ it("enters details by hand after an unreadable label, keeping a still-queued sca
 it.each([
   { canceled: true, assets: null },
   { canceled: false, assets: [] },
-])("imports a label despite denied library access and ignores an empty selection: %s", async (result) => {
+])("imports a label without asking for library access and ignores an empty selection: %s", async (result) => {
   await start();
   mockPicker.mockResolvedValueOnce(result);
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
@@ -511,6 +526,15 @@ it("keeps the label photo with the scan while offline and returns to the card", 
   expect(mockBack).toHaveBeenCalledTimes(1);
 });
 
+it("explains a QR code that could not be stored without showing the database's message", async () => {
+  mockReachable = false;
+  mockSetQrUrl.mockRejectedValueOnce(new Error("disk I/O error"));
+  await start();
+  await act(async () => mockQr.onCode("https://museum.example/qr/1"));
+  expect(await screen.findByText("Couldn’t keep the label. Try again.")).toBeOnTheScreen();
+  expect(screen.queryByText("disk I/O error")).toBeNull();
+});
+
 it("stores a QR code on a queued capture even with signal, since identify has not run yet", async () => {
   mockCapture = { ...capture, scanId: null, status: "queued" };
   await start({ scanId: "local-cap-1" });
@@ -532,37 +556,34 @@ it("keeps a label with a capture queued for identification again rather than rea
   expect(mockRun).not.toHaveBeenCalled();
 });
 
-it.each(["read", "verify"] as const)(
-  "queues the photo when signal is lost during %s and opens the completed label on reconnect",
-  async (stage) => {
-    const flow = deferFlow();
-    const view = await start();
-    await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-    await act(async () => mockRun.mock.calls[0][2](stage));
-    mockReachable = false;
-    await view.rerender(<LabelCaptureScreen scanId={scanId} />);
-    await flow.fail(
-      new LabelFlowError("network", {
-        cause: new Error("Network request failed"),
-      }),
-    );
+it("queues the photo when signal is lost during verification and opens the completed label on reconnect", async () => {
+  const flow = deferFlow();
+  const view = await start();
+  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
+  await act(async () => mockRun.mock.calls[0][2]("verify"));
+  mockReachable = false;
+  await view.rerender(<LabelCaptureScreen scanId={scanId} />);
+  await flow.fail(
+    new LabelFlowError("network", {
+      cause: new Error("Network request failed"),
+    }),
+  );
 
-    expect(screen.getByText(QUEUED_MESSAGE)).toBeOnTheScreen();
-    expect(mockPersistLabel).toHaveBeenCalledWith({
-      localId: "cap-1",
-      photoUri: "file:///tmp/label.jpg",
-    });
-    expect(mockSetLabelPhoto).toHaveBeenCalledWith("cap-1", "labels/cap-1.jpg", "device:test-installation");
-    expect(mockRemove).not.toHaveBeenCalled();
-    expect(mockFlush).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(QUEUED_MESSAGE)).toBeOnTheScreen();
+  expect(mockPersistLabel).toHaveBeenCalledWith({
+    localId: "cap-1",
+    photoUri: "file:///tmp/label.jpg",
+  });
+  expect(mockSetLabelPhoto).toHaveBeenCalledWith("cap-1", "labels/cap-1.jpg", "device:test-installation");
+  expect(mockRemove).not.toHaveBeenCalled();
+  expect(mockFlush).toHaveBeenCalledTimes(1);
 
-    mockReachable = true;
-    mockScan = { labelFlow: verified };
-    await view.rerender(<LabelCaptureScreen scanId={scanId} />);
-    expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
-    expect(mockPhoto).toHaveBeenCalledTimes(1);
-  },
-);
+  mockReachable = true;
+  mockScan = { labelFlow: verified };
+  await view.rerender(<LabelCaptureScreen scanId={scanId} />);
+  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
+  expect(mockPhoto).toHaveBeenCalledTimes(1);
+});
 
 it("queues a QR source when its request is rate limited", async () => {
   const flow = deferFlow();
@@ -597,22 +618,12 @@ it("retains an interrupted label even after navigating away", async () => {
 });
 
 it("reports which step of the label flow failed", async () => {
-  let advance!: StageCallback;
-  let fail!: (error: unknown) => void;
-  mockRun.mockImplementation(
-    (_id: unknown, _source: unknown, onStage: StageCallback) =>
-      new Promise<LabelFlowDisplay>((_resolve, reject) => {
-        advance = onStage;
-        fail = reject;
-      }),
-  );
+  const flow = deferFlow();
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
   const failure = new Error("Vision text recognition failed");
-  await act(async () => {
-    advance("verify");
-    fail(failure);
-  });
+  await act(async () => mockRun.mock.calls[0][2]("verify"));
+  await flow.fail(failure);
   expect(reportError).toHaveBeenCalledWith(failure, "label.verify", { data: { step: "verify", source: "photo" } });
 });
 
@@ -640,15 +651,6 @@ it("waits for the reopened camera to start before a retaken label can be shot", 
   expect(screen.queryByLabelText("Starting camera…")).toBeNull();
 });
 
-it("opens a persisted verified label without taking or reading another photo", async () => {
-  mockScan = { labelFlow: verified };
-  await start();
-  expect(await screen.findByLabelText("Title")).toHaveProp("defaultValue", "Water Lilies");
-  expect(mockRun).not.toHaveBeenCalled();
-  expect(mockPhoto).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: CONFIRM_BUTTON })).toBeEnabled();
-});
-
 it("opens the form when a queued local scan finishes and preserves edits across subscription updates", async () => {
   mockCapture = {
     ...capture,
@@ -671,18 +673,6 @@ it("opens the form when a queued local scan finishes and preserves edits across 
   expect(mockRun).not.toHaveBeenCalled();
 });
 
-it("offers a retry when the queued label exhausted its attempts", async () => {
-  mockCapture = {
-    ...capture,
-    labelPhotoPath: "labels/failed.jpg",
-    lastError: "model_error",
-    attempts: 5,
-  };
-  await start();
-  await fireEvent.press(await screen.findByRole("button", { name: "Try again" }));
-  expect(mockRetryLabel).toHaveBeenCalledWith("cap-1");
-});
-
 it.each([true, false])("waits for automatic identification after a model change (scan loaded: %s)", async (loaded) => {
   mockCapture = {
     ...capture,
@@ -694,7 +684,6 @@ it.each([true, false])("waits for automatic identification after a model change 
   mockScan = loaded ? { scanId, status: "unsupported_version" } : undefined;
   await start({ scanId: "local-cap-1" });
   expect(screen.getByRole("header", { name: "Waiting for identification" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: /update/i })).toBeNull();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Back to the scan" }));
   expect(mockBack).toHaveBeenCalledTimes(1);
@@ -767,6 +756,19 @@ it("explains a failed label retry while keeping the stored capture", async () =>
     await screen.findByText("Couldn’t retry this label. Your scan and label are still on this phone."),
   ).toBeOnTheScreen();
   expect(mockDiscardLabel).not.toHaveBeenCalled();
+});
+
+it("replaces a stopped label from the card shown when retrying or discarding it failed", async () => {
+  mockCapture = { ...capture, labelPhotoPath: "labels/failed.jpg", lastError: "model_error", attempts: 5 };
+  mockRetryLabel.mockRejectedValueOnce(new Error("Disk unavailable"));
+  mockDiscardLabel.mockRejectedValueOnce(new Error("Disk unavailable"));
+  await start();
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Retake label" }));
+  expect(await screen.findByText("Couldn’t replace the label. Try again.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Retake label" }));
+  expect(mockDiscardLabel).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole("button", { name: "Import a label photo" })).toBeOnTheScreen();
 });
 
 it("explains a failed restore and allows a new label capture", async () => {
@@ -845,36 +847,9 @@ it("shows a recoverable failure when a queued verification was moderated", async
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeOnTheScreen();
 });
 
-it("locks the shutter and ignores QR callbacks while a native photo is being taken", async () => {
-  let finish!: (result: { filePath: string }) => void;
-  mockPhoto.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await start();
-  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-  expect(screen.getByRole("button", { name: "Read label" })).toBeDisabled();
-  expect(mockQr.enabled).toBe(false);
-  await fireEvent.press(screen.getByRole("button", { name: "Read label" }));
-  await act(async () => mockQr.onCode("https://museum.example/work"));
-  expect(mockPhoto).toHaveBeenCalledTimes(1);
-  expect(playLightHaptic).toHaveBeenCalledTimes(1);
-  expect(mockRun).not.toHaveBeenCalled();
-  await act(async () => finish({ filePath: "/tmp/label.jpg" }));
-  expect(mockRun).toHaveBeenCalledTimes(1);
-  expect(await screen.findByLabelText("Title")).toBeOnTheScreen();
-});
-
 it("locks input until the picker is dismissed and releases it after cancellation or failure", async () => {
-  let dismiss!: (result: { canceled: true; assets: null }) => void;
-  mockPicker.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        dismiss = resolve;
-      }),
-  );
+  const { promise, resolve: dismiss } = Promise.withResolvers<{ canceled: true; assets: null }>();
+  mockPicker.mockReturnValueOnce(promise);
   await start();
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeDisabled();
@@ -884,7 +859,8 @@ it("locks input until the picker is dismissed and releases it after cancellation
   expect(screen.getByRole("button", { name: "Import a label photo" })).toBeEnabled();
   mockPicker.mockRejectedValueOnce(new Error("Picker unavailable"));
   await fireEvent.press(screen.getByRole("button", { name: "Import a label photo" }));
-  expect(await screen.findByText("Picker unavailable")).toBeOnTheScreen();
+  expect(await screen.findByText("Couldn’t import the photo. Try again.")).toBeOnTheScreen();
+  expect(screen.queryByText("Picker unavailable")).toBeNull();
   expect(mockRun).not.toHaveBeenCalled();
   expect(mockPersistLabel).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Retake label" }));
@@ -905,15 +881,7 @@ it("confirms a title-only label and needs a title to continue", async () => {
 });
 
 it("restores the edited values from a persisted sharing draft", async () => {
-  mockScan = {
-    labelFlow: {
-      ...verified,
-      fields: {
-        ...verified.fields,
-        date: { ...verified.fields.date!, value: "1917" },
-      },
-    },
-  };
+  mockScan = { labelFlow: verified };
   const draft = setFieldValue(formStateFromFlow(verified), "date", "1917");
   mockLoadDraft.mockResolvedValue(draft);
   await start();

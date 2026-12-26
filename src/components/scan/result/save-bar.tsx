@@ -15,7 +15,10 @@ export const LABEL_BUTTON = "Scan the label";
 export type SaveBarProps = {
   saveLabel?: string;
   secondary?: boolean;
+  /** False while the details are too long to save, which the bar explains. */
   canSave: boolean;
+  /** Holds the save for a reason shown elsewhere on the screen. */
+  disabled?: boolean;
   saving: boolean;
   savedId?: string;
   error?: string;
@@ -32,6 +35,7 @@ export function SaveBar({
   saveLabel = "Save to collection",
   secondary,
   canSave,
+  disabled = false,
   saving,
   savedId,
   error,
@@ -51,10 +55,7 @@ export function SaveBar({
       iconPosition="trailing"
       variant="filled"
       fullWidth
-      onPress={() => {
-        router.dismissAll();
-        router.navigate("/(tabs)/(scan)/scan");
-      }}
+      onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
     />
   );
   return (
@@ -110,7 +111,7 @@ export function SaveBar({
                 fullWidth
                 busy={saving}
                 busyLabel="Saving…"
-                disabled={!canSave || saving}
+                disabled={!canSave || disabled || saving}
                 onPress={onSave}
               />
               {!canSave && (

@@ -1,27 +1,25 @@
 import * as Notifications from "expo-notifications";
 import { useSyncExternalStore } from "react";
-import { AppState, type NativeEventSubscription } from "react-native";
 
+import { onForeground } from "@/lib/foreground";
 import { reportError } from "@/lib/observability";
 
 export type NotificationPermission = "granted" | "denied" | "undetermined";
 
 const listeners = new Set<() => void>();
 let known: NotificationPermission | undefined;
-let foreground: NativeEventSubscription | undefined;
+let stopRefreshing: (() => void) | undefined;
 
-export function permissionState({ ios, granted, canAskAgain }: Notifications.NotificationPermissionsStatus) {
+function permissionState({ ios }: Notifications.NotificationPermissionsStatus) {
   switch (ios?.status) {
     case Notifications.IosAuthorizationStatus.AUTHORIZED:
     case Notifications.IosAuthorizationStatus.PROVISIONAL:
     case Notifications.IosAuthorizationStatus.EPHEMERAL:
       return "granted";
-    case Notifications.IosAuthorizationStatus.NOT_DETERMINED:
-      return "undetermined";
     case Notifications.IosAuthorizationStatus.DENIED:
       return "denied";
     default:
-      return granted ? "granted" : canAskAgain ? "undetermined" : "denied";
+      return "undetermined";
   }
 }
 
@@ -50,14 +48,12 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   refresh();
   // One read per return to the app serves every mounted hook.
-  foreground ??= AppState.addEventListener("change", (state) => {
-    if (state === "active") refresh();
-  });
+  stopRefreshing ??= onForeground(refresh);
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
-    foreground?.remove();
-    foreground = undefined;
+    stopRefreshing?.();
+    stopRefreshing = undefined;
   };
 }
 

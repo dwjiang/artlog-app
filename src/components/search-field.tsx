@@ -11,9 +11,8 @@ export function SearchField({
   label,
   placeholder = label,
   showLabel = true,
-  variant = "default",
+  variant = "capsule",
   onChange,
-  onClear,
   inputRef,
   editable = true,
   maxLength,
@@ -24,9 +23,8 @@ export function SearchField({
   label: string;
   placeholder?: string;
   showLabel?: boolean;
-  variant?: "default" | "capsule" | "grouped";
+  variant?: "capsule" | "grouped";
   onChange: (value: string) => void;
-  onClear: () => void;
   editable?: boolean;
   maxLength?: number;
   style?: StyleProp<ViewStyle>;
@@ -35,14 +33,7 @@ export function SearchField({
   return (
     <View style={[{ gap: Spacing.two }, style]}>
       {showLabel && <ThemedText variant="metadata">{label}</ThemedText>}
-      <View
-        style={[
-          styles.field,
-          variant !== "default" && styles.capsule,
-          variant === "grouped" && styles.grouped,
-          focused && styles.focused,
-        ]}
-      >
+      <View style={[styles.field, variant === "grouped" && styles.grouped, focused && styles.focused]}>
         <Image
           source="sf:magnifyingglass"
           tintColor={Gallery.muted}
@@ -73,7 +64,7 @@ export function SearchField({
             accessibilityLabel="Clear search"
             accessibilityState={{ disabled: !editable }}
             disabled={!editable}
-            onPress={onClear}
+            onPress={() => onChange("")}
             style={styles.clear}
           >
             <Image
@@ -96,13 +87,12 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingLeft: Spacing.compact,
     paddingRight: Spacing.one,
-    borderRadius: Radius.input,
+    borderRadius: Radius.full,
     borderCurve: "continuous",
     borderWidth: 1,
-    borderColor: Gallery.controlBorder,
-    backgroundColor: Gallery.surface,
+    borderColor: "transparent",
+    backgroundColor: Gallery.fill,
   },
-  capsule: { backgroundColor: Gallery.fill, borderColor: "transparent", borderRadius: Radius.full },
   grouped: { backgroundColor: Gallery.surface, paddingLeft: Spacing.three },
   focused: { borderColor: Gallery.accent },
   input: {

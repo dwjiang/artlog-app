@@ -1,13 +1,8 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { internal } from "../_generated/api";
 import { harness } from "../test.helpers";
 import { seedMuseum } from "./testFactories";
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 it("reports private upstream identity through museumPhotos.lookUp without leaking request data", async () => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");

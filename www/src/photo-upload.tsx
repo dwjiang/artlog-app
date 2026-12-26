@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { MAX_UPLOAD_BYTES } from "../server/upload-limit.ts";
-import { API } from "./api.ts";
+import { post } from "./api.ts";
 
 // The app keeps library photos at this long side, so a smaller upload loses no detail it uses.
 const UPLOAD_LONG_SIDE = 2560;
@@ -31,15 +31,7 @@ export function PhotoUpload({ sessionId }: { sessionId: string | undefined }) {
       const photo = await fitForUpload(file).catch(() => {
         throw new Error(`This photo is over ${MAX_UPLOAD_BYTES / 1024 / 1024} MB. Try a JPEG or a smaller photo.`);
       });
-      const res = await fetch(`${API}/sessions/${sessionId}/photos`, {
-        method: "POST",
-        headers: { "Content-Type": photo.type || "application/octet-stream" },
-        body: photo,
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(body.message ?? "The photo could not reach your iPhone.");
-      }
+      await post(`sessions/${sessionId}/photos`, photo, "The photo could not reach your iPhone.");
       setUpload({ kind: "sent" });
     } catch (error) {
       setUpload({ kind: "error", message: error instanceof Error ? error.message : String(error) });

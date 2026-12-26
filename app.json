@@ -9,7 +9,6 @@
     "userInterfaceStyle": "light",
     "ios": {
       "deploymentTarget": "17.0",
-      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "app.artlog.ios",
       "appleTeamId": "J4UW2CVVY4",
       "supportsTablet": false,
@@ -43,19 +42,6 @@
         ]
       }
     },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false
-    },
-    "web": {
-      "output": "static",
-      "favicon": "./assets/images/favicon.png"
-    },
     "plugins": [
       ["expo-router", { "sitemap": false }],
       "expo-dev-client",
@@ -77,19 +63,15 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Artlog can identify paintings from photos you already took.",
-          "cameraPermission": "Artlog uses the camera to identify paintings and read wall labels.",
           "microphonePermission": false
         }
       ],
       [
         "expo-media-library",
         {
-          "photosPermission": "Artlog can identify paintings from photos you already took.",
           "savePhotosPermission": "Artlog adds the full-size photos of artworks you save, and profile cards you save, to your photo library."
         }
       ],
-      "expo-sqlite",
       "expo-notifications",
       [
         "expo-location",
@@ -101,7 +83,6 @@
         }
       ],
       "expo-apple-authentication",
-      "expo-sharing",
       [
         "expo-font",
         {
@@ -137,7 +118,6 @@
         }
       ],
       "./plugins/with-artlog-widget",
-      "expo-audio",
       [
         "expo-audio",
         {
@@ -147,6 +127,9 @@
         }
       ]
     ],
+    "buildCacheProvider": {
+      "plugin": "./scripts/ios/build-cache.mts"
+    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

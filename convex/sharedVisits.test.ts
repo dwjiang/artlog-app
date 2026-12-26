@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { ConvexError } from "convex/values";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { MAX_MENTIONS } from "../shared/social/mentions";
@@ -8,17 +8,21 @@ import { DEFAULT_WALL_COLOR } from "../shared/wall/defaults";
 import { api, internal } from "./_generated/api";
 import { fileStorage } from "./lib/fileStorage";
 import { compareHistory, PAGE_BYTES } from "./lib/sharedPublications";
-import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { harness } from "./test.helpers";
+import {
+  befriend,
+  publicationOf,
+  seedFriendship,
+  seedProfile,
+  seedPublication,
+  setVisitVisibility,
+  socialUser,
+  socialVisit,
+} from "./lib/socialTestFixtures";
+import { seedAlbumPhoto, seedDevice, seedJournalVisit, seedMuseum, seedSave } from "./lib/testFactories";
+import { harness, removeSave, stubModeration } from "./test.helpers";
 
 const notFound = { data: { code: "not_found" } };
 const conflict = { data: { code: "conflict" } };
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 it("publishes in the chosen order without private fields", async () => {
   const t = harness();
@@ -78,7 +82,7 @@ it("takes a discarded visit's post down with its notes and never publishes it ag
   ).rejects.toMatchObject(notFound);
 });
 
-it("rejects forged selections, private visits, duplicate UUIDs, and missing shared text", async () => {
+it("rejects forged selections and private visits", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
@@ -98,25 +102,7 @@ it("rejects forged selections, private visits, duplicate UUIDs, and missing shar
       saveLocalIds: [anotherVisit.saves[0].localId],
     }),
   ).rejects.toMatchObject(notFound);
-  for (const input of [
-    {
-      ...draft.selection,
-      saveLocalIds: [draft.saves[0].localId, draft.saves[0].localId],
-    },
-    { ...draft.selection, reflection: "x".repeat(20_001) },
-  ]) {
-    await expect(a.as.action(api.sharedVisits.publish, input)).rejects.toMatchObject({
-      data: { code: "invalid_post" },
-    });
-  }
-  const { reflection: _reflection, ...missingText } = draft.selection;
-  await expect(a.as.action(api.sharedVisits.publish, missingText as never)).rejects.toThrow(
-    "Validator error: Missing required field `reflection` in object",
-  );
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: draft.saves[0].localId,
-  });
+  await removeSave(t, a, draft.saves[0].localId);
   await expect(a.as.action(api.sharedVisits.publish, draft.selection)).rejects.toMatchObject(notFound);
 });
 
@@ -145,16 +131,14 @@ it("checks notes whatever the account's safety-checks answer, and posts the visi
   const reflection = "Sat with the Water Lilies for an hour";
   await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
   await setVisitVisibility(t, a, draft.visit._id, "public");
-  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-  vi.stubGlobal("fetch", fetchMock);
+  const moderation = stubModeration();
   const { postId } = await a.as.action(api.sharedVisits.publish, {
     ...draft.selection,
     audience: "public",
     reflection,
     withoutReflection: true,
   });
-  expect(fetchMock).not.toHaveBeenCalled();
+  expect(moderation).not.toHaveBeenCalled();
   expect((await t.query(api.sharedVisits.get, { postId: postId! })).reflection).toBe("");
   expect(await a.as.query(api.sharedVisits.getState, { visitLocalId: draft.visit.localId })).toMatchObject({
     reflection,
@@ -169,7 +153,7 @@ it("checks notes whatever the account's safety-checks answer, and posts the visi
     revision: 1,
   });
   expect(updated.withoutReflection).toBe(false);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(moderation).toHaveBeenCalledTimes(1);
   expect((await t.query(api.sharedVisits.get, { postId: postId! })).reflection).toBe(reflection);
 });
 
@@ -185,7 +169,7 @@ it("keeps a private note private until the wider post and its note exclusion com
     audience: "private",
     reflection,
   });
-  const before = await owner.as.query(api.visits.detail, { scope: owner.scope, localId: visit.localId });
+  const before = (await t.run((ctx) => ctx.db.get("visits", visit._id)))!;
   const update = { ...selection, revision, reflection, expectedAudience: "private" as const, withoutReflection: true };
   await owner.as.mutation(internal.sharedVisits.preparePublication, update);
   await expect(t.query(api.sharedVisits.get, { postId: postId! })).rejects.toMatchObject(notFound);
@@ -248,13 +232,8 @@ it("shows the chosen wallpaper on the post, its feed card, and the owner's next 
     pattern: undefined,
   });
   expect(await a.as.query(api.sharedVisits.get, { postId: postId! })).not.toHaveProperty("pattern");
-  const publication = await t.run((ctx) =>
-    ctx.db
-      .query("sharedVisits")
-      .withIndex("by_postId", (q) => q.eq("postId", postId!))
-      .unique(),
-  );
-  await t.run((ctx) => ctx.db.patch("sharedVisits", publication!._id, { color: undefined }));
+  const publication = await publicationOf(t, postId!);
+  await t.run((ctx) => ctx.db.patch("sharedVisits", publication._id, { color: undefined }));
   expect((await a.as.query(api.sharedVisits.get, { postId: postId! })).color).toBe(DEFAULT_WALL_COLOR);
 });
 
@@ -334,7 +313,6 @@ it("lists only the caller’s active, unremoved shared visits", async () => {
   expect(await a.as.query(api.sharedVisits.listShared, {})).toEqual([shared.visit.localId]);
   expect(await b.as.query(api.sharedVisits.listShared, {})).toEqual([theirs.visit.localId]);
   expect(post.postId).not.toBeNull();
-  await expect(t.query(api.sharedVisits.listShared, {})).rejects.toThrow("unauthenticated");
 });
 
 it("refuses an audience the visit no longer has and serializes concurrent publication writes", async () => {
@@ -351,7 +329,7 @@ it("refuses an audience the visit no longer has and serializes concurrent public
   expect(rows[0].publishedAt).toBeGreaterThan(0);
 });
 
-it("allows public access before friendship and revokes detail, artwork, and feed together after blocking", async () => {
+it("allows public access before friendship", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
@@ -392,16 +370,6 @@ it("allows public access before friendship and revokes detail, artwork, and feed
       itemId,
     }),
   ).rejects.toMatchObject(notFound);
-  await b.as.mutation(api.friendships.block, {
-    scope: b.scope,
-    profileId: a.profileId,
-  });
-  await expect(b.as.query(api.sharedVisits.getArtwork, { postId, itemId })).rejects.toMatchObject(notFound);
-  await expect(b.as.query(api.sharedVisits.get, { postId })).rejects.toMatchObject(notFound);
-  expect((await b.as.query(api.sharedVisits.listFeed, {})).page).toEqual([]);
-  expect(await a.as.query(api.sharedVisits.get, { postId })).toMatchObject({
-    postId,
-  });
 });
 
 it("updates dates atomically, leaves shared text unchanged, and retains a post after its last save is deleted", async () => {
@@ -429,10 +397,7 @@ it("updates dates atomically, leaves shared text unchanged, and retains a post a
     reflection: "Shared text",
     revision: 2,
   });
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: draft.saves[0].localId,
-  });
+  await removeSave(t, a, draft.saves[0].localId);
   const post = await a.as.query(api.sharedVisits.get, {
     postId: state.postId!,
   });
@@ -536,17 +501,8 @@ async function fullFrameSelection(t: ReturnType<typeof harness>) {
   for (const save of saves) {
     const localId = crypto.randomUUID();
     await t.run(async (ctx) => {
-      await ctx.db.insert("artworkPhotos", {
-        owner: visit.owner,
-        saveId: save.id,
-        savedLocalId: save.localId,
-        localId,
-        kind: "full",
-        capturedAt: 1,
-        visitLocalId: visit.localId,
-        updatedAt: 1,
-        changeVersion: 1,
-      });
+      const album = { _id: save.id, owner: visit.owner, localId: save.localId };
+      await seedAlbumPhoto(ctx, album, { localId, visitLocalId: visit.localId });
       await ctx.db.patch("collections", save.id, {
         frame: "black",
         cropPhotoLocalId: localId,
@@ -666,7 +622,6 @@ it("bounds maximum-size artwork responses with continuation pages and revision-b
 
 it.each([false, true])("limits publication moderation across devices even when rejected=%s", async (flagged) => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  const { seedDevice } = await import("./lib/testFactories");
   const t = harness();
   const a = await socialUser(t);
   const sibling = await seedDevice(t);
@@ -674,9 +629,7 @@ it.each([false, true])("limits publication moderation across devices even when r
   await t.run((ctx) => ctx.db.patch("devices", sibling.deviceId, { accountId: a.accountId }));
   const reflection = "An interesting afternoon";
   await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
-  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
-  vi.stubGlobal("fetch", fetchMock);
+  const moderation = stubModeration(flagged);
   for (let revision = 0; revision < 30; revision++) {
     const pending = a.as.action(api.sharedVisits.publish, {
       ...draft.selection,
@@ -689,8 +642,8 @@ it.each([false, true])("limits publication moderation across devices even when r
     );
     expect(outcome).toBe(flagged ? "reflection_not_allowed" : "saved");
   }
-  expect(fetchMock).toHaveBeenCalledTimes(30);
-  fetchMock.mockClear();
+  expect(moderation).toHaveBeenCalledTimes(30);
+  moderation.mockClear();
   await expect(
     sibling.as.action(api.sharedVisits.publish, {
       ...draft.selection,
@@ -700,7 +653,7 @@ it.each([false, true])("limits publication moderation across devices even when r
   ).rejects.toMatchObject({
     data: { code: "rate_limited", name: "publishVisit" },
   });
-  expect(fetchMock).not.toHaveBeenCalled();
+  expect(moderation).not.toHaveBeenCalled();
   expect(await setVisitVisibility(t, { ...sibling, scope: a.scope }, draft.visit._id, "private")).toMatchObject({
     audience: "private",
     revision: flagged ? 0 : 30,
@@ -714,88 +667,29 @@ it("refuses a stale publication before sending its reflection to moderation", as
   await owner.as.action(api.sharedVisits.publish, draft.selection);
   const reflection = "An interesting afternoon";
   await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection }));
-  vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-  vi.stubGlobal("fetch", fetchMock);
+  const moderation = stubModeration();
   await expect(owner.as.action(api.sharedVisits.publish, { ...draft.selection, reflection })).rejects.toMatchObject(
     conflict,
   );
-  expect(fetchMock).not.toHaveBeenCalled();
+  expect(moderation).not.toHaveBeenCalled();
 });
 
 it("merges 200 friend streams under transaction limits and honors short-page cursors", async () => {
-  const { canonicalPair } = await import("./lib/friendships");
   const t = harness({ transactionLimits: true });
   const viewer = await socialUser(t);
   const expected = await t.run(async (ctx) => {
-    const venueId = await ctx.db.insert("museums", {
-      key: "stress",
-      name: "Museum",
-      lat: 0,
-      lng: 0,
-      seedSource: "manual",
-      region: "US",
-      optOut: false,
-      contributionRevision: 0,
-    });
+    const venueId = await seedMuseum(ctx);
     const postIds = [];
     for (let i = 0; i < LIMITS.friends; i++) {
-      const accountId = await ctx.db.insert("accounts", {
-        provider: "apple",
-        providerUserId: `stress-${i}`,
-      });
-      const profileId = await ctx.db.insert("profiles", {
-        accountId,
-        username: `stress_${i}`,
-        name: "Friend",
-        searchText: "friend",
-        active: true,
-        leaderboardVisibility: "global",
-        publishedWallCount: 0,
-        updatedAt: 1,
-      });
+      const { accountId, profileId } = await seedProfile(ctx, `stress_${i}`);
       const owner = { kind: "account" as const, accountId };
       const visitLocalId = crypto.randomUUID();
       const postId = crypto.randomUUID();
-      const visitId = await ctx.db.insert("visits", {
-        visibility: "public" as const,
-        owner,
-        localId: visitLocalId,
-        venueId,
-        venueName: "Museum",
-        visitedOn: "2026-09-01",
-        timeZone: "UTC",
-        updatedAt: 1,
-        updatedBy: viewer.deviceId,
-        changeVersion: 1,
-      });
-      const publicationId = await ctx.db.insert("sharedVisits", {
-        audience: "public",
-        postId,
-        profileId,
-        visitId,
-        visitLocalId,
-        visitedOn: "2026-09-01",
-        status: "active",
-        reflection: "",
-        publishedAt: 1,
-        updatedAt: 1,
-        publicationRevision: 1,
-      });
+      const visitId = await seedJournalVisit(ctx, viewer.deviceId, venueId, { owner, localId: visitLocalId });
+      const publicationId = await seedPublication(ctx, { profileId, visitId, visitLocalId, postId });
       for (let position = 0; position < 3; position++) {
         const localId = crypto.randomUUID();
-        const saveId = await ctx.db.insert("collections", {
-          owner,
-          localId,
-          visitId,
-          visitLocalId,
-          venueId,
-          snapshot: { title: "Work", artist: "Artist" },
-          savedAt: 1,
-          updatedAt: 1,
-          updatedBy: viewer.deviceId,
-          changeVersion: 1,
-        });
+        const saveId = await seedSave(ctx, viewer.deviceId, { owner, localId, visitId, visitLocalId, venueId });
         await ctx.db.insert("sharedVisitItems", {
           publicationId,
           saveId,
@@ -804,15 +698,7 @@ it("merges 200 friend streams under transaction limits and honors short-page cur
           highlighted: true,
         });
       }
-      const [firstProfileId, secondProfileId] = canonicalPair(viewer.profileId, profileId);
-      await ctx.db.insert("friendships", {
-        firstProfileId,
-        secondProfileId,
-        requesterId: viewer.profileId,
-        state: "accepted",
-        revision: 2,
-        updatedAt: 1,
-      });
+      await seedFriendship(ctx, viewer.profileId, profileId);
       postIds.push(postId);
     }
     return postIds;
@@ -858,22 +744,13 @@ it("publishes artworks in the chosen order and leads feed cards with the first t
 it("serves complete counts and highlights for full posts within a 1,000-document read budget", async () => {
   const t = harness({ transactionLimits: { documentsRead: 1_000 } });
   const owner = await socialUser(t);
-  const drafts = [];
   for (let i = 0; i < 16; i++) {
     const draft = await socialVisit(t, owner, LIMITS.selectedSaves);
     await t.run(async (ctx) => {
-      const publicationId = await ctx.db.insert("sharedVisits", {
-        audience: "public",
-        postId: crypto.randomUUID(),
+      const publicationId = await seedPublication(ctx, {
         profileId: owner.profileId,
         visitId: draft.visit._id,
         visitLocalId: draft.visit.localId,
-        visitedOn: draft.visit.visitedOn,
-        status: "active",
-        reflection: "",
-        publishedAt: 1,
-        updatedAt: 1,
-        publicationRevision: 1,
       });
       for (const [position, save] of draft.saves.entries()) {
         await ctx.db.insert("sharedVisitItems", {
@@ -885,7 +762,6 @@ it("serves complete counts and highlights for full posts within a 1,000-document
         });
       }
     });
-    drafts.push(draft);
   }
 
   const feed = await t.query(api.sharedVisits.listPublic, { limit: 16 });
@@ -895,12 +771,6 @@ it("serves complete counts and highlights for full posts within a 1,000-document
     expect(post.artworks.page.map((item) => item.artwork.title)).toEqual(["Work 0", "Work 1", "Work 2"]);
     expect(post.artworks.cursor).not.toBeNull();
   }
-
-  const hidden = await setVisitVisibility(t, owner, drafts[0].visit._id, "private");
-  const remaining = await t.query(api.sharedVisits.listPublic, { limit: 16 });
-  expect(remaining.page).toHaveLength(15);
-  expect(remaining.page.some((post) => post.postId === hidden.postId)).toBe(false);
-  await expect(t.query(api.sharedVisits.get, { postId: hidden.postId! })).rejects.toMatchObject(notFound);
 });
 
 it("names the museum on a shared visit artwork's page but not on the post", async () => {

@@ -22,6 +22,11 @@ export const albumEncounter = v.object({
 export type PhotoKind = Infer<typeof photoKind>;
 export type AlbumPhoto = Infer<typeof albumPhoto>;
 export type AlbumEncounter = Infer<typeof albumEncounter>;
+/** The rows an `album_full` sync answer names: each is over its artwork's limit, and the rest of the batch can go again. */
+export type RefusedAlbumRows = {
+  photos: string[];
+  encounters: Pick<AlbumEncounter, "savedLocalId" | "visitLocalId">[];
+};
 
 export function validateAlbumPhoto(photo: AlbumPhoto) {
   if (

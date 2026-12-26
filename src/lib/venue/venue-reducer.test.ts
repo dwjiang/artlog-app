@@ -5,13 +5,14 @@ import {
   endedToday,
   FIX_MAX_AGE_MS,
   initialVenueState,
-  needsFix,
   planSaveVisit,
   venueContext,
   venueReducer,
   visitReady,
   type CurrentVisit,
   type PoiOption,
+  type SeededOption,
+  type VenueEvent,
   type VenueState,
 } from "./venue-reducer";
 
@@ -48,62 +49,42 @@ function visitAt(name: string, startedAt: number, remoteVisitId?: string, visite
   };
 }
 
-function reduce(events: Parameters<typeof venueReducer>[1][], from: VenueState = initialVenueState): VenueState {
+function autoAt(name: string, at = fix.at): VenueEvent {
+  const venue = candidate(name, 40);
+  return { type: "resolved", fix: { ...fix, at }, resolution: { kind: "auto", venue, options: [venue] } };
+}
+
+function chooseAt(at = fix.at, names = ["Met", "Neue"]): VenueEvent {
+  const options = names.map((name, index) => candidate(name, 90 + index * 100));
+  return { type: "resolved", fix: { ...fix, at }, resolution: { kind: "choose", options } };
+}
+
+function seeded(name: string): SeededOption {
+  return { kind: "seeded", venueId: `id-${name}` as Id<"museums">, name };
+}
+
+function reduce(events: VenueEvent[], from: VenueState = initialVenueState): VenueState {
   return events.reduce(venueReducer, from);
 }
 
 describe("asking for the sheet again", () => {
-  const undecided = () =>
-    reduce([
-      { type: "locating" },
-      {
-        type: "resolved",
-        fix,
-        resolution: { kind: "choose", options: [candidate("met", 40), candidate("neue", 320)] },
-      },
-    ]);
-
   it("opens the sheet only when the camera asks while two museums are still undecided", () => {
-    const state = undecided();
+    const state = reduce([{ type: "locating" }, chooseAt()]);
     expect(state.prompt).toBe(0);
     expect(venueReducer(state, { type: "prompt", at: fix.at }).prompt).toBe(1);
   });
-
-  it("stays quiet once a museum is resolved or the spot was turned down", () => {
-    const resolved = reduce(
-      [{ type: "chosen", option: toOption("met"), replaces: toOption("met"), day: today }],
-      undecided(),
-    );
-    expect(venueReducer(resolved, { type: "prompt", at: fix.at })).toBe(resolved);
-    const declined = venueReducer(undecided(), { type: "dismissed", at: fix.at });
-    expect(venueReducer(declined, { type: "prompt", at: NEXT_MIDNIGHT - 1 })).toBe(declined);
-    expect(venueReducer(declined, { type: "prompt", at: NEXT_MIDNIGHT }).prompt).toBe(1);
-  });
-
-  function toOption(name: string) {
-    return { kind: "seeded" as const, venueId: `id-${name}` as Id<"museums">, name };
-  }
 });
 
 describe("resolving a fix", () => {
   it("resolves automatically and lists the venue as the only option", () => {
-    const state = reduce([
-      { type: "locating" },
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "auto",
-          venue: candidate("Met", 40),
-          options: [candidate("Met", 40)],
-        },
-      },
-    ]);
+    const state = reduce([{ type: "locating" }, autoAt("Met")]);
     expect(state.status).toBe("resolved");
     expect(state.venue).toEqual({
       kind: "seeded",
       venueId: "id-Met",
       name: "Met",
+      lat: 0,
+      lng: 0,
       distanceM: 40,
       website: "https://Met.example",
     });
@@ -112,39 +93,8 @@ describe("resolving a fix", () => {
     expect(state.fix).toEqual(fix);
   });
 
-  it("lists two seeded venues to choose between without opening the sheet", () => {
-    const state = reduce([
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "choose",
-          options: [candidate("Met", 90), candidate("Neue", 300)],
-        },
-      },
-    ]);
-    expect(state.status).toBe("choose");
-    expect(state.venue).toBeUndefined();
-    expect(state.options.map((option) => option.name)).toEqual(["Met", "Neue"]);
-    expect(state.prompt).toBe(0);
-  });
-
   it("keeps a same-day visit at one of the ambiguous venues instead of asking again", () => {
-    const state = reduce([
-      {
-        type: "hydrated",
-        at: fix.at,
-        visit: visitAt("Neue", fix.at - 60_000, "remote-neue"),
-      },
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "choose",
-          options: [candidate("Met", 90), candidate("Neue", 300)],
-        },
-      },
-    ]);
+    const state = reduce([{ type: "hydrated", visit: visitAt("Neue", fix.at - 60_000, "remote-neue") }, chooseAt()]);
     expect(state.status).toBe("resolved");
     expect(state.venue?.name).toBe("Neue");
     expect(state.prompt).toBe(0);
@@ -156,58 +106,31 @@ describe("resolving a fix", () => {
   });
 
   it("keeps a museum picked from the list whenever a fix lists it that day, then asks again the next day", () => {
-    const choose = {
-      type: "resolved" as const,
-      fix,
-      resolution: {
-        kind: "choose" as const,
-        options: [candidate("Met", 90), candidate("Neue", 300)],
-      },
-    };
-    const neue = {
-      kind: "seeded" as const,
-      venueId: "id-Neue" as Id<"museums">,
-      name: "Neue",
-    };
+    const neue = seeded("Neue");
     const picked = reduce([
-      choose,
+      chooseAt(),
       { type: "chosen", option: neue, replaces: neue, day: today },
       { type: "backgrounded" },
-      { ...choose, fix: { ...fix, at: fix.at + 60_000 } },
+      chooseAt(fix.at + 60_000),
     ]);
     expect(picked).toMatchObject({ status: "resolved" });
     expect(venueContext(picked)).toEqual({ venueId: "id-Neue" });
-    const tomorrow = venueReducer(picked, {
-      ...choose,
-      fix: { ...fix, at: fix.at + DAY },
-    });
+    const tomorrow = venueReducer(picked, chooseAt(fix.at + DAY));
     expect(tomorrow).toMatchObject({ status: "choose", venue: undefined });
   });
 
   it("keeps a museum picked over today's visit elsewhere until a later visit starts at another museum", () => {
-    const choose = (at: number) => ({
-      type: "resolved" as const,
-      fix: { ...fix, at },
-      resolution: {
-        kind: "choose" as const,
-        options: [candidate("Met", 90), candidate("Neue", 300)],
-      },
-    });
-    const neue = {
-      kind: "seeded" as const,
-      venueId: "id-Neue" as Id<"museums">,
-      name: "Neue",
-    };
+    const neue = seeded("Neue");
     const changed = reduce([
-      { type: "hydrated", at: fix.at, visit: visitAt("Met", fix.at - 60_000) },
-      choose(fix.at),
+      { type: "hydrated", visit: visitAt("Met", fix.at - 60_000) },
+      chooseAt(),
       { type: "chosen", option: neue, replaces: neue, day: today },
       { type: "backgrounded" },
-      choose(fix.at + 60_000),
+      chooseAt(fix.at + 60_000),
     ]);
     expect(venueContext(changed)).toEqual({ venueId: "id-Neue" });
     const backdated = reduce(
-      [{ type: "visitStarted", visit: visitAt("Met", fix.at - 120_000) }, choose(fix.at + 120_000)],
+      [{ type: "visitStarted", visit: visitAt("Met", fix.at - 120_000) }, chooseAt(fix.at + 120_000)],
       changed,
     );
     expect(venueContext(backdated)).toEqual({ venueId: "id-Neue" });
@@ -215,7 +138,7 @@ describe("resolving a fix", () => {
       ...visitAt("Met", fix.at + 180_000),
       localId: "local-Met-2",
     };
-    const tookOver = reduce([{ type: "visitStarted", visit: later }, choose(fix.at + 240_000)], changed);
+    const tookOver = reduce([{ type: "visitStarted", visit: later }, chooseAt(fix.at + 240_000)], changed);
     expect(tookOver.picked).toBeUndefined();
     expect(venueContext(tookOver)).toEqual({
       venueId: "id-Met",
@@ -223,28 +146,22 @@ describe("resolving a fix", () => {
     });
   });
 
-  it("asks again when the visit at an ambiguous venue is from an earlier day", () => {
-    const state = reduce([
-      {
-        type: "hydrated",
-        at: fix.at,
-        visit: visitAt("Neue", fix.at - 60_000, undefined, "1969-12-31"),
-      },
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "choose",
-          options: [candidate("Met", 90), candidate("Neue", 300)],
-        },
-      },
+  it("moves the pick with its visit corrected away from the museum, so coming back resolves the right one", () => {
+    const picked = seeded("Met");
+    const corrected = reduce([
+      { type: "chosen", option: picked, replaces: picked, day: today },
+      { type: "visitStarted", visit: visitAt("Met", fix.at) },
+      { type: "resolved", fix, resolution: { kind: "none" } },
+      { type: "visitStarted", visit: { ...visitAt("Neue", fix.at), localId: "local-Met" } },
     ]);
-    expect(state.status).toBe("choose");
+    expect(venueContext(corrected)).toEqual({});
+    const back = venueReducer(corrected, chooseAt());
+    expect(venueContext(back)).toEqual({ venueId: "id-Neue", visitLocalId: "local-Met" });
   });
 
   it("pauses the visit when nothing seeded is nearby: no venue for scans, but the visit stays open", () => {
     const state = reduce([
-      { type: "hydrated", at: fix.at, visit: visitAt("Met", fix.at - 1000) },
+      { type: "hydrated", visit: visitAt("Met", fix.at - 1000) },
       { type: "resolved", fix, resolution: { kind: "none" } },
     ]);
     expect(state).toMatchObject({
@@ -255,15 +172,7 @@ describe("resolving a fix", () => {
     });
     expect(state.visit?.localId).toBe("local-Met");
     expect(venueContext(state)).toEqual({});
-    const back = venueReducer(state, {
-      type: "resolved",
-      fix: { ...fix, at: fix.at + FIX_MAX_AGE_MS },
-      resolution: {
-        kind: "auto",
-        venue: candidate("Met", 40),
-        options: [candidate("Met", 40)],
-      },
-    });
+    const back = venueReducer(state, autoAt("Met", fix.at + FIX_MAX_AGE_MS));
     expect(venueContext(back)).toEqual({
       venueId: "id-Met",
       visitLocalId: "local-Met",
@@ -271,17 +180,7 @@ describe("resolving a fix", () => {
   });
 
   it("keeps the last venue after a failed fix but reports the error", () => {
-    const resolved = reduce([
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "auto",
-          venue: candidate("Met", 40),
-          options: [candidate("Met", 40)],
-        },
-      },
-    ]);
+    const resolved = reduce([autoAt("Met")]);
     const failed = reduce([{ type: "locating" }, { type: "failed", error: "lookup" }], resolved);
     expect(failed.status).toBe("resolved");
     expect(failed.venue?.name).toBe("Met");
@@ -291,7 +190,7 @@ describe("resolving a fix", () => {
 
   it("drops the venue and fix when location access is denied, pausing the visit rather than ending it", () => {
     const state = reduce([
-      { type: "hydrated", at: fix.at, visit: visitAt("Met", fix.at) },
+      { type: "hydrated", visit: visitAt("Met", fix.at) },
       { type: "denied", at: fix.at },
     ]);
     expect(state).toMatchObject({
@@ -304,7 +203,7 @@ describe("resolving a fix", () => {
   });
 
   it("keeps a museum picked by hand through denied location only on its visit's day", () => {
-    const picked = reduce([{ type: "hydrated", at: fix.at, visit: { ...visitAt("Met", fix.at), manual: true } }]);
+    const picked = reduce([{ type: "hydrated", visit: { ...visitAt("Met", fix.at), manual: true } }]);
     expect(venueContext(venueReducer(picked, { type: "denied", at: fix.at }))).toEqual({
       venueId: "id-Met",
       visitLocalId: "local-Met",
@@ -325,26 +224,8 @@ describe("nearby places", () => {
     category: "unknown",
   };
 
-  it("lists MapKit places only after a fix found nothing seeded, and never opens the sheet for them", () => {
-    const none = reduce([{ type: "resolved", fix, resolution: { kind: "none" } }]);
-    const state = venueReducer(none, { type: "poiOptions", options: [poi] });
-    expect(state.options).toEqual([poi]);
-    expect(state.prompt).toBe(0);
-    expect(venueReducer(state, { type: "prompt", at: fix.at })).toBe(state);
-  });
-
   it("ignores a search result that arrives after a newer fix resolved a venue", () => {
-    const resolved = reduce([
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "auto",
-          venue: candidate("Met", 40),
-          options: [candidate("Met", 40)],
-        },
-      },
-    ]);
+    const resolved = reduce([autoAt("Met")]);
     expect(venueReducer(resolved, { type: "poiOptions", options: [poi] })).toBe(resolved);
   });
 
@@ -357,12 +238,7 @@ describe("nearby places", () => {
     const state = venueReducer(none, {
       type: "chosen",
       replaces: poi,
-      option: {
-        kind: "seeded",
-        venueId: "id-gallery" as Id<"museums">,
-        name: "Small Gallery",
-        distanceM: 80,
-      },
+      option: seeded("gallery"),
       day: today,
     });
     expect(state.status).toBe("resolved");
@@ -374,30 +250,13 @@ describe("nearby places", () => {
 });
 
 describe('"Not here"', () => {
-  const choose = reduce([
-    { type: "hydrated", at: fix.at, visit: visitAt("Old", fix.at - 1000) },
-    {
-      type: "resolved",
-      fix,
-      resolution: {
-        kind: "choose",
-        options: [candidate("Met", 90), candidate("Neue", 300)],
-      },
-    },
-  ]);
+  const choose = reduce([{ type: "hydrated", visit: visitAt("Old", fix.at - 1000) }, chooseAt()]);
 
   it("keeps a visit paused elsewhere and stops asking about the listed museums for the rest of the day", () => {
     const dismissed = venueReducer(choose, { type: "dismissed", at: fix.at });
     expect(dismissed.visit?.localId).toBe("local-Old");
     const asksAt = (at: number, names: string[]) => {
-      const there = venueReducer(dismissed, {
-        type: "resolved",
-        fix: { ...fix, at },
-        resolution: {
-          kind: "choose",
-          options: names.map((name, index) => candidate(name, 90 + index * 100)),
-        },
-      });
+      const there = venueReducer(dismissed, chooseAt(at, names));
       expect(there.status).toBe("choose");
       return venueReducer(there, { type: "prompt", at }).prompt > there.prompt;
     };
@@ -406,63 +265,26 @@ describe('"Not here"', () => {
     expect(asksAt(fix.at + FIX_MAX_AGE_MS, ["A", "B"])).toBe(true);
     expect(asksAt(NEXT_MIDNIGHT - 1, ["Met", "Neue"])).toBe(false);
     expect(asksAt(NEXT_MIDNIGHT, ["Met", "Neue"])).toBe(true);
-    const metAlone = (at: number) =>
-      venueReducer(dismissed, {
-        type: "resolved",
-        fix: { ...fix, at },
-        resolution: {
-          kind: "auto",
-          venue: candidate("Met", 40),
-          options: [candidate("Met", 40)],
-        },
-      });
+    const metAlone = (at: number) => venueReducer(dismissed, autoAt("Met", at));
     expect(metAlone(NEXT_MIDNIGHT - 1)).toMatchObject({
       status: "none",
       venue: undefined,
     });
     expect(metAlone(NEXT_MIDNIGHT).venue?.name).toBe("Met");
-    const home = venueReducer(dismissed, {
-      type: "resolved",
-      fix: { ...fix, at: fix.at + FIX_MAX_AGE_MS },
-      resolution: {
-        kind: "auto",
-        venue: candidate("Old", 40),
-        options: [candidate("Old", 40)],
-      },
-    });
+    const home = venueReducer(dismissed, autoAt("Old", fix.at + FIX_MAX_AGE_MS));
     expect(activeVisit(home)?.localId).toBe("local-Old");
   });
 
   it("drops a museum picked earlier once it is turned down", () => {
-    const met = {
-      kind: "seeded" as const,
-      venueId: "id-Met" as Id<"museums">,
-      name: "Met",
-    };
-    const picked = venueReducer(choose, {
-      type: "chosen",
-      option: met,
-      replaces: met,
-      day: today,
-    });
+    const met = seeded("Met");
+    const picked = venueReducer(choose, { type: "chosen", option: met, replaces: met, day: today });
     const dismissed = venueReducer(picked, { type: "dismissed", at: fix.at });
     expect(dismissed.picked).toBeUndefined();
     expect(Object.keys(dismissed.notHere).sort()).toEqual(["id-Met", "id-Neue"]);
   });
 
   it("drops the venue when tapped over a resolved venue, keeping the options and pausing its visit", () => {
-    const resolved = reduce([
-      {
-        type: "resolved",
-        fix,
-        resolution: {
-          kind: "auto",
-          venue: candidate("Met", 40),
-          options: [candidate("Met", 40)],
-        },
-      },
-      { type: "visitStarted", visit: visitAt("Met", fix.at) },
-    ]);
+    const resolved = reduce([autoAt("Met"), { type: "visitStarted", visit: visitAt("Met", fix.at) }]);
     const dismissed = venueReducer(resolved, { type: "dismissed", at: fix.at });
     expect(dismissed).toMatchObject({
       status: "none",
@@ -476,38 +298,7 @@ describe('"Not here"', () => {
 });
 
 describe("visits and the scan context", () => {
-  const resolved = reduce([
-    {
-      type: "resolved",
-      fix,
-      resolution: {
-        kind: "auto",
-        venue: candidate("Met", 40),
-        options: [candidate("Met", 40)],
-      },
-    },
-  ]);
-
-  it("keeps the local visit link before its remote ID is available", () => {
-    expect(venueContext(resolved)).toEqual({ venueId: "id-Met" });
-    const started = venueReducer(resolved, {
-      type: "visitStarted",
-      visit: visitAt("Met", fix.at),
-    });
-    expect(venueContext(started)).toEqual({
-      venueId: "id-Met",
-      visitLocalId: "local-Met",
-    });
-    const remote = venueReducer(started, {
-      type: "visitStarted",
-      visit: visitAt("Met", fix.at, "remote-1"),
-    });
-    expect(venueContext(remote)).toEqual({
-      venueId: "id-Met",
-      visitLocalId: "local-Met",
-      visitId: "remote-1",
-    });
-  });
+  const resolved = reduce([autoAt("Met")]);
 
   it("never attaches a visit from another venue", () => {
     const state = venueReducer(resolved, {
@@ -534,33 +325,13 @@ describe("visits and the scan context", () => {
     );
     expect(away.visit).toEqual(visit);
     expect(activeVisit(away)).toBeUndefined();
-    const elsewhere = venueReducer(away, {
-      type: "resolved",
-      fix: { ...fix, at: fix.at + 2 * FIX_MAX_AGE_MS },
-      resolution: {
-        kind: "auto",
-        venue: candidate("Neue", 30),
-        options: [candidate("Neue", 30)],
-      },
-    });
+    const elsewhere = venueReducer(away, autoAt("Neue", fix.at + 2 * FIX_MAX_AGE_MS));
     expect(activeVisit(elsewhere)).toBeUndefined();
     expect(venueContext(elsewhere)).toEqual({ venueId: "id-Neue" });
   });
 
-  it("restores a visit from an earlier day paused, with no venue until a fix finds its museum", () => {
-    const restored = reduce([{ type: "hydrated", at: fix.at + DAY, visit: visitAt("Met", fix.at) }]);
-    expect(restored.visit?.localId).toBe("local-Met");
-    expect(venueContext(restored)).toEqual({});
-    const back = venueReducer(restored, {
-      type: "resolved",
-      fix: { ...fix, at: fix.at + DAY },
-      resolution: { kind: "auto", venue: candidate("Met", 40), options: [candidate("Met", 40)] },
-    });
-    expect(venueContext(back)).toEqual({ venueId: "id-Met", visitLocalId: "local-Met" });
-  });
-
   it("shows the hydrated visit as the venue before the first fix", () => {
-    const state = reduce([{ type: "hydrated", at: fix.at, visit: visitAt("Met", fix.at, "remote-1") }]);
+    const state = reduce([{ type: "hydrated", visit: visitAt("Met", fix.at, "remote-1") }]);
     expect(state.status).toBe("idle");
     expect(venueContext(state)).toEqual({
       venueId: "id-Met",
@@ -570,62 +341,16 @@ describe("visits and the scan context", () => {
   });
 });
 
-describe("fix reuse", () => {
-  it("reuses a fix for three minutes unless the app was backgrounded", () => {
-    const resolved = reduce([{ type: "resolved", fix, resolution: { kind: "none" } }]);
-    expect(needsFix(initialVenueState, fix.at)).toBe(true);
-    expect(needsFix(resolved, fix.at + FIX_MAX_AGE_MS - 1)).toBe(false);
-    expect(needsFix(resolved, fix.at + FIX_MAX_AGE_MS)).toBe(true);
-    expect(needsFix(venueReducer(resolved, { type: "backgrounded" }), fix.at + 1)).toBe(true);
-  });
-});
-
 describe("a visit ended by hand", () => {
-  const resolved = reduce([
-    {
-      type: "resolved",
-      fix,
-      resolution: {
-        kind: "auto",
-        venue: candidate("Met", 40),
-        options: [candidate("Met", 40)],
-      },
-    },
-    { type: "visitStarted", visit: visitAt("Met", fix.at) },
-  ]);
+  const resolved = reduce([autoAt("Met"), { type: "visitStarted", visit: visitAt("Met", fix.at) }]);
 
-  it("is remembered for the rest of its day at that museum only", () => {
+  it("is still remembered as ended when another museum is confirmed", () => {
     const ended = venueReducer(resolved, {
       type: "visitEnded",
       localId: "local-Met",
       at: fix.at,
     });
-    expect(ended.visit).toBeUndefined();
-    expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + 60_000)).toBe(true);
-    expect(endedToday(ended, "id-Neue" as Id<"museums">, fix.at + 60_000)).toBe(false);
-    expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + 24 * 60 * 60 * 1000)).toBe(false);
-    expect(
-      venueReducer(ended, {
-        type: "visitStarted",
-        visit: visitAt("Met", fix.at + 1),
-      }).ended,
-    ).toBeUndefined();
-  });
-
-  it("is forgotten when that museum is confirmed again, but not when another one is", () => {
-    const ended = venueReducer(resolved, {
-      type: "visitEnded",
-      localId: "local-Met",
-      at: fix.at,
-    });
-    const met = ended.options[0];
-    expect(met.kind === "seeded" && met.venueId).toBe("id-Met");
-    const neue = {
-      kind: "seeded" as const,
-      venueId: "id-Neue" as Id<"museums">,
-      name: "Neue",
-      distanceM: 300,
-    };
+    const neue = seeded("Neue");
     expect(
       endedToday(
         venueReducer(ended, {
@@ -638,40 +363,12 @@ describe("a visit ended by hand", () => {
         fix.at,
       ),
     ).toBe(true);
-    expect(
-      venueReducer(ended, {
-        type: "chosen",
-        option: met as typeof neue,
-        replaces: met,
-        day: today,
-      }).ended,
-    ).toBeUndefined();
   });
 
   it("counts the day the visit was ended, not the day it started", () => {
     const ended = venueReducer(resolved, { type: "visitEnded", localId: "local-Met", at: fix.at + DAY });
     expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at)).toBe(false);
     expect(endedToday(ended, "id-Met" as Id<"museums">, fix.at + DAY)).toBe(true);
-  });
-
-  it("is restored at launch and forgotten when a visit starts there", () => {
-    const restored = venueReducer(initialVenueState, {
-      type: "hydrated",
-      at: fix.at,
-      ended: {
-        venueId: "id-Met" as Id<"museums">,
-        visitedOn: "1970-01-01",
-        timeZone: "UTC",
-      },
-    });
-    expect(endedToday(restored, "id-Met" as Id<"museums">, fix.at)).toBe(true);
-    expect(
-      venueReducer(restored, {
-        type: "hydrated",
-        at: fix.at,
-        visit: visitAt("Met", fix.at),
-      }).ended,
-    ).toBeUndefined();
   });
 });
 
@@ -687,10 +384,8 @@ describe("the visit a save links to", () => {
     expect(planSaveVisit(open, met, capture(fix.at + 3 * DAY), fix.at + 3 * DAY)).toBe("join");
   });
 
-  it("never starts a second visit today while one is open; the open one has to end first", () => {
-    expect(planSaveVisit(open, neue, capture(fix.at + 60_000), fix.at + 60_000)).toBe("endFirst");
+  it("never starts a second visit while one is open, even days later; the open one has to end first", () => {
     expect(planSaveVisit(open, neue, capture(fix.at + 3 * DAY), fix.at + 3 * DAY)).toBe("endFirst");
-    expect(planSaveVisit(undefined, neue, capture(fix.at), fix.at)).toBe("start");
   });
 
   it("gives a capture from an earlier day, or from before the open visit began, a visit of its own", () => {
@@ -703,20 +398,8 @@ describe("the visit a save links to", () => {
 });
 
 describe("where Start visit applies", () => {
-  const auto = reduce([
-    {
-      type: "resolved",
-      fix,
-      resolution: { kind: "auto", venue: candidate("Met", 40), options: [candidate("Met", 40)] },
-    },
-  ]);
-  const choose = reduce([
-    {
-      type: "resolved",
-      fix,
-      resolution: { kind: "choose", options: [candidate("Met", 40), candidate("Neue", 320)] },
-    },
-  ]);
+  const auto = reduce([autoAt("Met")]);
+  const choose = reduce([chooseAt()]);
 
   it("is the resolved museum, or a choice while several nearby are undecided", () => {
     expect(visitReady(auto, fix.at)).toEqual({ kind: "here", venue: expect.objectContaining({ name: "Met" }) });

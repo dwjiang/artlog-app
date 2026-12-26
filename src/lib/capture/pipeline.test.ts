@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
 import { failureDetails } from "@/lib/failure-step";
 
+import { painting } from "./__fixtures__/painting";
 import { runCapture } from "./pipeline";
 import type {
   CaptureDependencies,
@@ -26,18 +27,6 @@ const input: CaptureInput = {
   view: { width: 402, height: 874 },
   capturedAt: 1234,
 };
-const painting: PreparedPainting = {
-  cropUri: "file:///crop.jpg",
-  corners: [
-    [0.1, 0.2],
-    [0.9, 0.2],
-    [0.9, 0.8],
-    [0.1, 0.8],
-  ],
-  photoSize: { width: 1200, height: 1600 },
-  contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-  cropSize: 512,
-};
 const options = { inputSize: 512, modelVersion: "test-model" };
 const response = {
   scanId: "scan-id",
@@ -53,14 +42,12 @@ function dependencies() {
     },
     triage: { check: jest.fn(async () => ({ ok: true as const })) },
     embedder: {
-      modelVersion: "test-model",
       embed: jest.fn(async () => new Float32Array([0.1234567, -0.9876543])),
     },
     orb: {
-      extract: jest.fn(async () => ({
+      extract: jest.fn(async (_uri: string) => ({
         descriptors: new ArrayBuffer(32),
         keypoints: new ArrayBuffer(16),
-        count: 1,
       })),
     },
     identify: jest.fn(async (_payload: CapturePayload) => response),
@@ -123,44 +110,50 @@ it("warps, checks, embeds, extracts and stores the capture before sending rounde
   });
 });
 
-it.each(["blur", "glare"] as const)("returns a retake for %s before extracting features", async (reason) => {
+it("tells that the capture is stored after storing it, before it is identified", async () => {
+  const steps: string[] = [];
+  const deps = dependencies();
+  deps.store.enqueue.mockImplementation(async () => void steps.push("stored"));
+  deps.identify.mockImplementation(async () => {
+    steps.push("identified");
+    return response;
+  });
+  const onStored = jest.fn(() => void steps.push("told"));
+  await runCapture(input, { ...deps, onStored }, options);
+  expect(steps).toEqual(["stored", "told", "identified"]);
+
+  onStored.mockClear();
+  deps.store.enqueue.mockRejectedValue(new Error("Disk full"));
+  await expect(runCapture(input, { ...deps, onStored }, options)).rejects.toThrow("Disk full");
+  expect(onStored).not.toHaveBeenCalled();
+});
+
+it("returns a retake before extracting features", async () => {
   const deps: CaptureDependencies = dependencies();
   deps.triage.check = jest.fn(async () => ({
-    ok: false,
-    reason,
+    ok: false as const,
     message: "Try again",
   }));
   const result = await runCapture(input, deps, options);
   expect(result).toMatchObject({
     kind: "retake",
-    reason,
     message: "Try again",
     timings: { triage: expect.any(Number) },
   });
   expect(deps.orb.extract).not.toHaveBeenCalled();
   expect(deps.identify).not.toHaveBeenCalled();
   expect(deps.store.enqueue).not.toHaveBeenCalled();
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
 });
 
-it("queues the crop and binary features when offline", async () => {
+it.each([
+  ["its features fail", (deps: ReturnType<typeof dependencies>) => deps.orb.extract],
+  ["storing it fails", (deps: ReturnType<typeof dependencies>) => deps.store.enqueue],
+])("deletes the crop of a scan still on screen when %s", async (_case, stage) => {
   const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  const result = await runCapture(input, deps, options);
-  expect(result).toMatchObject({
-    kind: "queued",
-    localId: "capture-uuid",
-    timings: { enqueue: expect.any(Number) },
-  });
-  expect(deps.store.enqueue).toHaveBeenCalledWith(
-    expect.objectContaining({
-      cropUri: "file:///crop.jpg",
-      descriptors: expect.any(ArrayBuffer),
-      keypoints: expect.any(ArrayBuffer),
-    }),
-    "queued",
-  );
-  expect(deps.identify).not.toHaveBeenCalled();
-  expect(deps.store.recordResult).not.toHaveBeenCalled();
+  stage(deps).mockRejectedValue(new Error("Disk full"));
+  await expect(runCapture(input, { ...deps, isCurrent: () => true }, options)).rejects.toThrow("Disk full");
+  expect(mockRemove.mock.calls).toEqual([[painting.cropUri]]);
 });
 
 const visitContext: VenueContext = {
@@ -170,21 +163,12 @@ const visitContext: VenueContext = {
 const atVisit = { ...input, context: Promise.resolve(visitContext) };
 
 describe("while the venue lookup is running", () => {
-  const lookup = () => {
-    let settle!: (context: VenueContext) => void;
-    let fail!: (error: Error) => void;
-    const context = new Promise<VenueContext>((resolve, reject) => {
-      settle = resolve;
-      fail = reject;
-    });
-    return { context, settle, fail };
-  };
   const inner: PreparedPainting = { ...painting, cropUri: "file:///inner.jpg" };
 
   it("crops and embeds the photo, then ranks and identifies at the venue it finds", async () => {
     const deps = dependencies();
     deps.warper.warpCandidates.mockResolvedValue({ candidates: [painting, inner] });
-    const { context, settle } = lookup();
+    const { promise: context, resolve: settle } = Promise.withResolvers<VenueContext>();
     const pending = runCapture({ ...input, context }, deps, options);
     await new Promise(setImmediate);
     expect(deps.embedder.embed).toHaveBeenCalledTimes(2);
@@ -199,14 +183,14 @@ describe("while the venue lookup is running", () => {
   it("asks for a retake without waiting for it", async () => {
     const deps = dependencies();
     deps.warper.warpCandidates.mockResolvedValue({ candidates: [] });
-    const { context, fail } = lookup();
+    const { promise: context, reject: fail } = Promise.withResolvers<VenueContext>();
     expect(await runCapture({ ...input, context }, deps, options)).toMatchObject({ kind: "retake" });
     fail(new Error("Journal owner changed"));
   });
 
   it("fails the capture with the lookup's error before storing it", async () => {
     const deps = dependencies();
-    const { context, fail } = lookup();
+    const { promise: context, reject: fail } = Promise.withResolvers<VenueContext>();
     const pending = runCapture({ ...input, context }, deps, options);
     fail(new Error("Journal owner changed"));
     await expect(pending).rejects.toThrow("Journal owner changed");
@@ -216,7 +200,7 @@ describe("while the venue lookup is running", () => {
   it("does not save or identify a capture canceled during the lookup", async () => {
     const deps = dependencies();
     let active = true;
-    const { context, settle } = lookup();
+    const { promise: context, resolve: settle } = Promise.withResolvers<VenueContext>();
     const pending = runCapture({ ...input, context }, { ...deps, isCurrent: () => active }, options);
     await new Promise(setImmediate);
     expect(deps.embedder.embed).toHaveBeenCalled();
@@ -291,52 +275,49 @@ it.each([undefined, "remote-visit"])(
   },
 );
 
-it.each([undefined, "remote-visit"])(
-  "queues when visit sync fails or times out, including an existing id: %s",
-  async (visitId) => {
-    const capture = {
-      ...input,
-      context: Promise.resolve({ ...visitContext, visitId: visitId as VenueContext["visitId"] }),
-    };
-    jest.spyOn(console, "warn").mockImplementation(() => {});
-    const failing = {
+it("queues a capture that already has a visit id when visit sync fails or times out", async () => {
+  const capture = {
+    ...input,
+    context: Promise.resolve({ ...visitContext, visitId: "remote-visit" as VenueContext["visitId"] }),
+  };
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const failing = {
+    ...dependencies(),
+    resolveVisitId: jest.fn(async () => {
+      throw new Error("offline");
+    }),
+  };
+  expect(await runCapture(capture, failing, options)).toMatchObject({
+    kind: "queued",
+  });
+  expect(failing.store.enqueue).toHaveBeenCalledWith(
+    expect.objectContaining({
+      visitLocalId: "local-visit",
+      visitId: undefined,
+    }),
+    "queued",
+  );
+  expect(failing.identify).not.toHaveBeenCalled();
+
+  jest.useFakeTimers();
+  try {
+    const slow = {
       ...dependencies(),
-      resolveVisitId: jest.fn(async () => {
-        throw new Error("offline");
-      }),
+      resolveVisitId: jest.fn(() => new Promise<NonNullable<CapturePayload["visitId"]>>(() => {})),
     };
-    expect(await runCapture(capture, failing, options)).toMatchObject({
-      kind: "queued",
-    });
-    expect(failing.store.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visitLocalId: "local-visit",
-        visitId: undefined,
-      }),
-      "queued",
-    );
-    expect(failing.identify).not.toHaveBeenCalled();
+    const pending = runCapture(capture, slow, options);
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(await pending).toMatchObject({ kind: "queued" });
+    expect(slow.identify).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 
-    jest.useFakeTimers();
-    try {
-      const slow = {
-        ...dependencies(),
-        resolveVisitId: jest.fn(() => new Promise<NonNullable<CapturePayload["visitId"]>>(() => {})),
-      };
-      const pending = runCapture(capture, slow, options);
-      await jest.advanceTimersByTimeAsync(4000);
-      expect(await pending).toMatchObject({ kind: "queued" });
-      expect(slow.identify).not.toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-
-    const offline = { ...dependencies(), resolveVisitId: jest.fn() };
-    offline.isOnline.mockReturnValue(false);
-    await runCapture(capture, offline, options);
-    expect(offline.resolveVisitId).not.toHaveBeenCalled();
-  },
-);
+  const offline = { ...dependencies(), resolveVisitId: jest.fn() };
+  offline.isOnline.mockReturnValue(false);
+  await runCapture(capture, offline, options);
+  expect(offline.resolveVisitId).not.toHaveBeenCalled();
+});
 
 it.each([
   new Error("Connection lost while action was in flight"),
@@ -368,13 +349,6 @@ it.each([
   expect(deps.store.recordResult).not.toHaveBeenCalled();
 });
 
-it("does not send or report queued if the store rejects the write", async () => {
-  const deps = dependencies();
-  deps.store.enqueue.mockRejectedValue(new Error("Disk full"));
-  await expect(runCapture(input, deps, options)).rejects.toThrow("Disk full");
-  expect(deps.identify).not.toHaveBeenCalled();
-});
-
 it.each([
   ["orb", (deps: ReturnType<typeof dependencies>) => deps.orb.extract.mockRejectedValue(new Error("OpenCV failed"))],
   ["enqueue", (deps: ReturnType<typeof dependencies>) => deps.store.enqueue.mockRejectedValue(new Error("Disk full"))],
@@ -400,13 +374,6 @@ it.each([
   expect(failureDetails(error)).toEqual({ step });
 });
 
-it("rejects a model mismatch before processing the photo", async () => {
-  const deps = dependencies();
-  deps.embedder.modelVersion = "other-model";
-  await expect(runCapture(input, deps, options)).rejects.toThrow("model version");
-  expect(deps.warper.warpCandidates).not.toHaveBeenCalled();
-});
-
 it("keeps a capture made before registration when the same installation becomes ready", async () => {
   switchOwner(anonymousOwner());
   const deps = dependencies();
@@ -426,7 +393,6 @@ it("requires a still boundary before quality checks, recognition, or persistence
   deps.warper.warpCandidates.mockResolvedValue({ candidates: [] });
   expect(await runCapture({ ...input, source: "camera" }, deps, options)).toMatchObject({
     kind: "retake",
-    reason: "boundary",
     message: expect.stringMatching(/hold steady/),
   });
   expect(deps.triage.check).not.toHaveBeenCalled();
@@ -436,13 +402,8 @@ it("requires a still boundary before quality checks, recognition, or persistence
 
 it("starts preparation presentation concurrently but retains images before persistence moves them", async () => {
   const deps = dependencies();
-  let retained!: () => void;
-  const onPrepared = jest.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        retained = resolve;
-      }),
-  );
+  const { promise, resolve: retained } = Promise.withResolvers<void>();
+  const onPrepared = jest.fn(() => promise);
   const pending = runCapture(input, { ...deps, onPrepared }, options);
   for (let i = 0; i < 20; i++) await Promise.resolve();
   expect(onPrepared).toHaveBeenCalledWith(painting);
@@ -471,56 +432,6 @@ it("preserves recognition when presentation decoding fails", async () => {
   expect(deps.identify).toHaveBeenCalledTimes(1);
 });
 
-it("recognizes a persisted offline capture locally without delaying the queued result or changing the reconnect queue", async () => {
-  const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  let finish!: () => void;
-  const recognizeOffline = jest.fn(() => {
-    expect(deps.store.enqueue).toHaveBeenCalled();
-    return new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-  });
-  const result = await runCapture(input, { ...deps, recognizeOffline }, options);
-  expect(result).toMatchObject({ kind: "queued", localId: "capture-uuid" });
-  expect(recognizeOffline).toHaveBeenCalledWith(
-    expect.objectContaining({
-      localId: "capture-uuid",
-      owner: "device:test-installation",
-    }),
-  );
-  expect(deps.identify).not.toHaveBeenCalled();
-  finish();
-});
-
-it("falls back to local recognition after connectivity fails during identification", async () => {
-  const deps = dependencies();
-  deps.identify.mockRejectedValue(new Error("Network request failed"));
-  const recognizeOffline = jest.fn(async () => {});
-  const result = await runCapture(input, { ...deps, recognizeOffline }, options);
-  expect(result.kind).toBe("queued");
-  expect(deps.store.requeue).toHaveBeenCalled();
-  expect(recognizeOffline).toHaveBeenCalled();
-});
-
-it("retains the reconnect queue if a downloaded package is unavailable", async () => {
-  const deps = dependencies();
-  deps.isOnline.mockReturnValue(false);
-  jest.spyOn(console, "warn").mockImplementation(() => {});
-  const result = await runCapture(
-    input,
-    {
-      ...deps,
-      recognizeOffline: async () => {
-        throw new Error("Missing file");
-      },
-    },
-    options,
-  );
-  expect(result.kind).toBe("queued");
-  expect(deps.store.enqueue).toHaveBeenCalled();
-});
-
 describe("a painting inside a larger boundary, such as a phone screen", () => {
   const inner: PreparedPainting = { ...painting, cropUri: "file:///inner.jpg" };
 
@@ -545,7 +456,7 @@ describe("a painting inside a larger boundary, such as a phone screen", () => {
     );
     expect(deps.triage.check).toHaveBeenCalledWith(inner.cropUri);
     expect(onPrepared).toHaveBeenCalledWith(inner);
-    expect(deps.orb.extract).toHaveBeenCalledWith(inner.cropUri);
+    expect(deps.orb.extract.mock.calls).toEqual([[painting.cropUri], [inner.cropUri]]);
     expect(deps.identify).toHaveBeenCalledWith(
       expect.objectContaining({
         cropUri: inner.cropUri,

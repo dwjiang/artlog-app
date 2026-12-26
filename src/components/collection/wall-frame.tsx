@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import { Canvas, createPicture, FilterMode, MipmapMode, Picture, Skia, useImage } from "@shopify/react-native-skia";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { reportError } from "@/lib/observability";
@@ -63,9 +63,9 @@ function FrameTexture({ frame, width, height, inset }: { frame: Frame; width: nu
   const asset = wallFrameAssets[frame];
   const scale = Math.min(1, width / FULL_FRAME_WIDTH);
   const shadowPadding = asset.sculpted ? 12 * scale : 0;
-  const onError = useCallback(() => {
+  const onError = () => {
     reportError(new Error("Bundled frame texture could not load"), "wall.frame.load", { data: { frame } });
-  }, [frame]);
+  };
   const image = useImage(asset.source, onError);
   const picture = useMemo(() => {
     if (!image || height <= 0) return null;

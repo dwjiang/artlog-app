@@ -54,7 +54,6 @@ export const visits = sqliteTable(
   ],
 );
 
-/** A saved artwork and its private collection preview. */
 export const savedWorks = sqliteTable(
   "savedWorks",
   {
@@ -227,14 +226,8 @@ export const settings = sqliteTable("settings", {
 });
 
 export type Visit = typeof visits.$inferSelect;
-export type NewVisit = Omit<typeof visits.$inferInsert, "owner"> & {
-  owner?: string;
-};
+export type NewVisit = Omit<typeof visits.$inferInsert, "owner">;
 export type SavedWork = typeof savedWorks.$inferSelect;
-export type NewSavedWork = Omit<typeof savedWorks.$inferInsert, "owner"> & {
-  owner?: string;
-};
+export type NewSavedWork = Omit<typeof savedWorks.$inferInsert, "owner">;
 export type PendingScan = typeof pendingScans.$inferSelect;
-export type NewPendingScan = Omit<typeof pendingScans.$inferInsert, "owner"> & {
-  owner?: string;
-};
+export type NewPendingScan = Omit<typeof pendingScans.$inferInsert, "owner">;

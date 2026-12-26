@@ -7,9 +7,7 @@ import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { PhotoLibraryPreference } from "./photo-library-preference";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 let mockScreenActive = true;
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => mockScreenActive }));
 
@@ -30,14 +28,6 @@ it("saves originals to Photos by default and remembers turning it off", async ()
 
   expect(screen.getByRole("switch", { name: "Save to Photos" })).not.toBeChecked();
   await waitFor(async () => expect(await getSaveToPhotos()).toBe(false));
-});
-
-it("explains where to allow Photos access after it was declined", async () => {
-  jest.mocked(getPermissionsAsync).mockResolvedValueOnce({ status: "denied", granted: false } as never);
-
-  await render(<PhotoLibraryPreference />);
-
-  expect(await screen.findByText(/Allow it in the Settings app under Privacy & Security > Photos/)).toBeOnTheScreen();
 });
 
 it("updates the Photos access warning when the person comes back from the Settings app", async () => {

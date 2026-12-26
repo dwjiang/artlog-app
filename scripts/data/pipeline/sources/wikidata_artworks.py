@@ -5,14 +5,17 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
-from ..normalize import UNTITLED, clean
-from ..wikidata import sparql
+from ..normalize import UNTITLED, ArtworkRecord, ObjectRecord, PlacementRecord, clean, qid, year
+from ..rights import from_wikidata
+from ..wikidata import _values, is_unknown_value, sparql
 from .fetch import write_json
 
 log = logging.getLogger(__name__)
+ITEMS_PER_QUERY = 500
 ANONYMOUS_CREATOR_ID = "Q4233718"
 PAINTING = "Q3305213"
 # Flat works a phone can frame like a painting, named for their objects' medium. Photographs are left out: most are
@@ -63,12 +66,8 @@ MULTIPLE_CLASSES = {
 PUBLISHED_TITLE = "P1476"
 UNKNOWN_ARTIST = "Unknown artist"
 # Wikidata shows English readers the multilingual ("mul") label when there is no English one;
-# regional English ("en-" variants) and the label service's former fallbacks follow.
+# regional English ("en-" variants), then French, German, Spanish and Italian follow.
 LANGUAGE_ORDER = ("en", "mul", "en-", "fr", "de", "es", "it")
-
-
-def _classes(values: Iterable[str]) -> str:
-    return " ".join(f"wd:{value}" for value in values)
 
 
 def _language_rank(language: str) -> tuple[int, str]:
@@ -118,7 +117,7 @@ def census_queries(current_year: int) -> list[str]:
   OPTIONAL {{ ?item wdt:P195 ?collection . FILTER(ISIRI(?collection)) }}
 }}""",
         f"""SELECT DISTINCT ?item ?collection WHERE {{
-  VALUES ?cls {{ {_classes(FLAT_CLASSES)} }}
+  VALUES ?cls {{ {_values(FLAT_CLASSES)} }}
   ?item wdt:P31 ?cls; wdt:P18 ?image .
   FILTER NOT EXISTS {{ ?item wdt:P31 wd:{PAINTING} }}
   {{
@@ -138,15 +137,13 @@ def census_queries(current_year: int) -> list[str]:
 
 
 def metadata_query(qids: list[str]) -> str:
-    from ..wikidata import _values
-
     # Titles and other-language labels are asked for only when they can win (see `artwork_title`),
     # so the dozens of labels famous works carry do not multiply their rows.
     return f"""SELECT ?item ?nameEn ?title ?nameAny ?cls ?image ?artist ?artistName ?artistAny
       ?death ?inception ?location ?copyright ?collection ?accession ?directAccession ?series
       ?versionOf WHERE {{
       VALUES ?item {{ {_values(qids)} }}
-      VALUES ?cls {{ wd:{PAINTING} {_classes(FLAT_CLASSES)} }}
+      VALUES ?cls {{ wd:{PAINTING} {_values(FLAT_CLASSES)} }}
       ?item wdt:P31 ?cls; wdt:P18 ?image .
       OPTIONAL {{ ?item rdfs:label ?en . FILTER(LANG(?en) = "en") }}
       OPTIONAL {{ ?item rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }}
@@ -193,43 +190,35 @@ def _timeout(error: Exception) -> bool:
     )
 
 
-def fetch_artworks(
-    out: Path,
-    *,
-    user_agent: str,
-    fetch: Callable = sparql,
-    batch_size: int = 500,
-    current_year: int | None = None,
-) -> dict:
-    if batch_size <= 0:
-        raise ValueError("batch_size must be positive")
+def fetch_artworks(out: Path, *, user_agent: str, fetch: Callable = sparql) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     census_path = out / "artworks-census.json"
     if census_path.exists():
         census = json.loads(census_path.read_text())
     else:
-        year = current_year if current_year is not None else datetime.now(UTC).year
         census = [
-            row for query in census_queries(year) for row in fetch(query, user_agent=user_agent)
+            row
+            for query in census_queries(datetime.now(UTC).year)
+            for row in fetch(query, user_agent=user_agent)
         ]
         write_json(census_path, census)
     owners: dict[str, set[str]] = defaultdict(set)
     for row in census:
-        qid = row["item"]["value"].rsplit("/", 1)[-1]
+        item = row["item"]["value"].rsplit("/", 1)[-1]
         if "collection" in row:
             collection = row["collection"]["value"].rsplit("/", 1)[-1]
-            owners[qid].add(collection)
+            owners[item].add(collection)
         else:
-            owners[qid]
+            owners[item]
     if not owners:
         raise RuntimeError("Wikidata returned an empty artwork census")
     counts = Counter(collection for values in owners.values() for collection in values)
     top = {collection for collection, _ in counts.most_common(200)}
     groups = defaultdict(list)
-    for qid, collections in sorted(owners.items()):
+    for item, collections in sorted(owners.items()):
         candidates = collections & top
         group = min(candidates, key=lambda key: (-counts[key], key)) if candidates else "remainder"
-        groups[group].append(qid)
+        groups[group].append(item)
     completed, failed, files = set(), [], []
 
     def run_slice(name: str, qids: list[str], *, decade: bool = False) -> None:
@@ -275,8 +264,6 @@ def fetch_artworks(
                     name,
                 )
                 return
-            from ..wikidata import _values
-
             try:
                 deaths = fetch(
                     f"""SELECT ?item ?death WHERE {{
@@ -296,22 +283,18 @@ def fetch_artworks(
             by_item = defaultdict(list)
             for row in deaths:
                 if "death" in row:
-                    year = (
-                        int(row["death"]["value"].split("-", 1)[0])
-                        if not row["death"]["value"].startswith("-")
-                        else None
-                    )
-                    if year is not None:
-                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(year)
-            for qid in pending:
-                years = by_item[qid]
-                decades[str(max(years) // 10 * 10) if years else "unknown"].append(qid)
+                    death = year(row["death"]["value"])
+                    if death is not None and death >= 0:
+                        by_item[row["item"]["value"].rsplit("/", 1)[-1]].append(death)
+            for item in pending:
+                years = by_item[item]
+                decades[str(max(years) // 10 * 10) if years else "unknown"].append(item)
             for dec, subset in sorted(decades.items()):
                 run_slice(f"{name}-death-{dec}", subset, decade=True)
 
     for group, ids in sorted(groups.items()):
-        for start in range(0, len(ids), batch_size):
-            run_slice(f"{group}-{start:06d}", ids[start : start + batch_size])
+        for start in range(0, len(ids), ITEMS_PER_QUERY):
+            run_slice(f"{group}-{start:06d}", ids[start : start + ITEMS_PER_QUERY])
     result = {
         "censusItems": len(owners),
         "items": len(completed),
@@ -325,22 +308,13 @@ def fetch_artworks(
 
 
 def iter_records(bindings, *, owners, current_year=None):
-    from urllib.parse import quote, unquote, urlsplit
-
-    from ..normalize import ArtworkRecord, ObjectRecord, PlacementRecord, qid, year
-    from ..rights import from_wikidata
-
     grouped = defaultdict(list)
     unknown = defaultdict(set)
     labels = defaultdict(set)
     titles = defaultdict(set)
     artist_labels = defaultdict(lambda: defaultdict(set))
     for binding in bindings:
-        unknown_fields = {
-            key
-            for key, entry in binding.items()
-            if entry.get("type") == "bnode" or "/.well-known/genid/" in entry["value"]
-        }
+        unknown_fields = {key for key, entry in binding.items() if is_unknown_value(entry)}
         if qid(binding.get("artist", {}).get("value")) == ANONYMOUS_CREATOR_ID:
             unknown_fields.add("artist")
         if "artist" in unknown_fields:

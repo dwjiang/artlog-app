@@ -11,21 +11,15 @@ import { Gallery } from "@/constants/theme";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { formatVisitDate } from "@/lib/journal/history";
 import { useVisits } from "@/lib/journal/use-visits";
-import { visitsAtPlace } from "@/lib/journal/visit-summaries";
 
 import { VisitMessage, VisitPage } from "./visit-ui";
 
 export function VisitPlaceScreen() {
-  const { placeKey, name, venueId } = useLocalSearchParams<{
-    placeKey: string;
-    name: string;
-    venueId?: string;
-  }>();
+  const { name: title, venueId } = useLocalSearchParams<{ name: string; venueId: string }>();
   const { visits, loading, error } = useVisits();
-  const matches = visitsAtPlace(visits, placeKey).filter((visit) => !venueId || visit.venueId === venueId);
-  // Museum names outgrow a one-line large title, so the name wraps in the page and moves to the bar on scroll.
-  const title = name || matches[0]?.venueName || "Visits by Museum";
+  const matches = visits.filter((visit) => visit.venueId === venueId);
   const location = matches[0]?.location;
+  // Museum names outgrow a one-line large title, so the name wraps in the page and moves to the bar on scroll.
   const { onHeadingLayout, onScroll } = useScrollTitle(title);
   return (
     <>
@@ -64,7 +58,7 @@ export function VisitPlaceScreen() {
               <Text variant="pageTitle" accessibilityRole="header" onLayout={onHeadingLayout}>
                 {title}
               </Text>
-              {!!location && location !== title && <Text style={{ color: Gallery.muted }}>{location}</Text>}
+              {!!location && <Text style={{ color: Gallery.muted }}>{location}</Text>}
               <View
                 style={{
                   flexDirection: "row",

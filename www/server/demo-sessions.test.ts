@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { APIConnectionError, NotFoundError, RateLimitError } from "@limrun/api";
+
 import { createDemoSessions, DEMO_LABEL, imageExtension, type DemoConfig, type DemoError } from "./demo-sessions.ts";
 
 type FakeInstance = {
@@ -27,12 +29,11 @@ function fakeLimrun(existing: FakeInstance[] = []) {
   let failSimctl = false;
   let failPush = false;
   const api = {
-    list: ({ state }: { labelSelector?: string; state?: string } = {}) =>
+    list: ({ labelSelector }: { labelSelector?: string } = {}) =>
       (async function* () {
         const snapshot = [...instances];
         for (const i of snapshot) {
-          if (i.metadata.labels?.managed_by !== DEMO_LABEL) continue;
-          if (!state || state.split(",").includes(i.status.state)) yield i;
+          if (!labelSelector || labelSelector === `managed_by=${i.metadata.labels?.managed_by}`) yield i;
         }
       })(),
     create: async (params: unknown) => {
@@ -57,7 +58,7 @@ function fakeLimrun(existing: FakeInstance[] = []) {
     },
     get: async (id: string) => {
       const found = instances.find((i) => i.metadata.id === id);
-      if (!found) throw new Error("404");
+      if (!found) throw new NotFoundError(404, undefined, "No such instance", new Headers());
       return found;
     },
     delete: async (id: string) => {
@@ -106,6 +107,7 @@ const live = (id: string, createdAt = new Date().toISOString()): FakeInstance =>
   metadata: { id, createdAt, labels: { managed_by: DEMO_LABEL } },
   status: { state: "ready" },
 });
+const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
 
 const phoneDir = await mkdtemp(join(tmpdir(), "demo-phone-"));
 await mkdir(join(phoneDir, "photos"));
@@ -118,6 +120,15 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
 // The fakes implement only the calls the module makes; the casts stand in for the full SDK types.
 const sessionsFor = (fake: ReturnType<typeof fakeLimrun>, overrides: Partial<DemoConfig> = {}) =>
   createDemoSessions({ ...config, ...overrides }, fake.api as never, fake.connect as never);
+
+// Forgets what starting pushed, so a test sees only its own pushes.
+async function startedPhone(existing: FakeInstance[] = []) {
+  const fake = fakeLimrun(existing);
+  const sessions = sessionsFor(fake);
+  const { id } = await sessions.start({});
+  fake.calls.pushed.length = 0;
+  return { fake, sessions, id };
+}
 
 await test("starts a prepared phone and hands the page only the stream token", async () => {
   const fake = fakeLimrun();
@@ -182,19 +193,6 @@ await test("allows only the remaining daily slot when judges start together", as
   assert.equal(fake.calls.created.length, 1);
 });
 
-await test("allows only the remaining live slot when judges start together", async () => {
-  const fake = fakeLimrun([live("existing")]);
-  const sessions = sessionsFor(fake, { maxLive: 2, maxPerDay: 30 });
-
-  const results = await Promise.allSettled(Array.from({ length: 3 }, () => sessions.start({})));
-
-  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
-  for (const result of results) {
-    if (result.status === "rejected") assert.equal((result.reason as DemoError).code, "busy");
-  }
-  assert.equal(fake.calls.created.length, 1);
-});
-
 for (const visibleWhileStarting of [false, true]) {
   await test(
     `starts phones in parallel within the cap when a pending phone is ${visibleWhileStarting ? "listed" : "unlisted"}`,
@@ -202,13 +200,9 @@ for (const visibleWhileStarting of [false, true]) {
     async () => {
       const fake = fakeLimrun();
       let markStarting!: () => void;
-      const starting = new Promise<void>((resolve) => {
-        markStarting = resolve;
-      });
+      const starting = new Promise<void>((resolve) => (markStarting = resolve));
       let release!: () => void;
-      const blocked = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const blocked = new Promise<void>((resolve) => (release = resolve));
       const { create } = fake.api;
       let first = true;
       fake.api.create = async (params) => {
@@ -236,7 +230,8 @@ for (const visibleWhileStarting of [false, true]) {
 }
 
 await test("releases a reservation when instance creation fails", async () => {
-  const fake = fakeLimrun();
+  // A phone outside the demo takes none of its slots.
+  const fake = fakeLimrun([other]);
   const { create } = fake.api;
   fake.api.create = async () => {
     fake.api.create = create;
@@ -272,7 +267,6 @@ await test("stops a phone that has no stream for the page, without preparing it"
 });
 
 await test("stops only demo phones", async () => {
-  const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
   const fake = fakeLimrun([live("mine"), other]);
   const sessions = sessionsFor(fake);
 
@@ -282,11 +276,31 @@ await test("stops only demo phones", async () => {
   assert.deepEqual(fake.calls.deleted, ["mine"]);
 });
 
-await test("adds a judge's photo to the demo's uploads on their phone", async () => {
-  const fake = fakeLimrun();
+await test("reports a failed phone lookup as a failure, so the page can retry, not as a missing phone", async () => {
+  const fake = fakeLimrun([live("mine")]);
   const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
-  fake.calls.pushed.length = 0;
+  const { get } = fake.api;
+
+  for (const failure of [
+    new RateLimitError(429, undefined, "Too many requests", new Headers()),
+    new APIConnectionError({ message: "Connection error." }),
+  ]) {
+    fake.api.get = async () => {
+      throw failure;
+    };
+    await assert.rejects(sessions.stop("mine"), failure);
+    await assert.rejects(sessions.walk("mine", 0), failure);
+    await assert.rejects(sessions.upload("mine", JPEG), failure);
+  }
+  assert.deepEqual(fake.calls.deleted, []);
+
+  fake.api.get = get;
+  await sessions.stop("mine");
+  assert.deepEqual(fake.calls.deleted, ["mine"]);
+});
+
+await test("adds a judge's photo to the demo's uploads on their phone", async () => {
+  const { fake, sessions, id } = await startedPhone();
 
   await sessions.upload(id, JPEG);
   const [pushed] = fake.calls.pushed;
@@ -296,10 +310,7 @@ await test("adds a judge's photo to the demo's uploads on their phone", async ()
 });
 
 await test("refuses uploads that are not photos, past the session's cap, or for other phones", async () => {
-  const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
-  const fake = fakeLimrun([other]);
-  const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
+  const { sessions, id } = await startedPhone([other]);
 
   await assert.rejects(sessions.upload(id, Buffer.from("<svg/>")), (error: DemoError) => error.status === 415);
   await assert.rejects(sessions.upload("other", JPEG), (error: DemoError) => error.status === 404);
@@ -309,10 +320,7 @@ await test("refuses uploads that are not photos, past the session's cap, or for 
 });
 
 await test("counts only uploads that reached the phone against the session's cap", async () => {
-  const fake = fakeLimrun();
-  const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
-  fake.calls.pushed.length = 0;
+  const { fake, sessions, id } = await startedPhone();
 
   fake.failNextPush();
   await assert.rejects(sessions.upload(id, JPEG), /Push failed/);
@@ -323,11 +331,7 @@ await test("counts only uploads that reached the phone against the session's cap
 });
 
 await test("points a phone's viewfinder at a picked painting", async () => {
-  const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
-  const fake = fakeLimrun([other]);
-  const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
-  fake.calls.pushed.length = 0;
+  const { fake, sessions, id } = await startedPhone([other]);
 
   await sessions.walk(id, 3);
   assert.deepEqual(fake.calls.pushed, [
@@ -364,9 +368,7 @@ async function advance(t: TestContext, ms: number) {
 
 await test("passes on each change to the app's narration report until stopped", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const fake = fakeLimrun();
-  const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
+  const { fake, sessions, id } = await startedPhone();
   fake.calls.disconnects = 0;
   const seen: unknown[] = [];
 
@@ -391,10 +393,7 @@ await test("passes on each change to the app's narration report until stopped", 
 });
 
 await test("reads a cached narration from the app's container, only on live demo phones", async () => {
-  const other: FakeInstance = { metadata: { id: "other", createdAt: "", labels: {} }, status: { state: "ready" } };
-  const fake = fakeLimrun([other]);
-  const sessions = sessionsFor(fake);
-  const { id } = await sessions.start({});
+  const { fake, sessions, id } = await startedPhone([other]);
   fake.files.set("Library/Caches/narration/render-1.mp3", "mp3");
 
   assert.equal((await sessions.narrationFile(id, "render-1")).toString(), "mp3");

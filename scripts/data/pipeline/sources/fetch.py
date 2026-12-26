@@ -49,8 +49,6 @@ def write_json(path: Path, data: object) -> None:
 
 def download(client: PoliteClient, url: str, path: Path, *, chunk_bytes: int = 8 * 1024**2) -> dict:
     """Persist byte ranges with If-Range so interrupted dumps cannot mix revisions."""
-    if chunk_bytes <= 0:
-        raise ValueError("chunk_bytes must be positive")
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_suffix(path.suffix + ".part")
     receipt = path.with_suffix(path.suffix + ".download.json")
@@ -278,12 +276,12 @@ def fetch_aic_live(client: PoliteClient, out: Path) -> dict:
 
 
 def main() -> None:
-    from .feeds import FEEDS
+    from .feeds import FEEDS, SOURCES
 
     parser = argparse.ArgumentParser(
         description="Fetch resumable corpus metadata; no image downloads"
     )
-    for source in ("met", "aic", "wikidata", "cma", "fng", *FEEDS):
+    for source in SOURCES:
         parser.add_argument(f"--{source}", action="store_true")
     parser.add_argument(
         "--aic-live",
@@ -294,21 +292,13 @@ def main() -> None:
     args = parser.parse_args()
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     out = args.out or settings.scratch_dir / "dumps"
-    selected = [
-        name for name in ("met", "aic", "wikidata", "cma", "fng", *FEEDS) if getattr(args, name)
-    ]
-    if not selected:
-        parser.error(
-            f"select sources among --met, --aic, --wikidata, --cma, --fng, --{', --'.join(FEEDS)}"
-        )
+    if not any(getattr(args, name) for name in SOURCES):
+        parser.error(f"select sources among --{', --'.join(SOURCES)}")
     if args.aic_live and not args.aic:
         parser.error("--aic-live requires --aic")
     # These are the institutions' published metadata endpoints, not website crawling.
-    with PoliteClient(
-        user_agent=settings.user_agent, robots=False, cache_max_bytes=0, timeout=120
-    ) as client:
+    with PoliteClient(user_agent=settings.user_agent, robots=False, timeout=120) as client:
         if args.met:
             fetch_met(client, out / "met")
         if args.aic:
@@ -333,7 +323,7 @@ def main() -> None:
         if getattr(args, name):
             # Feeds that read a museum's website pages rather than a published API honour robots.txt.
             with PoliteClient(
-                user_agent=settings.user_agent, robots=feed.ROBOTS, cache_max_bytes=0, timeout=120
+                user_agent=settings.user_agent, robots=feed.ROBOTS, timeout=120
             ) as client:
                 feed.fetch(client, out / name)
     if args.wikidata:

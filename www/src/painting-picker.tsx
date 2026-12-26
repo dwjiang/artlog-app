@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 
 import viewfinder from "../media/phone/viewfinder.json" with { type: "json" };
-import { API } from "./api.ts";
+import { post } from "./api.ts";
 
 const thumbnails = import.meta.glob<string>("../media/phone/thumbs/*.jpg", {
   eager: true,
@@ -29,15 +29,11 @@ export function PaintingPicker({ sessionId }: { sessionId: string | undefined })
     if (!sessionId) return;
     setWalk({ kind: "sending", painting });
     try {
-      const res = await fetch(`${API}/sessions/${sessionId}/walk`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ painting }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(body.message ?? "Your iPhone could not be reached. Try again.");
-      }
+      await post(
+        `sessions/${sessionId}/walk`,
+        JSON.stringify({ painting }),
+        "Your iPhone could not be reached. Try again.",
+      );
       setWalk({ kind: "idle" });
     } catch (error) {
       setWalk({ kind: "error", message: error instanceof Error ? error.message : String(error) });

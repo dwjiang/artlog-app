@@ -1,5 +1,5 @@
 import { Image, type ImageProps } from "expo-image";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -43,20 +43,15 @@ export function PaintingReveal({
   background: (blurRadius?: number) => ReactNode;
   onCropDisplay?: () => void;
   onError?: () => void;
-  onFinish?: () => void;
+  onFinish: () => void;
 }) {
   const reduced = useReducedMotion();
   const progress = useSharedValue(0);
   const highlight = useSharedValue(0);
   const shine = useSharedValue(0);
-  const finished = useRef(onFinish);
-  useEffect(() => {
-    finished.current = onFinish;
-  }, [onFinish]);
 
   useEffect(() => {
     if (!playing || !geometry) return;
-    const finish = () => finished.current?.();
     highlight.set(withTiming(1, { duration: reduced ? 0 : HIGHLIGHT_MS, easing: Easing.bezier(0.23, 1, 0.32, 1) }));
     progress.set(
       withDelay(
@@ -69,7 +64,7 @@ export function PaintingReveal({
             reduceMotion: ReduceMotion.Never,
           },
           (done) => {
-            if (done && reduced) scheduleOnRN(finish);
+            if (done && reduced) scheduleOnRN(onFinish);
           },
         ),
       ),
@@ -85,7 +80,7 @@ export function PaintingReveal({
               easing: Easing.linear,
             },
             (done) => {
-              if (done) scheduleOnRN(finish);
+              if (done) scheduleOnRN(onFinish);
             },
           ),
         ),
@@ -96,7 +91,7 @@ export function PaintingReveal({
       cancelAnimation(highlight);
       cancelAnimation(shine);
     };
-  }, [playing, geometry, reduced, highlight, progress, shine]);
+  }, [playing, geometry, reduced, highlight, progress, shine, onFinish]);
 
   const backgroundStyle = useAnimatedStyle(() => ({
     opacity: 1 - progress.get(),
@@ -132,11 +127,7 @@ export function PaintingReveal({
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       <Animated.View style={[StyleSheet.absoluteFill, backgroundStyle]}>{background()}</Animated.View>
       {geometry && (
-        <Animated.View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[StyleSheet.absoluteFill, liftedBackgroundStyle]}
-        >
+        <Animated.View accessibilityElementsHidden style={[StyleSheet.absoluteFill, liftedBackgroundStyle]}>
           {background(LIFTED_BLUR)}
           <View style={[StyleSheet.absoluteFill, styles.wash]} />
         </Animated.View>

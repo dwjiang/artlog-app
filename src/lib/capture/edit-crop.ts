@@ -3,23 +3,19 @@ import { randomUUID } from "expo-crypto";
 import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { getNetworkStateAsync } from "expo-network";
 
 import { db } from "@/db/client";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, replaceSavedCrop } from "@/db/repos/saved-works";
 import { pendingScans, savedWorks } from "@/db/schema";
-import { captureOwner, getLocalOwner } from "@/lib/account/owner-store";
+import { captureOwner } from "@/lib/account/owner-store";
 import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { embedder } from "@/lib/embed/embedder";
-import { tagFailure } from "@/lib/failure-step";
+import { rethrowTagged, tagFailure } from "@/lib/failure-step";
 import { filePath } from "@/lib/file-uri";
 import { captureFileUri, copyArtworkPhoto, scanPreviewPath } from "@/lib/files/photos";
 import { removeFileIfExists } from "@/lib/files/remove-file";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
-import { recognizeOfflineCapture } from "@/lib/museum-downloads/recognize-capture";
-import { isOffline } from "@/lib/network-state";
-import { reportError } from "@/lib/observability";
 import { withTimeout } from "@/lib/with-timeout";
 import model from "@/shared/model/model-version.json";
 
@@ -58,10 +54,7 @@ export async function prepareEditedCrop(photoPath: string, corners: Quad): Promi
   }
   const result = await getVisionRect()
     .warpAndLetterbox(filePath(captureFileUri(photoPath)), toCorners(corners), model.inputSize)
-    .catch((error: unknown) => {
-      tagFailure(error, { step: "warp" });
-      throw error;
-    });
+    .catch(rethrowTagged({ step: "warp" }));
   const modelUri = `file://${result.cropPath}`;
   const context = ImageManipulator.manipulate(modelUri);
   let image;
@@ -92,10 +85,9 @@ export async function saveEditedArtworkCrop(savedId: string, crop: EditedCrop, o
   if (!current.isOwnerCurrent() || !isCurrent()) {
     throw new Error("Crop edit cancelled");
   }
-  const path = await copyArtworkPhoto(crop.previewUri, randomUUID()).catch((error: unknown) => {
-    tagFailure(error, { step: "copy_files", target: "artwork" });
-    throw error;
-  });
+  const path = await copyArtworkPhoto(crop.previewUri, randomUUID()).catch(
+    rethrowTagged({ step: "copy_files", target: "artwork" }),
+  );
   try {
     if (!current.isOwnerCurrent() || !isCurrent()) {
       throw new Error("Journal owner changed");
@@ -119,19 +111,15 @@ export async function saveEditedScanCrop(
   const current = captureOwner();
   const capture = await getPendingScan(localId, owner);
   if (current.owner !== owner || !capture) throw new Error("Scan unavailable");
-  const features = await extractFeatures(crop.modelUri, { embedder, orb }).catch((error: unknown) => {
-    tagFailure(error, { step: "extract_features", target: "scan" });
-    throw error;
-  });
+  const features = await extractFeatures(crop.modelUri, { embedder, orb }).catch(
+    rethrowTagged({ step: "extract_features", target: "scan" }),
+  );
   if (!current.isOwnerCurrent() || !isCurrent()) {
     throw new Error("Journal owner changed");
   }
   const nextId = randomUUID();
   let step = "copy_files";
-  const modelPath = await copyArtworkPhoto(crop.modelUri, nextId).catch((error: unknown) => {
-    tagFailure(error, { step, target: "scan" });
-    throw error;
-  });
+  const modelPath = await copyArtworkPhoto(crop.modelUri, nextId).catch(rethrowTagged({ step, target: "scan" }));
   const previewPath = scanPreviewPath(modelPath);
   let photoPath: string | undefined;
   try {
@@ -188,41 +176,14 @@ export async function saveEditedScanCrop(
     throw error;
   }
   await removeUnreferencedPhotos([capture.photoPath, capture.cropPath, scanPreviewPath(capture.cropPath)]);
-  void recognizeUnsendableCrop(
-    {
-      ...features,
-      owner,
-      localId: nextId,
-      modelVersion: model.modelVersion,
-      venueId: capture.venueId ?? undefined,
-    },
-    current.scope,
-  ).catch((error: unknown) =>
-    reportError(error, "capture.recognize_offline", { level: "warning", data: { edited: true } }),
-  );
   return nextId;
-}
-
-// Like runCapture, a local match only stands in for a scan the queue cannot send; the editor flushes the queue on return.
-async function recognizeUnsendableCrop(
-  payload: Parameters<typeof recognizeOfflineCapture>[0],
-  scope: string | undefined,
-) {
-  if (scope && !isOffline(await getNetworkStateAsync())) {
-    return;
-  }
-  await recognizeOfflineCapture(payload);
 }
 
 /**
  * Recuts a matched scan's displayed crop to the painting's own edges, which the verified match against its catalogue
  * image locates whatever the identified crop kept or cut. The model crop and its features stay as identified.
  */
-export async function snapScanCrop(
-  localId: string,
-  match: IdentifyResponse["best"],
-  owner = getLocalOwner(),
-): Promise<void> {
+export async function snapScanCrop(localId: string, match: IdentifyResponse["best"], owner: string): Promise<void> {
   if (!match?.thumbnailCorners || !match.thumbnailUrl) return;
   const current = captureOwner();
   const capture = await getPendingScan(localId, owner);

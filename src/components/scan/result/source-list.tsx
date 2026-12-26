@@ -1,20 +1,17 @@
-import { BottomSheet, RNHostView } from "@expo/ui";
 import { Image } from "expo-image";
 import { useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
+import { WallSheet } from "@/components/collection/wall-sheet";
 import { MotionPressable } from "@/components/motion-pressable";
-import { CloseButton } from "@/components/sheet-controls";
 import { ThemedText } from "@/components/themed-text";
 import { CompactBarMaxTextScale, Gallery, Radius, Spacing } from "@/constants/theme";
-import { useFittedSheetHeight } from "@/hooks/use-fitted-sheet";
 import { sourceLicence } from "@/lib/result/source-licence";
 
 import { SourceLink } from "./source-chip";
 
 export type NumberedSource = { number: number; label: string; url: string };
 
-/** One row counting the cited pages; it opens a sheet listing each page with its licence. */
 export function SourceList({ sources }: { sources: NumberedSource[] }) {
   const [open, setOpen] = useState(false);
   if (sources.length === 0) return null;
@@ -57,61 +54,42 @@ function SourcesSheet({
   onDismiss: () => void;
   sources: NumberedSource[];
 }) {
-  const fitted = useFittedSheetHeight();
   return (
-    <BottomSheet
-      contentPadding={0}
-      snapPoints={[fitted.height ? { height: fitted.height } : "half"]}
-      containerColor={Gallery.groupedBackground}
-      isPresented={open}
-      onDismiss={onDismiss}
-    >
-      <RNHostView>
-        <View style={{ height: fitted.height }}>
-          <View style={styles.header} onLayout={fitted.onHeaderLayout}>
-            <ThemedText type="subtitle" accessibilityRole="header" style={styles.title}>
-              Sources
-            </ThemedText>
-            <CloseButton onPress={onDismiss} />
-          </View>
-          <ScrollView alwaysBounceVertical={false} onContentSizeChange={fitted.onContentSizeChange}>
-            <View style={styles.card}>
-              {sources.map(({ number, label, url }, index) => {
-                const licence = sourceLicence(url);
-                return (
-                  <View key={url} style={[styles.row, index > 0 && styles.separator]}>
-                    <View style={[styles.rowNumber, licence && styles.sourceWithLicence]}>
-                      <SourceNumber number={number} />
-                    </View>
-                    <View style={styles.rowLinks}>
-                      <SourceLink label={label} url={url} style={[styles.link, licence && styles.sourceWithLicence]}>
-                        <ThemedText style={styles.label}>{label}</ThemedText>
-                        <Image source="sf:arrow.up.right" tintColor={Gallery.muted} style={styles.open} />
-                      </SourceLink>
-                      {licence && (
-                        <SourceLink
-                          label={`${label}, licensed ${licence.name}`}
-                          url={licence.url}
-                          style={[styles.link, styles.licenceLink]}
-                        >
-                          <ThemedText variant="secondary" themeColor="textSecondary" style={styles.licence}>
-                            {licence.name}
-                          </ThemedText>
-                          <Image source="sf:arrow.up.right" tintColor={Gallery.muted} style={styles.open} />
-                        </SourceLink>
-                      )}
-                    </View>
-                  </View>
-                );
-              })}
+    <WallSheet title="Sources" grouped presented={open} onDismiss={onDismiss}>
+      <View style={styles.card}>
+        {sources.map(({ number, label, url }, index) => {
+          const licence = sourceLicence(url);
+          return (
+            <View key={url} style={[styles.row, index > 0 && styles.separator]}>
+              <View style={[styles.rowNumber, licence && styles.sourceWithLicence]}>
+                <SourceNumber number={number} />
+              </View>
+              <View style={styles.rowLinks}>
+                <SourceLink label={label} url={url} style={[styles.link, licence && styles.sourceWithLicence]}>
+                  <ThemedText style={styles.label}>{label}</ThemedText>
+                  <Image source="sf:arrow.up.right" tintColor={Gallery.muted} style={styles.open} />
+                </SourceLink>
+                {licence && (
+                  <SourceLink
+                    label={`${label}, licensed ${licence.name}`}
+                    url={licence.url}
+                    style={[styles.link, styles.licenceLink]}
+                  >
+                    <ThemedText variant="secondary" themeColor="textSecondary" style={styles.licence}>
+                      {licence.name}
+                    </ThemedText>
+                    <Image source="sf:arrow.up.right" tintColor={Gallery.muted} style={styles.open} />
+                  </SourceLink>
+                )}
+              </View>
             </View>
-            <ThemedText variant="metadata" themeColor="textSecondary" style={styles.footer}>
-              Source text summarized
-            </ThemedText>
-          </ScrollView>
-        </View>
-      </RNHostView>
-    </BottomSheet>
+          );
+        })}
+      </View>
+      <ThemedText variant="metadata" themeColor="textSecondary" style={styles.footer}>
+        Source text summarized
+      </ThemedText>
+    </WallSheet>
   );
 }
 
@@ -140,15 +118,6 @@ const styles = StyleSheet.create({
   initialText: { fontSize: 10, lineHeight: 12, fontWeight: "600", color: Gallery.ink },
   count: { flex: 1, fontWeight: "500", color: Gallery.accent },
   chevron: { width: 7, height: 12 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.three,
-    paddingBottom: Spacing.two,
-  },
-  title: { flex: 1 },
   card: {
     marginHorizontal: Spacing.three,
     marginBottom: Spacing.two,

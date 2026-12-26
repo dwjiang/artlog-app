@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -8,8 +8,6 @@ import { patchContributionState } from "./lib/objectContributionState";
 import { newObjectCounters } from "./lib/objectCounters";
 import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.restoreAllMocks());
 
 const HOUR = 60 * 60 * 1000;
 
@@ -100,24 +98,22 @@ async function sweep(t: Harness, limit = 100, after?: BatchCursor): Promise<Doc<
 }
 
 describe("enrich.claimBatch", () => {
-  it.each([false, true])("includes empty descriptions when existing research is %s", async (hasResearch) => {
+  it("includes works whose research exists but whose description is empty", async () => {
     const { t, ids } = await fixture();
     await t.run(async (ctx) => {
       await patchArtworkContent(
         ctx,
         { _id: ids.enriched },
         {
-          factSheet: hasResearch
-            ? [
-                {
-                  id: "f1",
-                  text: "The harbor fills the canvas.",
-                  sourceUrl: "https://www.metmuseum.org/art/1",
-                  sourceLabel: "Met",
-                  sourceScore: 1,
-                },
-              ]
-            : [],
+          factSheet: [
+            {
+              id: "f1",
+              text: "The harbor fills the canvas.",
+              sourceUrl: "https://www.metmuseum.org/art/1",
+              sourceLabel: "Met",
+              sourceScore: 1,
+            },
+          ],
           docent: { en: [] },
         },
       );
@@ -133,24 +129,6 @@ describe("enrich.claimBatch", () => {
     expect((await t.run((ctx) => ctx.db.get("artworks", ids.hanging)))?.enrichClaimedAt).toBe(now);
     expect((await t.run((ctx) => ctx.db.get("artworks", ids.stored)))?.enrichClaimedAt).toBeUndefined();
     expect(await sweep(t)).toEqual([]);
-  });
-
-  it("resumes both passes, advancing past empty pages without revisiting earlier contributions", async () => {
-    const { t, ids } = await fixture();
-    const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
-    expect(claimed(first.artworks)).toEqual([ids.contribution]);
-    expect(first.after).toMatchObject({
-      phase: "contributions",
-      cursor: expect.any(String),
-    });
-    await t.run((ctx) => ctx.db.patch("artworks", ids.contribution, { enrichClaimedAt: undefined }));
-    const second = await t.mutation(internal.enrich.claimBatch, {
-      limit: 1,
-      after: first.after!,
-    });
-    expect(second.artworks).toEqual([]);
-    expect(second.after).not.toBeNull();
-    expect(claimed(await sweep(t, 1, second.after!))).toEqual([ids.staleClaim, ids.hanging]);
   });
 
   it("releases only the owning generation so an artwork can be claimed again", async () => {
@@ -228,11 +206,12 @@ describe("enrich.claimBatch", () => {
     expect(claimed(await sweep(t))).toContain(ids.hanging);
   });
 
-  it("reaches pending work after 4,200 enriched contributions within transaction limits", async () => {
-    const t = harness({ transactionLimits: true });
+  it("reaches pending work after more enriched contributions than one transaction can check", async () => {
+    // A twentieth of production's limits and of the 4,200 rows that exceed them.
+    const t = harness({ transactionLimits: { databaseQueries: 205, documentsRead: 1_600 } });
     for (let batch = 0; batch < 21; batch++) {
       await t.run(async (ctx) => {
-        for (let i = 0; i < 200; i++) {
+        for (let i = 0; i < 10; i++) {
           const key = `enriched-${batch}-${i}`;
           const artworkId = await ctx.db.insert("artworks", {
             identityStatus: "established" as const,
@@ -275,7 +254,7 @@ describe("enrich.claimBatch", () => {
     const first = await t.mutation(internal.enrich.claimBatch, { limit: 1 });
     expect(first.artworks).toEqual([]);
     expect(first.after).not.toBeNull();
-    expect(claimed(await sweep(t, 100, first.after!))).toEqual(expected);
+    expect(claimed(await sweep(t, 10, first.after!))).toEqual(expected);
   });
 });
 

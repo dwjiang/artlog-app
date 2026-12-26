@@ -4,7 +4,7 @@ import { ConvexError } from "convex/values";
 
 import { internal } from "./_generated/api";
 import { verifyAppleIdentityToken } from "./lib/appleToken";
-import { authUserId } from "./lib/auth";
+import { anonymousAccountId, authUserId } from "./lib/auth";
 import { verifyGoogleIdentityToken } from "./lib/googleToken";
 import { identityTokenFailure } from "./lib/identityTokenFailure";
 import { reportBackendError } from "./lib/observability";
@@ -17,12 +17,9 @@ const anonymous = ConvexCredentials({
     if (typeof secret !== "string" || !/^[a-f0-9]{64}$/.test(secret)) {
       throw new ConvexError({ code: "invalid_device_credential" });
     }
-    // The phone keeps a random 256-bit credential; only its hash is stored on the server.
-    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-    const accountId = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const { user } = await createAccount(ctx, {
       provider: "anonymous",
-      account: { id: accountId },
+      account: { id: await anonymousAccountId(secret) },
       profile: { isAnonymous: true },
     });
     return { userId: user._id };

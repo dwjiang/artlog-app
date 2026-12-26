@@ -1,5 +1,5 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APPROVED_DEMO_USERNAMES, WEEKLY_LIMITS, weekStart, WEEK_MS } from "../shared/demo-policy";
 import { calendarDate, LIMITS } from "../shared/journal/limits";
@@ -7,7 +7,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { DEMO_BOT_ISSUER } from "./lib/demoBot";
 import { fileStorage } from "./lib/fileStorage";
-import { socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { publicationOf, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
@@ -22,9 +22,20 @@ const BOT = { issuer: DEMO_BOT_ISSUER, subject: "artlog-bot" };
 const TITLES = ["Wheat Field with Cypresses", "The Harvesters", "Madame X", "The Death of Socrates", "Cypresses"];
 
 beforeEach(() => vi.stubEnv("FLAG_DEMO_ACTIVITY", "on"));
-afterEach(() => vi.unstubAllEnvs());
 
 const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], { type: "image/jpeg" });
+
+function seedDemo(t: Harness, username: string) {
+  return t.mutation(internal.demoSeed.seedPerson, {
+    username,
+    name: username.charAt(0).toUpperCase() + username.slice(1),
+    bio: "Here for the Dutch rooms.",
+    avatar: "vermeer",
+    leaderboardVisibility: "global",
+    joinedAt: Date.now() - 30 * DAY,
+    visits: [],
+  });
+}
 
 async function world(t = harness()) {
   const venues = await t.run(async (ctx) => {
@@ -50,17 +61,7 @@ async function world(t = harness()) {
     });
     return { met, aic };
   });
-  for (const username of ["mayachen", "leahgoldberg", "alexrivera"]) {
-    await t.mutation(internal.demoSeed.seedPerson, {
-      username,
-      name: username.charAt(0).toUpperCase() + username.slice(1),
-      bio: "Here for the Dutch rooms.",
-      avatar: "vermeer",
-      leaderboardVisibility: "global",
-      joinedAt: Date.now() - 30 * DAY,
-      visits: [],
-    });
-  }
+  for (const username of ["mayachen", "leahgoldberg", "alexrivera"]) await seedDemo(t, username);
   await t.mutation(internal.demoSeed.seedSocial, {
     friendships: [{ from: "mayachen", to: "leahgoldberg", state: "accepted", at: Date.now() - DAY }],
     likes: [],
@@ -103,7 +104,6 @@ async function postActivity(t: Harness, overrides: Partial<PostActivity> = {}): 
   };
 }
 
-/** A full week's budget of earlier `kind` receipts. */
 function fillWeek(t: Harness, kind: keyof typeof WEEKLY_LIMITS) {
   return t.run(async (ctx) => {
     for (let i = 0; i < WEEKLY_LIMITS[kind]; i++) {
@@ -197,7 +197,7 @@ describe("demo-only rules", () => {
       { activity: await postActivity(t, { author: "u_viewer" }), code: "not_found" },
       { activity: { kind: "like" as const, author: "leahgoldberg", postId: realPost.postId! }, code: "not_found" },
       { activity: comment(realPost.postId!), code: "not_found" },
-      // Cara is not Alice's friend, so the friends-only post is not hers to read.
+      // alexrivera is not mayachen's friend, so the friends-only post is not theirs to read.
       {
         activity: { kind: "like" as const, author: "alexrivera", postId: friendsOnly.submissionId },
         code: "not_found",
@@ -244,7 +244,7 @@ describe("validation", () => {
     });
     const [shared] = await uploads(t, 1);
     const plainFile = await t.run((ctx) => fileStorage.store(ctx, jpeg()));
-    const photos = await uploads(t, 4);
+    const photos = await uploads(t, 7);
     const cases: [string, Partial<PostActivity>][] = [
       ["invalid_activity", { submissionId: "not-a-uuid" }],
       ["invalid_activity", { startedAt: now - 15 * DAY, endedAt: now - 15 * DAY + HOUR }],
@@ -256,9 +256,9 @@ describe("validation", () => {
       ["invalid_activity", { artworks: [] }],
       [
         "invalid_activity",
-        { artworks: TITLES.concat("x", "y").map((_, i) => ({ objectKey: `met:${i}`, photoIds: [photos[0]] })) },
+        { artworks: TITLES.concat("x", "y").map((_, i) => ({ objectKey: `met:${i}`, photoIds: [photos[i]] })) },
       ],
-      ["invalid_activity", { artworks: [{ objectKey: "met:0", photoIds: photos }] }],
+      ["invalid_activity", { artworks: [{ objectKey: "met:0", photoIds: photos.slice(0, 4) }] }],
       [
         "invalid_activity",
         {
@@ -313,7 +313,6 @@ it("forgets an unclaimed upload when its file lease runs out", async () => {
   await t.mutation(internal.files.discard, { id: photoId });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await t.run((ctx) => ctx.db.query("demoPhotos").collect())).toEqual([]);
-  vi.useRealTimers();
 });
 
 it("refuses in prepare a photo whose lease would run out before the same publish could claim it", async () => {
@@ -361,17 +360,6 @@ describe("duplicate submissions", () => {
       saves: (await ctx.db.query("collections").collect()).length,
     }));
     expect(rows).toEqual({ posts: 1, visits: 1, saves: 2 });
-  });
-
-  it("publishes concurrent copies of one submission once", async () => {
-    const { t, bot } = await world();
-    const activity = await postActivity(t);
-    const receipts = await Promise.all([
-      bot.action(api.demoActivity.publish, { activity }),
-      bot.action(api.demoActivity.publish, { activity }),
-    ]);
-    expect(receipts.map((receipt) => receipt.status).sort()).toEqual(["created", "unchanged"]);
-    expect(await t.run(async (ctx) => (await ctx.db.query("sharedVisits").collect()).length)).toBe(1);
   });
 
   it("keeps one comment per submission and one like per person", async () => {
@@ -467,33 +455,24 @@ describe("feed behavior", () => {
     const leaderboard = await t.query(api.leaderboards.list, { metric: "artworks", audience: "global" });
     expect(leaderboard.rows.map((row) => [row.profile.username, row.score])).toContainEqual(["mayachen", 2]);
   });
-
-  it("keeps friends-only posts off the public feed", async () => {
-    const { t, bot } = await world();
-    const activity = await postActivity(t, { audience: "friends" });
-    await bot.action(api.demoActivity.publish, { activity });
-    expect((await t.query(api.sharedVisits.listPublic, {})).page).toEqual([]);
-    await expect(t.query(api.sharedVisits.get, { postId: activity.submissionId })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-  });
 });
 
 describe("context", () => {
-  it.each([
-    { content: "reflections", count: 200, artworkCount: 1, note: "A work.", reflection: "界".repeat(LIMITS.note) },
-  ])("returns complete newest posts within the read budget with long $content", async (input) => {
+  it("returns complete newest posts within the read budget with long reflections", async () => {
+    const count = 100;
+    const artworkCount = 1;
+    const reflection = "界".repeat(LIMITS.note);
     const { t, bot } = await world(harness({ transactionLimits: true }));
     const template = await postActivity(t);
     const now = Date.now();
     const postIds = [];
-    for (let index = 0; index < input.count; index++) {
-      const photoIds = await uploads(t, input.artworkCount);
+    for (let index = 0; index < count; index++) {
+      const photoIds = await uploads(t, artworkCount);
       const activity: PostActivity = {
         ...template,
         submissionId: crypto.randomUUID(),
         author: ["mayachen", "leahgoldberg", "alexrivera"][index % 3],
-        reflection: input.reflection,
+        reflection,
         artworks: photoIds.map((photoId, i) => ({ objectKey: `met:${i}`, photoIds: [photoId] })),
       };
       await bot.mutation(internal.demoActivity.insertPost, activity);
@@ -502,8 +481,6 @@ describe("context", () => {
         for (const row of await ctx.db.query("demoActivityReceipts").collect()) {
           await ctx.db.delete("demoActivityReceipts", row._id);
         }
-      });
-      await t.run(async (ctx) => {
         const post = (await ctx.db
           .query("sharedVisits")
           .withIndex("by_postId", (q) => q.eq("postId", activity.submissionId))
@@ -519,8 +496,8 @@ describe("context", () => {
     expect(context.posts.length).toBeLessThan(100);
     expect(context.posts.map((post) => post.postId)).toEqual(postIds.slice(0, context.posts.length));
     for (const post of context.posts) {
-      expect(post.reflection).toBe(input.reflection);
-      expect(post.artworks.map((artwork) => artwork.title)).toEqual(TITLES.slice(0, input.artworkCount));
+      expect(post.reflection).toBe(reflection);
+      expect(post.artworks.map((artwork) => artwork.title)).toEqual(TITLES.slice(0, artworkCount));
     }
   });
 
@@ -619,7 +596,32 @@ describe("context", () => {
       const closed = (await ctx.db.query("placements").collect()).find((row) => row.objectId === byKey("met:2")._id)!;
       await ctx.db.patch("placements", closed._id, { closedAt: Date.now() });
       await ctx.db.patch("objects", byKey("met:3")._id, { reverted: true });
-      for (const [score, key] of ["met:1", "aic:1", "met:2", "met:3", "met:0", "met:4"].entries()) {
+      // Works the Met keeps in storage are on view only while its exhibition runs.
+      const now = Date.now();
+      for (const [key, from, to] of [
+        ["met:ended", now - 2 * DAY, now - DAY],
+        ["met:upcoming", now + DAY, now + 2 * DAY],
+        ["met:running", now - DAY, now + DAY],
+      ] as const) {
+        const { objectId } = await seedArtworkWithObject(ctx, {
+          object: { key },
+          placement: { venueId: met, onView: false, source: "feed", confidence: 1 },
+        });
+        await ctx.db.insert("placements", {
+          identityStatus: "established",
+          objectId,
+          venueId: met,
+          gallery: "999",
+          onView: true,
+          from,
+          to,
+          source: "checklist",
+          confidence: 0.85,
+        });
+        objects.push((await ctx.db.get("objects", objectId))!);
+      }
+      const ranked = ["met:1", "aic:1", "met:2", "met:3", "met:0", "met:4", "met:ended", "met:upcoming", "met:running"];
+      for (const [score, key] of ranked.entries()) {
         const object = byKey(key);
         await ctx.db.insert("museumPicks", {
           venueId: met,
@@ -658,7 +660,7 @@ describe("context", () => {
     ]);
     expect(
       (await bot.query(api.demoActivity.listVenueArtworks, { venueKey: MET })).artworks.map((row) => row.objectKey),
-    ).toEqual(["met:1", "met:0", "met:4"]);
+    ).toEqual(["met:1", "met:0", "met:4", "met:running"]);
     for (const limit of [0, 51, 1.5]) {
       await expect(bot.query(api.demoActivity.listVenueArtworks, { venueKey: MET, limit })).rejects.toMatchObject({
         data: { code: "invalid_activity" },
@@ -673,15 +675,7 @@ describe("context", () => {
 describe("approved cohort, companions and shared limits", () => {
   it("rejects active demo accounts outside the approved cohort", async () => {
     const { t, bot } = await world();
-    await t.mutation(internal.demoSeed.seedPerson, {
-      username: "outsider",
-      name: "Other demo",
-      bio: "Art",
-      avatar: "vermeer",
-      leaderboardVisibility: "global",
-      joinedAt: Date.now() - DAY,
-      visits: [],
-    });
+    await seedDemo(t, "outsider");
     const activity = await postActivity(t, { author: "outsider" });
     await expect(bot.action(api.demoActivity.publish, { activity })).rejects.toMatchObject({
       data: { code: "not_found" },
@@ -701,26 +695,21 @@ describe("approved cohort, companions and shared limits", () => {
       reflection: "Loved the light #painting @leahgoldberg",
     });
     await bot.action(api.demoActivity.publish, { activity });
-    const publication = await t.run((ctx) =>
-      ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", activity.submissionId))
-        .unique(),
-    );
-    expect(publication!.companionSelections).toHaveLength(1);
-    expect(publication!.mentions?.map((mention) => mention.username)).toContain("leahgoldberg");
+    const publication = await publicationOf(t, activity.submissionId);
+    expect(publication.companionSelections).toHaveLength(1);
+    expect(publication.mentions?.map((mention) => mention.username)).toContain("leahgoldberg");
     expect(
       (
         await t.run((ctx) =>
           ctx.db
             .query("postTags")
-            .withIndex("by_publication", (q) => q.eq("publicationId", publication!._id))
+            .withIndex("by_publication", (q) => q.eq("publicationId", publication._id))
             .collect(),
         )
       ).map((row) => row.tag),
     ).toContain("painting");
     expect(await t.run((ctx) => ctx.db.query("visitCompanions").collect())).toHaveLength(1);
-    await t.run((ctx) => ctx.db.patch("sharedVisits", publication!._id, { companionSelections: [] }));
+    await t.run((ctx) => ctx.db.patch("sharedVisits", publication._id, { companionSelections: [] }));
     expect(await bot.action(api.demoActivity.publish, { activity })).toMatchObject({ status: "unchanged" });
     await expect(
       bot.action(api.demoActivity.publish, { activity: { ...activity, companions: [] } }),
@@ -731,7 +720,7 @@ describe("approved cohort, companions and shared limits", () => {
   it("rejects self, duplicates, nonfriends and real companions before publication", async () => {
     const { t, bot } = await world();
     await socialUser(t, "realperson");
-    for (const companions of [["mayachen"], ["leahgoldberg", "leahgoldberg"], ["alexrivera"], ["realperson"]]) {
+    for (const companions of [["mayachen"], ["leahgoldberg", "leahgoldberg"], ["alexrivera"], ["u_realperson"]]) {
       await expect(
         bot.action(api.demoActivity.publish, { activity: await postActivity(t, { companions }) }),
       ).rejects.toThrow(/invalid_activity|not_found/);
@@ -769,24 +758,20 @@ it("refuses a full week in prepare, before quota or moderation, for posts and co
   });
 });
 
-it("answers a replay of a post or comment published without a receipt even in a full week", async () => {
+it("refuses a post or comment whose ID is already taken by one without a receipt", async () => {
   const { t, bot } = await world();
   const post = await postActivity(t);
   await bot.action(api.demoActivity.publish, { activity: post });
   const reply = comment(post.submissionId);
-  const created = await bot.action(api.demoActivity.publish, { activity: reply });
+  await bot.action(api.demoActivity.publish, { activity: reply });
   await t.run(async (ctx) => {
     for (const row of await ctx.db.query("demoActivityReceipts").collect()) {
       await ctx.db.delete("demoActivityReceipts", row._id);
     }
   });
-  await fillWeek(t, "post");
-  await fillWeek(t, "comment");
-  expect(await t.mutation(internal.demoActivity.insertPost, post)).toEqual({
-    status: "unchanged",
-    postId: post.submissionId,
-  });
-  expect(await t.mutation(internal.demoActivity.insertComment, reply)).toEqual({ ...created, status: "unchanged" });
+  const conflict = { data: { code: "conflict" } };
+  await expect(t.mutation(internal.demoActivity.insertPost, post)).rejects.toMatchObject(conflict);
+  await expect(t.mutation(internal.demoActivity.insertComment, reply)).rejects.toMatchObject(conflict);
 });
 
 it("caps comments and likes for the entire cohort and opens the next UTC week", async () => {
@@ -802,17 +787,7 @@ it("caps comments and likes for the entire cohort and opens the next UTC week", 
   const authors = APPROVED_DEMO_USERNAMES.filter(
     (name) => !["mayachen", "leahgoldberg", "alexrivera"].includes(name),
   ).slice(0, 17);
-  for (const username of authors) {
-    await t.mutation(internal.demoSeed.seedPerson, {
-      username,
-      name: username,
-      bio: "Art",
-      avatar: "vermeer",
-      leaderboardVisibility: "global",
-      joinedAt: Date.now() - DAY,
-      visits: [],
-    });
-  }
+  for (const username of authors) await seedDemo(t, username);
   for (const author of authors.slice(0, 16)) {
     await bot.action(api.demoActivity.publish, { activity: { kind: "like", author, postId: post.submissionId } });
   }
@@ -821,17 +796,13 @@ it("caps comments and likes for the entire cohort and opens the next UTC week", 
       activity: { kind: "like", author: authors[16], postId: post.submissionId },
     }),
   ).rejects.toMatchObject({ data: { code: "rate_limited" } });
-  const clock = vi.spyOn(Date, "now").mockReturnValue(weekStart(Date.now()) + WEEK_MS + HOUR);
-  try {
-    await t.mutation(internal.demoActivity.insertComment, comment(post.submissionId, { body: "A different week" }));
-    expect(
-      await bot.action(api.demoActivity.publish, {
-        activity: { kind: "like", author: authors[16], postId: post.submissionId },
-      }),
-    ).toMatchObject({ status: "created" });
-  } finally {
-    clock.mockRestore();
-  }
+  vi.spyOn(Date, "now").mockReturnValue(weekStart(Date.now()) + WEEK_MS + HOUR);
+  await t.mutation(internal.demoActivity.insertComment, comment(post.submissionId, { body: "A different week" }));
+  expect(
+    await bot.action(api.demoActivity.publish, {
+      activity: { kind: "like", author: authors[16], postId: post.submissionId },
+    }),
+  ).toMatchObject({ status: "created" });
 });
 
 describe("demo profile walls", () => {

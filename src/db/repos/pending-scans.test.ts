@@ -1,13 +1,11 @@
-import type { NewPendingScan } from "@/db/schema";
+import { db } from "@/db/client";
+import { pendingScans, type NewPendingScan } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 
 import type { Id } from "../../../convex/_generated/dataModel";
-import { clearDeletedAlbumPhotoPath, saveArtworkSession } from "./artwork-album";
 import * as repo from "./pending-scans";
-import { softDeleteSavedWork } from "./saved-works";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const scanId = "scan-1" as Id<"scans">;
 
@@ -31,6 +29,10 @@ async function enqueueAll(...rows: NewPendingScan[]) {
   for (const entry of rows) await repo.enqueuePendingScan(entry);
 }
 
+beforeEach(async () => {
+  await db.delete(pendingScans);
+});
+
 it("stores features intact and lists queued rows oldest first", async () => {
   await enqueueAll(row("later", { capturedAt: 200 }), row("earlier", { capturedAt: 100 }));
   const flushable = await repo.listFlushable("model-v1");
@@ -46,8 +48,6 @@ it("stores features intact and lists queued rows oldest first", async () => {
   expect(earlier.descriptors).toBeInstanceOf(ArrayBuffer);
   expect([...new Uint8Array(earlier.descriptors)]).toEqual([1, 2, 3]);
   expect([...new Uint8Array(earlier.keypoints)]).toEqual([4, 5]);
-  await repo.deletePendingScan("earlier");
-  await repo.deletePendingScan("later");
 });
 
 it("keeps the photo's other crops until the scan is identified or its features are read again", async () => {
@@ -74,10 +74,7 @@ it("keeps the photo's other crops until the scan is identified or its features a
   await repo.markIdentified("sent", scanId);
   const { vector, descriptors, keypoints } = row("old");
   await repo.updateFeatures("old", { vector, descriptors, keypoints, modelVersion: "model-v2" });
-  for (const localId of ["sent", "old"]) {
-    expect((await repo.getPendingScan(localId))?.alternates).toBeNull();
-    await repo.deletePendingScan(localId);
-  }
+  for (const localId of ["sent", "old"]) expect((await repo.getPendingScan(localId))?.alternates).toBeNull();
 });
 
 it("walks a row from queued through identifying to identified", async () => {
@@ -95,7 +92,6 @@ it("walks a row from queued through identifying to identified", async () => {
   expect((await repo.getCaptureForScan(scanId))?.localId).toBe("a");
   expect((await repo.pendingScansQuery()).map((entry) => entry.localId)).toEqual(["a"]);
   expect(await repo.listFlushable("model-v1")).toEqual([]);
-  await repo.deletePendingScan("a");
 });
 
 it("claims only a queued capture that still belongs to this owner", async () => {
@@ -116,49 +112,33 @@ it("claims only a queued capture that still belongs to this owner", async () => 
 it("keeps failed and waiting captures that already reference a server scan", async () => {
   await enqueueAll(row("waiting", { scanId }), row("failed", { status: "failed", scanId }));
   expect((await repo.pendingScansQuery()).map((entry) => entry.localId)).toEqual(["waiting", "failed"]);
-  await repo.deletePendingScan("waiting");
-  await repo.deletePendingScan("failed");
 });
 
 it("shows recent unsaved captures newest first and keeps other owners out", async () => {
   await enqueueAll(row("recent-old"), row("recent-new", { capturedAt: 200, status: "identified", scanId }));
   await repo.enqueuePendingScan(row("other-owner", { capturedAt: 300 }), "device:other");
   expect((await repo.pendingScansQuery()).map((entry) => entry.localId)).toEqual(["recent-new", "recent-old"]);
-  await repo.deletePendingScan("recent-old");
-  await repo.deletePendingScan("recent-new");
-  await repo.deletePendingScan("other-owner", "device:other");
 });
 
-it("removes a saved capture from recent scans even after its artwork and album photo are deleted", async () => {
-  const owner = "device:test-installation";
-  await enqueueAll(row("saved-capture"));
-  saveArtworkSession(
-    "saved-work",
-    {
-      localId: "saved-work",
-      title: "Study",
-      artist: "",
-      savedAt: 1,
-      photoPath: "photos/saved-capture.jpg",
-      cropPath: "crops/saved-capture.jpg",
-    },
-    [
-      {
-        localId: "saved-capture",
-        savedLocalId: "saved-work",
-        path: "photos/saved-capture.jpg",
-        kind: "full",
-        capturedAt: 1,
-      },
-    ],
-    undefined,
-    owner,
-  );
-  expect(await repo.pendingScansQuery()).toEqual([]);
-  await softDeleteSavedWork("saved-work", 2, owner);
-  clearDeletedAlbumPhotoPath("saved-capture", owner);
-  expect(await repo.pendingScansQuery()).toEqual([]);
-  await repo.deletePendingScan("saved-capture");
+it("opens only the asked owner's capture when two owners hold the same scan", async () => {
+  const other = "account:other";
+  await repo.enqueuePendingScan(row("capture", { photoPath: "photos/theirs.jpg", scanId }), other);
+  const photos = async (owner: string) =>
+    (
+      await Promise.all([
+        repo.selectPendingScan("capture", owner),
+        repo.selectCaptureForScan(scanId, owner),
+        repo.captureQuery("local-capture", owner),
+        repo.captureQuery(scanId, owner),
+      ])
+    ).map((rows) => rows.map((entry) => entry.photoPath));
+  expect(await photos(getLocalOwner())).toEqual([[], [], [], []]);
+  expect(await repo.getPendingScan("capture")).toBeUndefined();
+  expect(await repo.getCaptureForScan(scanId)).toBeUndefined();
+
+  await enqueueAll(row("capture", { photoPath: "photos/ours.jpg", scanId }));
+  expect(await photos(getLocalOwner())).toEqual(Array(4).fill(["photos/ours.jpg"]));
+  expect(await photos(other)).toEqual(Array(4).fill(["photos/theirs.jpg"]));
 });
 
 it("counts attempts, gives up at the limit, and lets a manual retry start over", async () => {
@@ -202,7 +182,6 @@ it("counts attempts, gives up at the limit, and lets a manual retry start over",
     status: "failed",
     attempts: 0,
   });
-  await repo.deletePendingScan("a");
 });
 
 it("keeps an identified capture and its label retries when a late identify failure arrives", async () => {
@@ -220,7 +199,6 @@ it("keeps an identified capture and its label retries when a late identify failu
     attempts: 1,
     lastError: "label unreadable",
   });
-  await repo.deletePendingScan("a");
 });
 
 it("gives failed rows another run after a model update", async () => {
@@ -248,17 +226,6 @@ it("gives failed rows another run after a model update", async () => {
     vector: [1],
   });
   expect([...new Uint8Array(updated!.descriptors)]).toEqual([9]);
-  await repo.deletePendingScan("a");
-});
-
-it("returns rows left identifying by a previous process to the queue", async () => {
-  await enqueueAll(row("a"), row("b", { status: "identified", scanId }));
-  await repo.markIdentifying("a");
-  await repo.requeueInterrupted();
-  expect((await repo.getPendingScan("a"))?.status).toBe("queued");
-  expect((await repo.getPendingScan("b"))?.status).toBe("identified");
-  await repo.deletePendingScan("a");
-  await repo.deletePendingScan("b");
 });
 
 it("replaces the pending label source and keeps it with the row for the flusher", async () => {
@@ -275,6 +242,15 @@ it("replaces the pending label source and keeps it with the row for the flusher"
   });
   await repo.deletePendingScan("a");
   expect(await repo.getPendingScan("a")).toBeUndefined();
+});
+
+it("lists only the asked owner's labels to send", async () => {
+  await repo.enqueuePendingScan(
+    row("theirs", { status: "identified", scanId, qrUrl: "https://a.example" }),
+    "account:a",
+  );
+  expect(await repo.listPendingLabels()).toEqual([]);
+  expect(await repo.listPendingLabels("account:a")).toEqual([expect.objectContaining({ localId: "theirs" })]);
 });
 
 it("keeps a replacement label when an older read completes", async () => {
@@ -294,7 +270,6 @@ it("keeps a replacement label when an older read completes", async () => {
     labelPhotoPath: "labels/second.jpg",
   });
   expect(await repo.listPendingLabels()).toEqual([]);
-  await repo.deletePendingScan("replacement");
 });
 
 it("keeps identification's attempts while a label waits for it and starts the label task fresh once identified", async () => {
@@ -314,7 +289,6 @@ it("keeps identification's attempts while a label waits for it and starts the la
   await repo.recordLabelFailure("counted", "model_error", { countAttempt: true });
   await repo.setQrUrl("counted", "https://museum.example/qr/2");
   expect(await repo.getPendingScan("counted")).toMatchObject({ attempts: 0, lastError: null });
-  await repo.deletePendingScan("counted");
 });
 
 it("stops a label at the first failure that would repeat", async () => {
@@ -325,7 +299,6 @@ it("stops a label at the first failure that would repeat", async () => {
   });
   expect(await repo.getPendingScan("flagged")).toMatchObject({ lastError: "label_flagged" });
   expect(await repo.listPendingLabels()).toEqual([]);
-  await repo.deletePendingScan("flagged");
 });
 
 it("resumes a stopped label task, queueing a failed identification first", async () => {
@@ -340,5 +313,4 @@ it("resumes a stopped label task, queueing a failed identification first", async
   expect(await repo.getPendingScan("unidentified")).toMatchObject({ status: "queued", attempts: 0, lastError: null });
   expect(await repo.getPendingScan("waiting")).toMatchObject({ status: "queued", attempts: 2, lastError: "offline" });
   expect((await repo.listPendingLabels()).map((entry) => entry.localId)).toEqual(["read"]);
-  for (const localId of ["read", "unidentified", "waiting"]) await repo.deletePendingScan(localId);
 });

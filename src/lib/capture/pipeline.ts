@@ -2,7 +2,7 @@ import { randomUUID } from "expo-crypto";
 
 import { captureOwner } from "@/lib/account/owner-store";
 import { tagFailure } from "@/lib/failure-step";
-import { removeFileIfExists } from "@/lib/files/remove-file";
+import { removeCameraTempFile } from "@/lib/files/camera-temp";
 import { errorMessage, isNetworkError, isTransientError } from "@/lib/network-error";
 import { reportError, addBreadcrumb } from "@/lib/observability";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
@@ -26,16 +26,12 @@ export async function runCapture(
   deps: CaptureDependencies,
   opts: CaptureOptions,
 ): Promise<CaptureResult> {
-  if (deps.embedder.modelVersion !== opts.modelVersion) {
-    throw new Error(`Capture model version mismatch: ${deps.embedder.modelVersion} != ${opts.modelVersion}`);
-  }
   const current = captureOwner();
   function checkCurrent() {
     if (deps.isCurrent?.() === false) throw new Error("Capture cancelled");
     if (!current.isOwnerCurrent()) throw new Error("Journal owner changed");
   }
   let preparedCropUri: string | undefined;
-  let persisting = false;
   const started = performance.now();
   const timings: CaptureTimings = { total: 0 };
   let step = "start";
@@ -61,7 +57,6 @@ export async function runCapture(
     if (crops.candidates.length === 0) {
       return {
         kind: "retake",
-        reason: "boundary",
         timings,
         message: "Fit the whole painting in view, including all four corners, and hold steady.",
       };
@@ -69,6 +64,7 @@ export async function runCapture(
     const {
       painting: prepared,
       vector,
+      features: alreadyRead,
       alternates,
     } = await chooseCrop(
       crops,
@@ -82,7 +78,6 @@ export async function runCapture(
     if (!triage.ok) {
       return {
         kind: "retake",
-        reason: triage.reason,
         message: triage.message,
         timings,
       };
@@ -94,7 +89,7 @@ export async function runCapture(
           level: "warning",
         });
       });
-    const features = await timed("orb", () => deps.orb.extract(cropUri));
+    const features = alreadyRead ?? (await timed("orb", () => deps.orb.extract(cropUri)));
     step = "context";
     const { venueId, visitId, visitLocalId } = await context;
     checkCurrent();
@@ -135,8 +130,10 @@ export async function runCapture(
     const identifyNow = online && (!payload.visitLocalId || !!payload.visitId);
     await presentationReady;
     checkCurrent();
-    persisting = true;
     await timed("enqueue", () => deps.store.enqueue(payload, identifyNow ? "identifying" : "queued"));
+    // Storing the scan moved its crop into Documents.
+    preparedCropUri = undefined;
+    deps.onStored?.();
     if (identifyNow) {
       try {
         const response = await timed("identify", () => deps.identify(payload));
@@ -155,18 +152,12 @@ export async function runCapture(
         addBreadcrumb("capture.queued", { reason: "offline" });
       }
     }
-    // The result screen opens on the queued row and live-queries the local match, so a package scan never delays the shutter.
-    if (current.isOwnerCurrent() && deps.recognizeOffline) {
-      void deps
-        .recognizeOffline(payload)
-        .catch((error: unknown) => reportError(error, "capture.recognize_offline", { level: "warning" }));
-    }
     return { kind: "queued", localId: payload.localId, timings };
   } catch (error) {
     tagFailure(error, { step });
     throw error;
   } finally {
-    if (!persisting && preparedCropUri && deps.isCurrent?.() === false) removeFileIfExists(preparedCropUri);
+    if (preparedCropUri) removeCameraTempFile(preparedCropUri);
     timings.total = performance.now() - started;
     if (__DEV__) {
       console.debug("Capture timings (ms)", {

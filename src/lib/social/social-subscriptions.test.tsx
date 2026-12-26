@@ -3,11 +3,9 @@ import { ConvexProvider, type ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 
 import { api } from "../../../convex/_generated/api";
-import type { SharedVisit } from "./types";
 import { useCursorPages, useSocialQuery } from "./use-social-query";
 
 jest.mock("./use-query-refresh", () => ({
-  useQueryRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
   useQueryBatchRefresh: () => ({ refreshing: false, refresh: jest.fn() }),
 }));
 const client = {
@@ -19,12 +17,9 @@ const client = {
 } as unknown as ConvexReactClient;
 
 it("keeps live Convex subscriptions stable across renders with equivalent argument objects", async () => {
-  const select = (value: { page: SharedVisit[]; cursor: string | null; isDone: boolean }) => value;
-  const identify = (value: SharedVisit) => value.postId;
   const view = await renderHook(
     () => ({
       query: useSocialQuery(api.walls.getMine, {}, "account"),
-      feed: useCursorPages(api.sharedVisits.listFeed, {}, "account", select, identify),
     }),
     {
       wrapper: ({ children }) => <ConvexProvider client={client}>{children}</ConvexProvider>,
@@ -32,7 +27,6 @@ it("keeps live Convex subscriptions stable across renders with equivalent argume
   );
   await view.rerender({});
   expect(view.result.current.query.loading).toBe(true);
-  expect(view.result.current.feed.loading).toBe(true);
 });
 
 it("keeps a feed started while the session loads subscribed, with its answer, when the session key gains a scope", async () => {
@@ -59,14 +53,7 @@ it("keeps a feed started while the session loads subscribed, with its answer, wh
     },
   } as unknown as ConvexReactClient;
   const view = await renderHook(
-    ({ scope }: { scope: string }) =>
-      useCursorPages(
-        api.sharedVisits.listFeed,
-        {},
-        scope,
-        (value) => value,
-        (value) => value.postId,
-      ),
+    ({ scope }: { scope: string }) => useCursorPages(api.sharedVisits.listFeed, {}, scope, (value) => value.postId),
     {
       initialProps: { scope: "1:online:true:" },
       wrapper: ({ children }) => <ConvexProvider client={counting}>{children}</ConvexProvider>,

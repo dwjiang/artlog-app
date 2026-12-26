@@ -7,9 +7,7 @@ import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { getLocalOwner } from "./owner-store";
 import { syncJournal, type SyncContext, type SyncDependencies } from "./sync";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const context: SyncContext = {
   scope: "scope",
   owner: getLocalOwner(),
@@ -205,6 +203,36 @@ it("discards in-flight responses after account changes", async () => {
   expect(await saves.listSavedWorks()).toEqual([]);
   expect(await visits.listVisits()).toEqual([]);
   expect(checkpoint).toBeUndefined();
+});
+
+it("lets waiting work run before it writes another page", async () => {
+  const order: string[] = [];
+  api
+    .mockResolvedValueOnce({ ...empty, visits: [remoteVisit], checkpoint: 1, hasMore: true })
+    .mockImplementationOnce(async () => {
+      setTimeout(() => order.push("redraw"), 0);
+      return { ...empty, saves: [remote], checkpoint: 2 };
+    });
+  deps.upsertFromRemote = async (rows, owner) => {
+    if (rows.length > 0) order.push("page");
+    return saves.upsertFromRemote(rows, owner);
+  };
+  await syncJournal(deps, context);
+  expect(order).toEqual(["redraw", "page"]);
+  expect(checkpoint).toBe("2");
+});
+
+it("writes nothing when the account changes while a page waits its turn", async () => {
+  let active = true;
+  api
+    .mockResolvedValueOnce({ ...empty, visits: [remoteVisit], checkpoint: 1, hasMore: true })
+    .mockImplementationOnce(async () => {
+      setTimeout(() => (active = false), 0);
+      return { ...empty, saves: [remote], checkpoint: 2 };
+    });
+  await syncJournal(deps, context, () => active);
+  expect(await saves.listSavedWorks()).toEqual([]);
+  expect(checkpoint).toBe("1");
 });
 
 it("sends empty visits before save batches and leaves hidden account work suspended", async () => {

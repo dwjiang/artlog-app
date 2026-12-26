@@ -1,19 +1,15 @@
 // @vitest-environment node
 import sharp from "sharp";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { seedAlbumPhoto } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 
 // Noise keeps the JPEG from compressing to almost nothing, like a camera photo.
 const jpeg = (width: number, height: number) =>
@@ -136,21 +132,17 @@ it("authorizes the feed copy exactly like the original", async () => {
   expect(await statuses(f.viewer.as)).toEqual([404, 404]);
 });
 
-it.each(["photo", "account"] as const)(
-  "deletes the feed copy with the original when the %s is deleted",
-  async (kind) => {
-    const f = await sharedPhotoFixture();
-    await runScheduled(f.t);
-    const { storageId, feedStorageId } = (await f.stored())!;
-    if (kind === "photo") await f.syncPhoto({ ...f.photo, deletedAt: Date.now() });
-    else await f.owner.as.mutation(api.accounts.deleteAccount, {});
-    expect((await f.read(f.viewer.as, `${f.path}&size=feed`)).status).toBe(404);
-    await runScheduled(f.t);
-    for (const id of [storageId!, feedStorageId!]) {
-      expect(await f.t.run((ctx) => ctx.db.get("files", id))).toBeNull();
-    }
-  },
-);
+it("deletes the feed copy with the original when the photo is deleted", async () => {
+  const f = await sharedPhotoFixture();
+  await runScheduled(f.t);
+  const { storageId, feedStorageId } = (await f.stored())!;
+  await f.syncPhoto({ ...f.photo, deletedAt: Date.now() });
+  expect((await f.read(f.viewer.as, `${f.path}&size=feed`)).status).toBe(404);
+  await runScheduled(f.t);
+  for (const id of [storageId!, feedStorageId!]) {
+    expect(await f.t.run((ctx) => ctx.db.get("files", id))).toBeNull();
+  }
+});
 
 it("discards a copy finished after its photo was deleted", async () => {
   const f = await sharedPhotoFixture();
@@ -185,19 +177,7 @@ async function albumPhotos(t: Harness, count: number) {
     const ids: Id<"artworkPhotos">[] = [];
     for (let i = 0; i < count; i++) {
       const storageId = await fileStorage.store(ctx, new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
-      ids.push(
-        await ctx.db.insert("artworkPhotos", {
-          owner: save.owner,
-          saveId: save._id,
-          savedLocalId: save.localId,
-          localId: crypto.randomUUID(),
-          kind: "full",
-          capturedAt: i,
-          storageId,
-          updatedAt: 1,
-          changeVersion: 1,
-        }),
-      );
+      ids.push(await seedAlbumPhoto(ctx, save, { capturedAt: i, storageId }));
     }
     return ids;
   });

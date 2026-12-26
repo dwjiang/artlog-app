@@ -1,4 +1,4 @@
-import { forgetRemovedPhotos, keepPhotos, shrinkLibraryPhoto } from "./kept-photos";
+import { keepPhotos, keepStoredPhotos, shrinkLibraryPhoto } from "./kept-photos";
 
 const mockExisting = new Set<string>();
 const mockEvents: string[] = [];
@@ -12,7 +12,9 @@ const mockReportError = jest.fn();
 const mockSettings = new Map<string, string>();
 const mockHeaderSizes = new Map<string, { width: number; height: number }>();
 const mockDecode = jest.fn();
+const mockChecked = new Set<string>();
 let mockMoveFailure = false;
+let mockFolderFailure = false;
 jest.mock("@/db/repos/settings", () => ({
   getSetting: async (key: string) => mockSettings.get(key),
   setSetting: async (key: string, value: string) => {
@@ -36,12 +38,25 @@ jest.mock("expo-media-library", () => ({
   Asset: { create: (uri: string) => mockCreateAsset(uri) },
 }));
 jest.mock("expo-file-system", () => ({
+  Paths: { document: "file:///documents" },
+  Directory: class {
+    exists = true;
+    uri: string;
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+    listAsRecords() {
+      if (mockFolderFailure) throw new Error("Folder unavailable");
+      return [...mockExisting].filter((uri) => uri.startsWith(`${this.uri}/`)).map((uri) => ({ uri }));
+    }
+  },
   File: class {
     uri: string;
     constructor(uri: string) {
       this.uri = uri;
     }
     get exists() {
+      mockChecked.add(this.uri);
       return mockExisting.has(this.uri);
     }
     get size() {
@@ -102,7 +117,9 @@ beforeEach(() => {
   mockSizes.clear();
   mockSettings.clear();
   mockHeaderSizes.clear();
+  mockChecked.clear();
   mockMoveFailure = false;
+  mockFolderFailure = false;
   mockExisting.add(original);
   mockSizes.set(original, { width: 6048, height: 8064 });
   mockSaveToPhotos.mockResolvedValue(true);
@@ -244,24 +261,37 @@ it("recovers an interrupted file replacement on the next pass", async () => {
   expect(mockSizes.get(original)).toEqual({ width: 1920, height: 2560 });
 });
 
-it("reports an original held back from Photos so a later pass retries it, without decoding it when its header is readable", async () => {
+it("tries an original that Photos refused again on a later pass, without decoding it when its header is readable", async () => {
   mockCreateAsset.mockRejectedValue(new Error("Photos unavailable"));
   mockHeaderSizes.set(original, { width: 6048, height: 8064 });
 
-  await expect(keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(
-    new Set(["photos/scan.jpeg"]),
-  );
-  await keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
+  await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
+  await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
 
   expect(mockCreateAsset).toHaveBeenCalledTimes(2);
   expect(mockDecode).not.toHaveBeenCalled();
   expect(mockExisting.has(original)).toBe(true);
 });
 
+it("still shrinks a photo that an earlier pass only got as far as adding to Photos", async () => {
+  mockSettings.set("kept-photo:photos/scan.jpeg", "exported");
+  // The rechecks would open a short list in full anyway, so start them elsewhere.
+  const settled = settledPhotos(10);
+  mockExisting.add(original);
+  jest.spyOn(Math, "random").mockReturnValue(0);
+
+  await keepStoredPhotos([...settled, { path: "photos/scan.jpeg", kind: "full" }]);
+  jest.mocked(Math.random).mockRestore();
+
+  expect(mockSizes.get(original)).toEqual({ width: 1920, height: 2560 });
+  expect(mockCreateAsset).not.toHaveBeenCalled();
+  expect(mockSettings.get("kept-photo:photos/scan.jpeg")).toBe("1000:123");
+});
+
 it("settles a photo whose header is within the kept size without decoding it", async () => {
   mockHeaderSizes.set(original, { width: 2560, height: 1920 });
 
-  await expect(keepPhotos([{ path: "photos/scan.jpeg", kind: "full" }])).resolves.toEqual(new Set());
+  await keepStoredPhotos([{ path: "photos/scan.jpeg", kind: "full" }]);
 
   expect(mockDecode).not.toHaveBeenCalled();
   expect(mockSettings.get("kept-photo:photos/scan.jpeg")).toBe("1000:123");
@@ -272,13 +302,126 @@ it("forgets receipts for removed photos but keeps those still on the phone or mi
   mockSettings.set("kept-photo:photos/scan.jpeg", "1000:123");
   mockSettings.set("kept-photo:photos/swapping.jpeg", "exported");
   mockSettings.set("kept-photo:photos/removed.jpeg", "exported");
-  mockSettings.set("existing-photo-originals", "[]");
+  mockSettings.set("collectionView", "visits");
 
-  await forgetRemovedPhotos();
+  await keepStoredPhotos([]);
 
   expect([...mockSettings.keys()]).toEqual([
     "kept-photo:photos/scan.jpeg",
     "kept-photo:photos/swapping.jpeg",
-    "existing-photo-originals",
+    "collectionView",
   ]);
+});
+
+/** Photos an earlier pass settled: at the kept size, with a receipt that matches the file. */
+function settledPhotos(count: number) {
+  mockExisting.clear();
+  return Array.from({ length: count }, (_, index) => {
+    const path = `photos/${index}.jpeg`;
+    const uri = `file:///documents/${path}`;
+    mockExisting.add(uri);
+    mockSizes.set(uri, { width: 1920, height: 2560 });
+    mockSettings.set(`kept-photo:${path}`, "1000:123");
+    return { path, uri, kind: "full" as const };
+  });
+}
+
+it("checks only a few files of a collection an earlier pass settled", async () => {
+  const photos = settledPhotos(200);
+
+  await keepStoredPhotos(photos);
+
+  expect(photos.filter(({ uri }) => mockChecked.has(uri))).toHaveLength(3);
+  expect(mockSettings.size).toBe(200);
+});
+
+it("finds a settled photo that was replaced outside the app once a pass starts near it", async () => {
+  const photos = settledPhotos(10);
+  const replaced = photos[1]!;
+  mockSizes.set(replaced.uri, { width: 6048, height: 8064 });
+  mockSettings.set(`kept-photo:${replaced.path}`, "9000:99");
+  const random = jest.spyOn(Math, "random");
+
+  random.mockReturnValue(0.5);
+  await keepStoredPhotos(photos);
+  expect(mockResize).not.toHaveBeenCalled();
+
+  // The last start position wraps round to the first photos.
+  random.mockReturnValue(0.99);
+  await keepStoredPhotos(photos);
+  random.mockRestore();
+
+  expect(mockSizes.get(replaced.uri)).toEqual({ width: 1920, height: 2560 });
+  expect(mockSettings.get(`kept-photo:${replaced.path}`)).toBe("1000:123");
+});
+
+describe("when a receipt says a photo is settled but its files do not", () => {
+  beforeEach(() => jest.spyOn(Math, "random").mockReturnValue(0));
+  afterEach(() => jest.mocked(Math.random).mockRestore());
+
+  it("restores the original of a replacement that was interrupted", async () => {
+    const photos = settledPhotos(20);
+    const { uri } = photos[10]!;
+    mockExisting.delete(uri);
+    mockExisting.add(`${uri}.original`);
+
+    await keepStoredPhotos(photos);
+
+    expect(mockExisting.has(uri)).toBe(true);
+    expect(mockExisting.has(`${uri}.original`)).toBe(false);
+  });
+
+  it("removes the original left beside a finished replacement", async () => {
+    const photos = settledPhotos(20);
+    const { uri } = photos[10]!;
+    mockExisting.add(`${uri}.original`);
+
+    await keepStoredPhotos(photos);
+
+    expect(mockExisting.has(uri)).toBe(true);
+    expect(mockExisting.has(`${uri}.original`)).toBe(false);
+  });
+
+  it("forgets the receipt of a photo whose file is gone, so a restored file is checked again", async () => {
+    const photos = settledPhotos(20);
+    const { path, uri } = photos[10]!;
+    mockExisting.delete(uri);
+
+    await keepStoredPhotos(photos);
+    expect(mockSettings.has(`kept-photo:${path}`)).toBe(false);
+
+    mockExisting.add(uri);
+    mockSizes.set(uri, { width: 6048, height: 8064 });
+    await keepStoredPhotos(photos);
+    expect(mockSizes.get(uri)).toEqual({ width: 1920, height: 2560 });
+  });
+});
+
+it("checks every photo in full and keeps their receipts when a folder cannot be read", async () => {
+  const photos = settledPhotos(20);
+  for (const { uri } of photos) mockSizes.set(uri, { width: 6048, height: 8064 });
+  for (const { path } of photos) mockSettings.set(`kept-photo:${path}`, "9000:99");
+  mockFolderFailure = true;
+
+  await keepStoredPhotos(photos);
+
+  expect(photos.every(({ uri }) => mockSizes.get(uri)?.height === 2560)).toBe(true);
+  expect(mockSettings.size).toBe(20);
+  expect(mockReportError).toHaveBeenCalledWith(expect.any(Error), "photos.read_folder", { level: "warning" });
+});
+
+it("lets other work run between photos and leaves one deleted meanwhile alone", async () => {
+  const photos = settledPhotos(20);
+  mockSettings.clear();
+  let clock = 0;
+  jest.spyOn(performance, "now").mockImplementation(() => (clock += 5));
+  const deleted = photos.at(-1)!;
+  setTimeout(() => mockExisting.delete(deleted.uri), 0);
+
+  await keepStoredPhotos(photos);
+  jest.mocked(performance.now).mockRestore();
+
+  expect(mockExisting.has(deleted.uri)).toBe(false);
+  expect(mockSettings.size).toBe(19);
+  expect(mockReportError).not.toHaveBeenCalled();
 });

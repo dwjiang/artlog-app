@@ -5,7 +5,8 @@ import { reportError } from "@/lib/observability";
 
 import type { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import type { ImageCheck, LabelFields, LabelFlowDisplay } from "../../../convex/lib/validators";
+import type { ImageCheck, LabelFlowDisplay } from "../../../convex/lib/validators";
+import { toVerifyInput } from "./fields";
 
 export type LabelStage = "qr" | "read" | "verify" | "image-check" | "done";
 export type LabelInput = FunctionArgs<typeof api.label.verifyLabel>["fields"];
@@ -48,7 +49,14 @@ export const LABEL_ERROR_MESSAGES: Record<string, string> = {
 };
 const DEFAULT_MESSAGE = "Couldn’t verify the label right now";
 // Reading the same photo or QR code again ends the same way, so a queued label stops at the first of these.
-const FINAL_CODES = new Set(["nothing_read", "bad_lines", "label_flagged", "qr_host_not_allowed", "scan_not_found"]);
+const FINAL_CODES = new Set([
+  "nothing_read",
+  "bad_lines",
+  "label_flagged",
+  "qr_host_not_allowed",
+  "qr_no_artwork",
+  "scan_not_found",
+]);
 
 export const isFinalLabelCode = (code: string) => FINAL_CODES.has(code);
 
@@ -66,15 +74,6 @@ export function toLabelFlowError(error: unknown): LabelFlowError {
   return new LabelFlowError(isNetworkError(error) ? "network" : errorMessage(error), {
     cause: error,
   });
-}
-
-export function toLabelInput(fields: LabelFields): LabelInput {
-  const input: LabelInput = {};
-  for (const name of ["title", "artist", "date", "accession", "medium", "creditLine"] as const) {
-    const value = fields[name]?.value;
-    if (value) input[name] = value;
-  }
-  return input;
 }
 
 /**
@@ -97,7 +96,8 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
     } else {
       throw new LabelFlowError("nothing_read");
     }
-    const fields = toLabelInput(flow.fields);
+    if (flow.moderation === "flagged") throw new LabelFlowError("label_flagged");
+    const fields = toVerifyInput(flow.fields);
     if (Object.keys(fields).length === 0) {
       throw new LabelFlowError("nothing_read");
     }
@@ -117,7 +117,7 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
       if (check?.homographyValid) {
         const textVerified = verified;
         verified = await api
-          .verifyLabel({ scanId, fields: toLabelInput(verified.fields), imageCheck: check })
+          .verifyLabel({ scanId, fields: toVerifyInput(verified.fields), imageCheck: check })
           .catch((error: unknown) => {
             if (!isTransientError(error)) throw error;
             return textVerified;
@@ -126,9 +126,6 @@ export async function runLabelFlow(input: LabelFlowInput): Promise<LabelFlowDisp
     }
     if (verified.moderation !== "clear") {
       throw new LabelFlowError("label_flagged");
-    }
-    if (Object.keys(toLabelInput(verified.fields)).length === 0) {
-      throw new LabelFlowError("nothing_read");
     }
     onStage?.("done");
     return verified;

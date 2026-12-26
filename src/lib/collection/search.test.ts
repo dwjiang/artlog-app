@@ -18,7 +18,6 @@ const works = [
 
 it.each([
   ["", ["lilies", "cotton", "bare"]],
-  ["   ", ["lilies", "cotton", "bare"]],
   ["MONET", ["lilies", "bare"]],
   ["water", ["lilies"]],
   ["orsay", ["lilies"]],
@@ -29,7 +28,7 @@ it.each([
   expect(filterWorks(works, query).map((work) => work.localId)).toEqual(expected);
 });
 
-it("finds an artwork at any linked museum and excludes removed or foreign encounters", () => {
+it("finds an artwork at any linked museum and excludes foreign encounters", () => {
   const visits = [
     { owner: "me", localId: "first", venueId: "a", venueName: "Rijksmuseum" },
     {
@@ -50,19 +49,16 @@ it("finds an artwork at any linked museum and excludes removed or foreign encoun
       owner: "me",
       savedLocalId: "art",
       visitLocalId: "first",
-      deletedAt: null,
     },
     {
       owner: "me",
       savedLocalId: "art",
       visitLocalId: "second",
-      deletedAt: null,
     },
     {
       owner: "other",
       savedLocalId: "art",
       visitLocalId: "foreign",
-      deletedAt: null,
     },
   ];
   const metadata = new Map([
@@ -79,10 +75,6 @@ it("finds an artwork at any linked museum and excludes removed or foreign encoun
     expect(filterWorks(withVisits(), query)).toHaveLength(1);
   }
   expect(filterWorks(withVisits(), "Private Museum")).toEqual([]);
-  const unlinked = encounters.map((encounter) =>
-    encounter.visitLocalId === "second" ? { ...encounter, deletedAt: 1 } : encounter,
-  );
-  expect(linkedVisitSearchTerms("me", unlinked, visits, metadata).get("art")).toEqual(["Rijksmuseum", "Amsterdam"]);
 });
 
 it("normalizes accents and whitespace and searches dates, venue names and cities", () => {

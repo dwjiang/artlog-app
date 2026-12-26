@@ -12,9 +12,8 @@ const mockReportError = jest.fn();
 const mockRouter = { back: mockBack, replace: mockReplace };
 let mockOwner = "device:guest";
 let mockOnline = true;
-let mockAccount = {
+const signedOut = () => ({
   account: { linked: false, accountId: "account-a", hasProfile: false },
-  available: true,
   googleAvailable: true,
   busy: false,
   error: undefined as string | undefined,
@@ -22,16 +21,14 @@ let mockAccount = {
   deviceFailed: false,
   signInWithApple: mockSignIn,
   signInWithGoogle: mockGoogleSignIn,
-};
+});
+let mockAccount = signedOut();
 jest.mock("@/lib/observability", () => ({
   ...jest.requireActual("@/lib/observability"),
   reportError: (...args: unknown[]) => mockReportError(...args),
 }));
 jest.mock("@/lib/account/owner-store", () => ({
   useLocalOwner: () => mockOwner,
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => mockAccount,
@@ -54,16 +51,7 @@ beforeEach(() => {
   takeProfileSetupOffer();
   mockOwner = "device:guest";
   mockOnline = true;
-  mockAccount = {
-    ...mockAccount,
-    account: { linked: false, accountId: "account-a", hasProfile: false },
-    busy: false,
-    ready: true,
-    deviceFailed: false,
-    available: true,
-    googleAvailable: true,
-    error: undefined,
-  };
+  mockAccount = signedOut();
 });
 
 afterEach(() => {
@@ -113,11 +101,9 @@ it("shows sign-in progress inside the chosen provider button", async () => {
   await view.rerender(<SignInScreen />);
   expect(screen.getByRole("button", { name: "Continue with Google", busy: true })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Continue with Apple", busy: false })).toBeDisabled();
-  expect(screen.queryByText("Signing in…")).toBeNull();
 });
 
-it("starts Google independently of Apple availability", async () => {
-  mockAccount.available = false;
+it("starts Google sign-in from its own button", async () => {
   await render(<SignInScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Continue with Google" }));
   expect(mockGoogleSignIn).toHaveBeenCalledTimes(1);
@@ -168,32 +154,22 @@ it("replaces the connecting ring with the account error once the device check fa
   expect(screen.getByRole("button", { name: "Close sign-in" })).toBeEnabled();
 });
 
-it("explains unavailable sign-in without preventing dismissal", async () => {
-  mockAccount.available = false;
-  await render(<SignInScreen />);
-  expect(screen.getByText("Apple sign-in is unavailable on this device.")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Close sign-in" })).toBeEnabled();
+it("continues to the visit editor with the friends audience only after the linked journal is ready", async () => {
+  const view = await render(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(screen.getByRole("header", { name: "Sign in to share this visit" })).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
+  mockAccount.account.linked = true;
+  await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(screen.getByRole("button", { name: "Continue with Apple", busy: true })).toBeDisabled();
+  expect(mockReplace).not.toHaveBeenCalled();
+  mockOwner = "account:account-a";
+  await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience="friends" />);
+  expect(mockReplace).toHaveBeenCalledWith({
+    pathname: "/visit-share/[visitId]",
+    params: { visitId: "museum-visit", audience: "friends" },
+  });
+  expect(mockBack).not.toHaveBeenCalled();
 });
-
-it.each([undefined, "friends"] as const)(
-  "continues to the visit editor with audience %s only after the linked journal is ready",
-  async (audience) => {
-    const view = await render(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(screen.getByRole("header", { name: "Sign in to share this visit" })).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Continue with Apple" }));
-    mockAccount.account.linked = true;
-    await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(screen.getByRole("button", { name: "Continue with Apple", busy: true })).toBeDisabled();
-    expect(mockReplace).not.toHaveBeenCalled();
-    mockOwner = "account:account-a";
-    await view.rerender(<SignInScreen context="visit" visitId="museum-visit" audience={audience} />);
-    expect(mockReplace).toHaveBeenCalledWith({
-      pathname: "/visit-share/[visitId]",
-      params: { visitId: "museum-visit", ...(audience ? { audience } : {}) },
-    });
-    expect(mockBack).not.toHaveBeenCalled();
-  },
-);
 
 it("shows progress when the visit sheet opens already linked but before the journal is ready", async () => {
   mockAccount.account.linked = true;

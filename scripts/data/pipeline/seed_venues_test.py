@@ -52,7 +52,7 @@ def no_city_lookups(monkeypatch):
 
 
 def test_resume_does_not_repeat_completed_writes_or_downloads(tmp_path):
-    writer, fetch = Mock(), Mock(return_value=iter([VENUE]))
+    writer, fetch = Mock(), Mock(return_value=[VENUE])
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     args = (writer, {"US": ["Q30"]}, load_regions(), checkpoint)
     assert seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch) == 1
@@ -78,7 +78,7 @@ def test_resume_does_not_repeat_completed_writes_or_downloads(tmp_path):
 
 
 def test_failed_country_write_replays_cached_rows_without_marking_done(tmp_path):
-    writer, fetch = Mock(), Mock(return_value=iter([VENUE]))
+    writer, fetch = Mock(), Mock(return_value=[VENUE])
     writer.upsert.side_effect = [RuntimeError("network"), {}]
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     args = (writer, {"US": ["Q30"]}, load_regions(), checkpoint)
@@ -90,20 +90,31 @@ def test_failed_country_write_replays_cached_rows_without_marking_done(tmp_path)
     assert fetch.call_count == 1
 
 
-def test_timeout_continues_remaining_countries_but_blocks_export(tmp_path):
-    writer, fetch = Mock(), Mock(side_effect=[IncompleteCountry("GB timeout"), iter([VENUE])])
+def test_timeout_continues_remaining_countries_but_blocks_unknown_slice_and_export(tmp_path):
+    british = replace(VENUE, qid="Q2", country_iso="GB")
+    writer, fetch = Mock(), Mock()
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
-    with pytest.raises(IncompleteCountry, match="incomplete countries: GB"):
-        seed_venues.seed_countries(
-            writer,
-            {"GB": ["Q145"], "US": ["Q30"]},
-            load_regions(),
-            checkpoint,
-            user_agent="test",
-            fetch_venues=fetch,
-        )
-    assert checkpoint.is_done("seed", "US")
-    assert not checkpoint.is_done("seed", "GB")
+    countries = {"GB": ["Q145"], "US": ["Q30"], "unknown": []}
+    args = (writer, countries, load_regions(), checkpoint)
+    # The unknown slice returns every venue no earlier slice claimed, so a failed country's too.
+    fetch.side_effect = [
+        IncompleteCountry("GB timeout"),
+        [VENUE],
+        [replace(british, country_iso="unknown")],
+    ]
+    with pytest.raises(IncompleteCountry, match="incomplete countries: GB, unknown"):
+        seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch)
+    assert checkpoint.done_keys("seed") == {"US"}
+
+    unmapped = replace(VENUE, qid="Q3", country_iso="unknown")
+    fetch.side_effect = [[british], [unmapped]]
+    assert seed_venues.seed_countries(*args, user_agent="test", fetch_venues=fetch) == 3
+    rows = [row for call in writer.upsert.call_args_list for row in call.args[1]]
+    assert [(row["wikidataId"], row["region"]) for row in rows] == [
+        ("Q1", "sf-bay-area"),
+        ("Q2", "country:GB"),
+        ("Q3", "country:unknown"),
+    ]
 
 
 def test_multiple_country_claims_are_seeded_only_once(tmp_path):
@@ -143,8 +154,8 @@ def test_full_census_restores_country_assignment_after_partial_refresh(
     writer.query.side_effect = exporting_live(stored)
     monkeypatch.setattr(seed_venues, "ConvexWriter", lambda _settings: writer)
     fetch = Mock(
-        side_effect=lambda selected, **kwargs: (
-            [] if "unknown" in selected else [replace(VENUE, country_iso=next(iter(selected)))]
+        side_effect=lambda iso, qids, **kwargs: (
+            [] if iso == "unknown" else [replace(VENUE, country_iso=iso)]
         )
     )
     seed = seed_venues.seed_countries
@@ -260,22 +271,10 @@ def test_census_over_limit_stops_before_writes(tmp_path, monkeypatch):
     writer.upsert.assert_not_called()
 
 
-def test_city_and_country_survive_export_without_filling_unknown_values(tmp_path):
-    writer = exporting({"page": [
-        {**EXPORT_ROW, "city": "San Francisco", "country": "US", "cityKey": "wikidata:Q62"},
-        {**EXPORT_ROW, "_id": "unknown", "key": "unknown"},
-    ], "isDone": True})
-    asset = seed_venues.export_asset(writer, tmp_path, deployment_url=DEPLOYMENT)
-    with sqlite3.connect(asset.path) as db:
-        assert db.execute("SELECT city, country, cityKey FROM venues ORDER BY id").fetchall() == [
-            ("San Francisco", "US", "wikidata:Q62"), (None, None, None),
-        ]
-
-
 def test_seeds_only_country_codes_the_server_accepts(tmp_path):
     kosovo, yugoslavia = replace(VENUE, qid="Q2", country_iso="XK"), replace(VENUE, qid="Q3", country_iso="YU")
     writer = Mock()
-    fetch = Mock(side_effect=lambda selection, **_: iter([kosovo] if "XK" in selection else [yugoslavia]))
+    fetch = Mock(side_effect=lambda iso, qids, **_: [kosovo] if iso == "XK" else [yugoslavia])
     checkpoint = Checkpoint(tmp_path / "checkpoint.json")
     seed_venues.seed_countries(writer, {"XK": ["Q1246"], "YU": ["Q36704"]}, load_regions(), checkpoint, user_agent="test", fetch_venues=fetch)
     rows = [row for call in writer.upsert.call_args_list for row in call.args[1]]

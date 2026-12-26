@@ -1,4 +1,5 @@
 import { act, render, screen } from "@testing-library/react-native";
+import { AccessibilityInfo } from "react-native";
 
 import type { CaptureController, CaptureFeedback as Feedback } from "@/lib/capture/capture-controller";
 import type { Quad } from "@/lib/capture/stages";
@@ -7,18 +8,10 @@ import { CaptureFeedback, CaptureShutter } from "./capture-feedback";
 
 let mockFeedback: Feedback = null;
 const mockRing: number[] = [];
-jest.mock("@shopify/react-native-skia", () => {
-  const { View } = jest.requireActual("react-native");
-  return { Canvas: View, Path: View };
-});
 jest.mock("react-native-reanimated", () => {
-  const { View } = jest.requireActual("react-native");
   const { useRef } = jest.requireActual("react");
   return {
     __esModule: true,
-    default: { View },
-    createAnimatedComponent: (component: unknown) => component,
-    cubicBezier: () => "ease-out",
     useSharedValue: (value: number) => useRef({ get: () => value, set: (next: number) => mockRing.push(next) }).current,
     withTiming: (value: number) => value,
     cancelAnimation: jest.fn(),
@@ -48,12 +41,7 @@ beforeEach(() => {
 
 it("keeps the ring closed once the capture fires, even though detection has stopped", async () => {
   mockFeedback = {
-    quad: [
-      [0.2, 0.2],
-      [0.8, 0.2],
-      [0.8, 0.8],
-      [0.2, 0.8],
-    ],
+    quad,
     progress: 0.875,
     guidance: "hold-still",
   };
@@ -72,8 +60,8 @@ const quad: Quad = [
   [0.8, 0.8],
   [0.2, 0.8],
 ];
-const feedback = (props: Partial<{ detecting: boolean; busy: boolean }>) => (
-  <CaptureFeedback controller={controller} detecting busy={false} {...props} />
+const feedback = (props: Partial<{ detecting: boolean; busy: boolean; quiet: boolean }>) => (
+  <CaptureFeedback controller={controller} detecting busy={false} quiet={false} {...props} />
 );
 
 const settle = (ms: number) => act(() => jest.advanceTimersByTime(ms));
@@ -83,7 +71,12 @@ const show = async (view: Awaited<ReturnType<typeof render>>, next: Feedback, pr
 };
 
 describe("capture caption", () => {
-  beforeEach(() => jest.useFakeTimers());
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
+  const spoken = () => speak.mock.calls.map(([message]) => message);
+  beforeEach(() => {
+    jest.useFakeTimers();
+    speak.mockClear();
+  });
   afterEach(() => jest.useRealTimers());
 
   it("names a framing problem only once it has persisted", async () => {
@@ -115,14 +108,23 @@ describe("capture caption", () => {
     expect(screen.queryByText("Move closer")).toBeNull();
   });
 
-  it("suppresses a transient problem already present when detection starts", async () => {
-    mockFeedback = { quad, progress: 0, guidance: "move-closer" };
+  it("speaks each framing problem as it settles, then that the artwork is being identified", async () => {
     const view = await render(feedback({}));
-    expect(screen.queryByText("Move closer")).toBeNull();
+    await show(view, { quad, progress: 0, guidance: "move-closer" });
     await settle(300);
-    await show(view, null);
+    expect(spoken()).toEqual([]);
+    await settle(300);
+    await show(view, { quad, progress: 0, guidance: "straighten" });
     await settle(600);
-    expect(screen.queryByText("Move closer")).toBeNull();
+    await show(view, null, { detecting: false, busy: true });
+    expect(spoken()).toEqual(["Move closer", "Face the artwork straight on", "Identifying artwork"]);
+  });
+
+  it("does not speak of identifying until the photo picker returns a photo", async () => {
+    const view = await render(feedback({ detecting: false, busy: true, quiet: true }));
+    expect(spoken()).toEqual([]);
+    await view.rerender(feedback({ detecting: false, busy: true }));
+    expect(spoken()).toEqual(["Identifying artwork"]);
   });
 
   it("never captions searching or a steady hold", async () => {

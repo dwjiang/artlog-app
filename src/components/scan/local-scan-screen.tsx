@@ -1,4 +1,3 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,6 +10,8 @@ import { ThemedView } from "@/components/themed-view";
 import { Colors, Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { offlineResultQuery } from "@/db/repos/offline-scan-results";
 import { selectPendingScan } from "@/db/repos/pending-scans";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { isLabelCapture } from "@/lib/capture/photo-draft";
@@ -40,24 +41,20 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
   const router = useRouter();
   const isActive = useScreenActive();
   const { data, updatedAt, error: loadError } = useLiveQuery(selectPendingScan(localId, owner), [localId, owner]);
-  useEffect(() => {
-    if (loadError) reportError(loadError, "result.load_local_scan");
-  }, [loadError]);
+  useReportError(loadError, "result.load_local_scan");
   const { data: offlineResults, error: offlineError } = useLiveQuery(offlineResultQuery(localId, owner), [
     localId,
     owner,
   ]);
-  useEffect(() => {
-    if (offlineError) reportError(offlineError, "result.load_offline_result", { level: "warning" });
-  }, [offlineError]);
+  useReportError(offlineError, "result.load_offline_result", { level: "warning" });
   const offlineResult = offlineResults?.find((result) => result.owner === owner)?.result;
   const row = data.find((row) => row.owner === owner);
   const labelOnly = !!row?.photoPath && isLabelCapture(row);
   const stage = row && localScanStage(row, { labelCapture: !manual && labelOnly });
   const frame = row && scanFrame(row.capturedAt, labelOnly);
   const scanId = stage?.kind === "answered" ? stage.scanId : undefined;
-  const { saving, savedId, completion, error: saveError, save } = useSaveResult();
-  const offlineCard = row && offlineResult && !manual && !completion;
+  const { saving, savedId, error: saveError, save } = useSaveResult();
+  const offlineCard = row && offlineResult && !manual && !savedId;
   // The on-device match replaces the save-anyway form, so that form's draft is gone.
   const edits = useCardEdits(offlineCard ? undefined : localId);
   const hasDraft = edits.hasEdits;
@@ -177,10 +174,7 @@ export function LocalScanScreen({ localId, manual = false }: { localId: string; 
               label="Scan another artwork"
               variant="filled"
               fullWidth
-              onPress={() => {
-                router.dismissAll();
-                router.navigate("/(tabs)/(scan)/scan");
-              }}
+              onPress={() => router.dismissTo("/(tabs)/(scan)/scan")}
             />
           </View>
         ) : stage.kind === "answered" ? (

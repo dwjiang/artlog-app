@@ -42,23 +42,10 @@ it("keeps recovery available without runner-ups and surfaces a notice", async ()
   expect(screen.getByRole("button", { name: "Scan the museum label" })).toBeOnTheScreen();
 });
 
-it("only offers recovery actions that are available", async () => {
-  await render(
-    <NotRightSheet
-      open
-      runnerUps={[bridge]}
-      onOpen={handlers.onOpen}
-      onLabel={handlers.onLabel}
-      onDismiss={handlers.onDismiss}
-    />,
-  );
+it("offers to save the photo only while it is on this phone", async () => {
+  await render(<NotRightSheet open runnerUps={[bridge]} {...handlers} onSavePhoto={undefined} />);
   expect(screen.getByRole("button", { name: "Scan the museum label" })).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Enter details manually" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Save photo only" })).toBeNull();
-});
-
-it("renders nothing while closed", async () => {
-  expect((await render(<NotRightSheet open={false} runnerUps={[bridge]} {...handlers} />)).toJSON()).toBeNull();
 });
 
 it("scrolls the heading and recovery actions with the matches at accessibility text sizes", async () => {

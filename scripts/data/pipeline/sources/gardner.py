@@ -2,8 +2,9 @@
 
 The founder's installation is permanent, so a work a guide lists is on view. Guides name no inventory
 numbers; a guide entry is tied to the Wikidata item of the collection whose title matches it and whose
-artist's surname it names, or whose title matches exactly when the artist is unknown. Entries or items
-that match more than once are left out.
+artist's surname it names, or whose title matches exactly when the artist is unknown. An item whose
+artist the entry names wins over one that only shares its title. Entries or items that still match more
+than once are left out.
 """
 
 import re
@@ -15,7 +16,7 @@ from pathlib import Path
 from bs4 import BeautifulSoup
 
 from ..polite_http import PoliteClient
-from ..wikidata import sparql
+from ..wikidata import is_unknown_value, sparql
 from .onview import FeedRow, write_snapshot
 
 OWNER_KEY = "wikidata:Q49135"
@@ -32,30 +33,26 @@ ITEMS_QUERY = """SELECT ?item ?itemLabel ?inv ?creatorLabel WHERE {
 
 
 def fetch(client: PoliteClient, out: Path) -> dict:
-    index = BeautifulSoup(get(client, f"{SITE}/experience/rooms"), "html.parser")
+    rooms = client.get(f"{SITE}/experience/rooms").raise_for_status()
+    index = BeautifulSoup(rooms.text, "html.parser")
     entries = []
     for path in sorted({a["href"] for a in index.select('a[href^="/experience/rooms/"]')}):
-        room = BeautifulSoup(get(client, SITE + path), "html.parser")
+        room = BeautifulSoup(client.get(SITE + path).raise_for_status().text, "html.parser")
         guide = room.find("a", href=re.compile(r"/isgm_rooms/modals/room/\d+/guide/nojs$"))
         if guide is None:
             continue
         name = room.find("h1").get_text(" ", strip=True)
-        entries += parse_guide(name, SITE + path, get(client, guide["href"]))
+        listing = client.get(guide["href"]).raise_for_status().text
+        entries += parse_guide(name, SITE + path, listing)
     items = defaultdict(lambda: {"titles": set(), "accessions": set(), "artists": set()})
     for binding in sparql(ITEMS_QUERY, user_agent=client.user_agent):
         item = items[binding["item"]["value"].rsplit("/", 1)[1]]
         item["titles"].add(binding["itemLabel"]["value"])
         if "inv" in binding:
             item["accessions"].add(binding["inv"]["value"])
-        if "creatorLabel" in binding:
+        if "creatorLabel" in binding and not is_unknown_value(binding["creatorLabel"]):
             item["artists"].add(binding["creatorLabel"]["value"])
     return write_snapshot(out, match(entries, items), minimum_on_view=100)
-
-
-def get(client: PoliteClient, url: str) -> str:
-    response = client.get(url)
-    response.raise_for_status()
-    return response.text
 
 
 def parse_guide(room: str, url: str, html: str) -> list[dict]:
@@ -100,7 +97,8 @@ def match(entries: list[dict], items: dict[str, dict]) -> list[FeedRow]:
         for entry in entries
     ]
     found = defaultdict(set)
-    claims = defaultdict(set)
+    title_claims = defaultdict(set)
+    artist_claims = defaultdict(set)
     for item, fields in items.items():
         surnames = {
             normal(artist).rsplit(" ", 1)[-1]
@@ -118,10 +116,10 @@ def match(entries: list[dict], items: dict[str, dict]) -> list[FeedRow]:
                 ok = title in titles
             if ok:
                 found[item].add(entry_id)
-                claims[entry_id].add(item)
+                (artist_claims if surnames else title_claims)[entry_id].add(item)
     by_id = {entry["id"]: entry for entry in entries}
     rows = []
-    for entry_id, claimants in sorted(claims.items()):
+    for entry_id, claimants in sorted((title_claims | artist_claims).items()):
         if len(claimants) != 1:
             continue
         item = next(iter(claimants))

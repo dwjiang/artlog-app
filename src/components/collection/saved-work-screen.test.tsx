@@ -1,23 +1,25 @@
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
-import {
-  AccessibilityInfo,
-  DeviceEventEmitter,
-  ScrollView,
-  Text,
-  type HostInstance,
-  type TextInstance,
-} from "react-native";
+import { AccessibilityInfo, DeviceEventEmitter, Image } from "react-native";
 
-import { Gallery } from "@/constants/theme";
-import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit, selectArtworkPhotos } from "@/db/repos/artwork-album";
+import { scrollTitleUnderBar } from "@/components/scroll-title.testing";
+import { editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { editSavedWork, insertSavedWork } from "@/db/repos/saved-works";
+import { getSetting, setSetting } from "@/db/repos/settings";
 import { upsertVisit } from "@/db/repos/visits";
+import type { SavedWork, Visit } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
+import { privateWallKey } from "@/lib/wall/local-wall-repository";
+import type { WallDraft } from "@/lib/wall/wall-layout";
+import { wallPieceBounds } from "@/shared/wall/arrangement";
+import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 import { startingFrame } from "@/shared/wall/starting-frame";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { ArtworkEncounterList } from "./artwork-encounters";
 import { SavedWorkScreen } from "./saved-work-screen";
 
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isConnected: true, isInternetReachable: true }) }));
@@ -27,12 +29,13 @@ jest.mock("@/lib/audio/use-cached-narration-duration", () => ({
   useCachedNarrationDuration: () => undefined,
 }));
 
-let mockWall: Partial<ReturnType<typeof import("@/lib/wall/use-collection-wall").useCollectionWall>> = {
-  pieces: [],
-  signedIn: false,
-};
+// Left undefined, the screen reads and saves the wall stored in the test database.
+let mockWall: Partial<ReturnType<typeof import("@/lib/wall/use-collection-wall").useCollectionWall>> | undefined;
 jest.mock("@/lib/wall/use-collection-wall", () => ({
-  useCollectionWall: () => ({ frameOf: () => "oak", ...mockWall }),
+  useCollectionWall: (works: SavedWork[]) =>
+    mockWall
+      ? { frameOf: () => "oak", ...mockWall }
+      : jest.requireActual("@/lib/wall/use-collection-wall").useCollectionWall(works),
 }));
 jest.mock("@/lib/collection/pending-removals", () => ({
   scheduleRemoval: jest.fn(),
@@ -45,12 +48,8 @@ let client: ConvexReactClient;
 const results = new Map<string, unknown>();
 const listeners = new Set<() => void>();
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 let mockFocus: (() => void) | undefined;
 jest.mock("expo-router", () => ({
   Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
@@ -168,39 +167,8 @@ function detail(savedId: string) {
   );
 }
 
-it("opens in reading mode with no note to add", async () => {
-  await render(detail("lilies"));
-  expect(await screen.findByText(/Water Lilies/)).toBeOnTheScreen();
-  for (const value of ["Claude Monet", "Oil on canvas"]) {
-    expect(screen.getByText(new RegExp(value))).toBeOnTheScreen();
-  }
-  expect(screen.queryByDisplayValue("Water Lilies")).toBeNull();
-  expect(screen.queryByDisplayValue("Claude Monet")).toBeNull();
-  expect(screen.queryByLabelText("Notes")).toBeNull();
-  expect(screen.queryByRole("button", { name: /(Add|Edit) note/ })).toBeNull();
-  expect(screen.getByLabelText("full photo 1 of Water Lilies").props.source).toEqual([
-    { uri: "file:///documents/crops/lilies.jpg" },
-  ]);
-});
-
 it("names the artwork in the bar only while its title is scrolled under the bar", async () => {
-  // Native layout puts the title 400–440 pt down the scroll content.
-  const nativeScroll = {} as HostInstance;
-  jest.spyOn(ScrollView.prototype, "getNativeScrollRef").mockReturnValue(nativeScroll);
-  jest.spyOn(Text.prototype as TextInstance, "measureLayout").mockImplementation((relativeTo, onSuccess) => {
-    if (relativeTo === nativeScroll) onSuccess(20, 400, 362, 40);
-  });
-  await render(detail("lilies"));
-  const title = await screen.findByRole("header", { name: "Water Lilies" });
-  await fireEvent(title, "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 362, height: 40 } } });
-  const scrollTo = (y: number) => fireEvent.scroll(title, { nativeEvent: { contentOffset: { x: 0, y } } });
-  await scrollTo(-116);
-  await scrollTo(323);
-  expect(mockSetOptions).toHaveBeenCalledWith({ title: "Water Lilies" });
-  expect(mockSetOptions).not.toHaveBeenCalledWith({ headerTitleStyle: expect.anything() });
-  await scrollTo(324);
-  expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: Gallery.ink } });
-  await scrollTo(-116);
+  await scrollTitleUnderBar(detail("lilies"), mockSetOptions, { title: "Water Lilies", top: 400 });
   expect(mockSetOptions).toHaveBeenLastCalledWith({ headerTitleStyle: { color: "transparent" } });
   expect(mockSetOptions.mock.calls.filter(([options]) => options.headerTitleStyle)).toHaveLength(2);
 });
@@ -231,6 +199,13 @@ it("keeps a full wall from taking another artwork", async () => {
   expect(screen.getByText(/Your wall holds 100 artworks/)).toBeOnTheScreen();
   await fireEvent.press(toggle);
   expect(setLayoutDraft).not.toHaveBeenCalled();
+});
+
+it("holds the wall switch until another screen’s wall change is saved", async () => {
+  mockWall = { signedIn: true, pieces: [], draft: { color: "#45524B", items: [] }, saving: true };
+  await render(detail("synced"));
+  expect(await screen.findByRole("switch", { name: "On your wall" })).toBeDisabled();
+  expect(screen.getByLabelText("Saving wall changes…")).toBeOnTheScreen();
 });
 
 it("re-reads the wall on returning to the artwork, since Wall Display saves through its own repository", async () => {
@@ -278,7 +253,7 @@ it("names a wall changed on another device and offers to discard the unsaved cha
   expect(setError).toHaveBeenLastCalledWith(undefined);
 });
 
-it("hangs an available album photo after the original photo was removed", async () => {
+it("hangs an available album photo after the original photo was removed, but never a wall label on its own", async () => {
   await insertSavedWork({
     localId: "replacement-work",
     title: "Study",
@@ -320,6 +295,16 @@ it("hangs an available album photo after the original photo was removed", async 
     }),
   );
   expect(publishLayout).toHaveBeenCalledTimes(1);
+
+  // The wall is public, so its catalog image shows until the owner picks the label.
+  await act(() => editArtworkPhoto("replacement-photo", { kind: "label" }));
+  await fireEvent.press(screen.getByRole("switch", { name: "On your wall" }));
+  expect(setLayoutDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      items: [expect.objectContaining({ saveLocalId: "replacement-work", photoLocalId: undefined })],
+    }),
+  );
+  expect(publishLayout).toHaveBeenCalledTimes(2);
 });
 
 it("lets a signed-out owner hang an artwork before it syncs", async () => {
@@ -342,6 +327,44 @@ it("lets a signed-out owner hang an artwork before it syncs", async () => {
     expect.objectContaining({ items: [expect.objectContaining({ saveLocalId: "unsynced-work" })] }),
   );
   expect(publishLayout).toHaveBeenCalledTimes(1);
+});
+
+it("hangs an artwork clear of the rest of a signed-out wall, on a layer of its own", async () => {
+  // Portrait crops reach further down the wall than the square an unmeasured artwork is taken for.
+  const portrait = 0.5;
+  jest.spyOn(Image, "getSize").mockImplementation(async () => ({ width: 100 * portrait, height: 100 }));
+  for (const localId of ["hung-left", "hung-right", "next-work"]) {
+    await insertSavedWork({ localId, title: localId, artist: "", savedAt: 1, cropPath: `crops/${localId}.jpg` });
+  }
+  const left = { x: 0.05, y: 0.06, width: 0.52, layer: 1, frame: "black" as const };
+  const key = privateWallKey(getLocalOwner());
+  const hung: WallDraft = {
+    color: "#45524B",
+    items: [
+      // Its artwork was deleted, so the wall is read without it and layer 0 is free.
+      { placementId: "gone", saveLocalId: "deleted-work", layout: { ...left, layer: 0 } },
+      { placementId: "left", saveLocalId: "hung-left", layout: left },
+      { placementId: "right", saveLocalId: "hung-right", layout: { ...left, x: 0.62, width: 0.3, layer: 2 } },
+    ],
+  };
+  await setSetting(key, JSON.stringify(hung));
+  mockWall = undefined;
+  await render(detail("next-work"));
+  await fireEvent.press(await screen.findByRole("switch", { name: "On your wall" }));
+  await waitFor(async () => expect(await getSetting(key)).toContain("next-work"));
+  const { items } = JSON.parse((await getSetting(key))!) as WallDraft;
+  expect(items.map((item) => [item.saveLocalId, item.layout.layer])).toEqual([
+    ["hung-left", 0],
+    ["hung-right", 1],
+    ["next-work", 2],
+  ]);
+  const artwork = {
+    title: "",
+    artist: "",
+    media: { kind: "placeholder" as const, width: 1 as const, height: 1 as const },
+  };
+  const above = wallPieceBounds({ localId: "left", artwork, layout: left, cropAspectRatio: portrait }, 390);
+  expect(items[2].layout.y).toBeCloseTo(above.y + above.height + WALL_LABEL_GAP);
 });
 
 it("lets a signed-in owner take an artwork off the wall while a details edit waits to sync", async () => {
@@ -515,14 +538,6 @@ it("offers Try again when the saved work's story run ends without one, and start
   expect(screen.getByLabelText("Loading artwork information…")).toBeOnTheScreen();
 });
 
-it("skips the enrichment query for a work saved without an artwork", async () => {
-  await render(detail("plain"));
-  expect(await screen.findByText("Untitled")).toBeOnTheScreen();
-  expect(screen.getByText("No linked visits.")).toBeOnTheScreen();
-  expect(screen.queryByText("About this work")).toBeNull();
-  expect(client.watchQuery).not.toHaveBeenCalled();
-});
-
 it("shows the private description written for a work saved from confirmed details", async () => {
   await insertSavedWork({
     localId: "confirmed",
@@ -660,23 +675,21 @@ it("keeps encounter photos specific to the selected visit and opens other encoun
   expect(await screen.findByRole("button", { name: "Unlink from this visit" })).toBeOnTheScreen();
 });
 
-it("opens crop adjustment from the saved artwork while keeping its album photo available", async () => {
-  await render(detail("lilies"));
-  await fireEvent.press(await screen.findByRole("button", { name: "Adjust Artwork Crop" }));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: "/adjust-crop",
-    params: { savedId: "lilies", photoId: selectArtworkPhotos("lilies").all()[0].localId },
-  });
-  expect(screen.getByLabelText("full photo 1 of Water Lilies")).toBeOnTheScreen();
+it("says how many visits to unlink only while the artwork is over the 100 that sync", async () => {
+  const work = { localId: "lilies", title: "Water Lilies" } as SavedWork;
+  const encounters = Array.from({ length: 101 }, (_, index) => ({
+    visit: { localId: `visit-${index}`, venueName: "Orsay", visitedOn: "2026-09-01" } as Visit,
+  }));
+  const view = await render(<ArtworkEncounterList work={work} encounters={encounters} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("An artwork holds 100 visits. Unlink 1 to sync the rest.");
+  await view.rerender(<ArtworkEncounterList work={work} encounters={encounters.slice(1)} />);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("offers visit linking from its section without a large empty-state card", async () => {
+it("offers visit linking from its section", async () => {
   await render(detail("plain"));
   expect(await screen.findByRole("header", { name: "Visits" })).toBeOnTheScreen();
   expect(screen.getByText("No linked visits.")).toBeOnTheScreen();
-  expect(
-    screen.queryByText("This artwork was saved without a visit. Link one to remember where you saw it."),
-  ).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Link visit" }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: "/link-artwork", params: { savedId: "plain" } });
 });

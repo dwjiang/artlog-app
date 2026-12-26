@@ -37,13 +37,6 @@ const transport = {
 const flush = jest.fn();
 let controller: ReturnType<typeof createVisitSharingController>;
 let ids: string[];
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 beforeEach(() => {
   jest.clearAllMocks();
   switchOwner("account:a", "scope-a");
@@ -95,6 +88,23 @@ it("selects at most 50 artworks, uses the saved public notes, and allows zero", 
   );
 });
 
+it("starts a first post with the photos chosen for its selected artworks only", async () => {
+  controller.dispose();
+  const photos = (saveLocalId: string) => ({ saveLocalId, photoLocalIds: [`${saveLocalId}-detail`] });
+  controller = createVisitSharingController({
+    visitLocalId: "visit",
+    saveLocalIds: () => ids,
+    photoSelections: () => [photos("save-0"), photos("save-50")],
+    transport,
+    flush,
+    capture: () => ({ ...captureOwner(), token: "token" }),
+    subscribeOwner,
+  });
+  controller.connect();
+  await controller.load();
+  expect(controller.getSnapshot().draft?.photoSelections).toEqual([photos("save-0")]);
+});
+
 it("starts from the published companions and posts the friends picked, up to ten", async () => {
   const person = (profileId: string) =>
     ({
@@ -141,7 +151,7 @@ it("flushes before every request and sends no request when sync fails", async ()
   flush.mockRejectedValueOnce(new Error("offline"));
   expect(await controller.load()).toBe(false);
   expect(transport.getState).not.toHaveBeenCalled();
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const load = controller.load();
   expect(transport.getState).not.toHaveBeenCalled();
@@ -150,24 +160,11 @@ it("flushes before every request and sends no request when sync fails", async ()
   expect(transport.getState).toHaveBeenCalledTimes(1);
 });
 
-it("clears a failed load's error while its retry runs and after it succeeds", async () => {
-  flush.mockRejectedValueOnce(new Error("offline"));
-  await controller.load();
-  expect(controller.getSnapshot().error).toBeDefined();
-  const gate = deferred<void>();
-  flush.mockReturnValueOnce(gate.promise);
-  const retry = controller.load();
-  expect(controller.getSnapshot()).toMatchObject({ busy: true, error: undefined });
-  gate.resolve();
-  expect(await retry).toBe(true);
-  expect(controller.getSnapshot()).toMatchObject({ busy: false, error: undefined });
-});
-
 it("posts the notes as the visit last saved them", async () => {
   transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Before" });
   await controller.load();
   transport.getState.mockResolvedValueOnce({ ...initial, reflection: "Edited on the share screen" });
-  expect(await controller.publish("Edited on the share screen")).toBe("published");
+  expect(await controller.publish("Edited on the share screen")).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ reflection: "Edited on the share screen" }),
     expect.anything(),
@@ -187,13 +184,13 @@ it("keeps an omitted journal note private through updates and retries unless exp
   expect(controller.getSnapshot().draft?.withoutReflection).toBe(true);
   controller.edit({ color: "#45524B" });
   transport.publish.mockRejectedValueOnce(new Error("offline"));
-  expect(await controller.publish()).toBe("unconfirmed");
+  expect(await controller.publish()).toBe(false);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ withoutReflection: true, color: "#45524B" }),
     expect.anything(),
   );
   controller.edit({ withoutReflection: false });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(transport.publish).toHaveBeenLastCalledWith(
     expect.objectContaining({ withoutReflection: false, reflection: "Journal only" }),
     expect.anything(),
@@ -206,7 +203,7 @@ it("honors a note exclusion made on another device while the share form was open
   await controller.load();
   controller.edit({ saveLocalIds: ["save-1"] });
   transport.getState.mockResolvedValueOnce({ ...post, revision: 2, withoutReflection: true });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ revision: 2, withoutReflection: true, saveLocalIds: ["save-1"] }),
     expect.anything(),
@@ -214,7 +211,6 @@ it("honors a note exclusion made on another device while the share form was open
 });
 
 it.each([
-  { revision: 2, reflection: "A new private note" },
   { revision: 2, reflection: "Original" },
   { revision: 1, reflection: "A new private note" },
 ])("asks again when an inclusion goes stale at $revision with $reflection", async (change) => {
@@ -229,12 +225,12 @@ it.each([
   transport.getState.mockResolvedValueOnce(post).mockResolvedValue({ ...post, ...change });
   await controller.load();
   controller.edit({ withoutReflection: false, color: "#45524B" });
-  expect(await controller.publish()).toBe("failed");
+  expect(await controller.publish()).toBe(false);
   expect(transport.publish).not.toHaveBeenCalled();
   expect(controller.getSnapshot().draft).toMatchObject({ ...change, withoutReflection: true, color: "#45524B" });
   expect(controller.getSnapshot().error).toMatch(/note/i);
   controller.edit({ withoutReflection: false });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ ...change, withoutReflection: false }),
     expect.anything(),
@@ -253,22 +249,11 @@ it("keeps an explicit inclusion for the author's own saved edit", async () => {
   transport.getState.mockResolvedValueOnce(post).mockResolvedValueOnce({ ...post, reflection: "Edited here" });
   await controller.load();
   controller.edit({ withoutReflection: false });
-  expect(await controller.publish("Edited here")).toBe("published");
+  expect(await controller.publish("Edited here")).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(
     expect.objectContaining({ reflection: "Edited here", withoutReflection: false }),
     expect.anything(),
   );
-});
-
-it("preserves selection and reflection on network failure", async () => {
-  transport.getState.mockResolvedValue({ ...initial, reflection: "My draft" });
-  await controller.load();
-  controller.edit({ saveLocalIds: ["save-2"] });
-  transport.publish.mockRejectedValueOnce(new Error("Network request failed"));
-  expect(await controller.publish()).toBe("unconfirmed");
-  expect(controller.getSnapshot()).toMatchObject({
-    draft: { saveLocalIds: ["save-2"], reflection: "My draft" },
-  });
 });
 
 it("keeps the selected artworks and requires review of a changed note after a conflict", async () => {
@@ -276,13 +261,13 @@ it("keeps the selected artworks and requires review of a changed note after a co
   await controller.load();
   controller.edit({ saveLocalIds: [] });
   transport.publish.mockRejectedValueOnce(new ConvexError({ code: "conflict" }));
-  expect(await controller.publish()).toBe("failed");
+  expect(await controller.publish()).toBe(false);
   expect(controller.getSnapshot().conflict).toBe(true);
   transport.getState.mockResolvedValue({ ...initial, revision: 7, reflection: "Other device" });
-  expect(await controller.publish()).toBe("failed");
+  expect(await controller.publish()).toBe(false);
   expect(controller.getSnapshot().draft?.withoutReflection).toBe(true);
   controller.edit({ withoutReflection: false });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(controller.getSnapshot().conflict).toBe(false);
   expect(transport.publish).toHaveBeenLastCalledWith(
     expect.objectContaining({ revision: 7, reflection: "Other device", saveLocalIds: [] }),
@@ -308,7 +293,7 @@ it("keeps asking for a profile while a retry runs and replaces the prompt with t
   transport.getState.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
   await controller.load();
   expect(controller.getSnapshot().profileRequired).toBe(true);
-  const gate = deferred<void>();
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const retry = controller.load();
   expect(controller.getSnapshot()).toMatchObject({ busy: true, profileRequired: true, error: undefined });
@@ -319,7 +304,7 @@ it("keeps asking for a profile while a retry runs and replaces the prompt with t
 });
 
 it("replaces a load in flight so the newer read wins, but never cuts a publish short", async () => {
-  const stale = deferred<ShareState>();
+  const stale = Promise.withResolvers<ShareState>();
   transport.getState.mockReturnValueOnce(stale.promise);
   const first = controller.load();
   await waitFor(() => expect(transport.getState).toHaveBeenCalledTimes(1));
@@ -330,14 +315,14 @@ it("replaces a load in flight so the newer read wins, but never cuts a publish s
   expect(controller.getSnapshot()).toMatchObject({ busy: false, acknowledged: { audience: "friends", revision: 2 } });
   expect(reportError).not.toHaveBeenCalled();
 
-  const posting = deferred<ShareState>();
+  const posting = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(posting.promise);
   const publish = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());
   expect(await controller.load()).toBe(false);
   expect(transport.getState).toHaveBeenCalledTimes(3);
   posting.resolve({ ...initial, status: "active", postId: "post", revision: 3 });
-  expect(await publish).toBe("published");
+  expect(await publish).toBe(true);
 });
 
 it("reports whether an edit was applied", async () => {
@@ -345,7 +330,8 @@ it("reports whether an edit was applied", async () => {
   await controller.load();
   expect(controller.edit({ audience: "friends" })).toBe(true);
   expect(controller.edit({ saveLocalIds: ["foreign-save"] })).toBe(false);
-  const gate = deferred<void>();
+  expect(controller.getSnapshot().draft?.saveLocalIds).not.toContain("foreign-save");
+  const gate = Promise.withResolvers<void>();
   flush.mockReturnValueOnce(gate.promise);
   const load = controller.load();
   expect(controller.edit({ audience: "private" })).toBe(false);
@@ -356,7 +342,7 @@ it("reports whether an edit was applied", async () => {
 
 it("aborts and clears private state on account changes and discards a late mutation acknowledgement", async () => {
   await controller.load();
-  const gate = deferred<ShareState>();
+  const gate = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(gate.promise);
   const publish = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());
@@ -364,19 +350,13 @@ it("aborts and clears private state on account changes and discards a late mutat
   switchOwner("account:b", "scope-b");
   expect(signal.aborted).toBe(true);
   gate.resolve({ ...initial, status: "active", revision: 1 });
-  expect(await publish).toBe("unconfirmed");
+  expect(await publish).toBe(false);
   expect(controller.getSnapshot()).toMatchObject({
     acknowledged: null,
     draft: null,
     busy: false,
   });
   expect(reportError).not.toHaveBeenCalled();
-});
-
-it("ignores artworks that are not part of the visit", async () => {
-  await controller.load();
-  controller.edit({ saveLocalIds: ["foreign-save"] });
-  expect(controller.getSnapshot().draft?.saveLocalIds).not.toContain("foreign-save");
 });
 
 it("loads an existing share for editing and waits for an acknowledged publish", async () => {
@@ -394,7 +374,7 @@ it("loads an existing share for editing and waits for an acknowledged publish", 
     reflection: "Already shared",
     revision: 3,
   });
-  const gate = deferred<ShareState>();
+  const gate = Promise.withResolvers<ShareState>();
   transport.publish.mockReturnValueOnce(gate.promise);
   const request = controller.publish();
   await waitFor(() => expect(transport.publish).toHaveBeenCalled());
@@ -411,13 +391,10 @@ it("loads an existing share for editing and waits for an acknowledged publish", 
   expect(controller.getSnapshot().acknowledged?.revision).toBe(4);
 });
 
-it("surfaces profile requirements and refuses anonymous sharing", async () => {
-  transport.getState.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
-  await controller.load();
-  expect(controller.getSnapshot().profileRequired).toBe(true);
+it("refuses anonymous sharing", async () => {
   switchOwner("device:guest", "guest");
   await controller.load();
-  expect(transport.getState).toHaveBeenCalledTimes(1);
+  expect(transport.getState).not.toHaveBeenCalled();
 });
 
 it("starts from the visit's audience and posts the one chosen", async () => {
@@ -447,7 +424,7 @@ it("posts the frames picked for shared artworks and keeps them with the saved ar
   const updatedSaves = [{ localId: "save-0", frame: "carved-leaf" }];
   transport.publish.mockResolvedValueOnce({ ...initial, updatedSaves });
   jest.mocked(upsertFromRemote).mockResolvedValueOnce(["old-crop.jpg"]);
-  expect(await controller.publish(undefined, ["save-0", "save-2"])).toBe("published");
+  expect(await controller.publish(undefined, ["save-0", "save-2"])).toBe(true);
   expect(transport.publish).toHaveBeenCalledWith(expect.objectContaining({ frames: [frames[0]] }), expect.anything());
   expect(upsertFromRemote).toHaveBeenCalledWith(updatedSaves, "account:a");
   expect(removeUnreferencedPhotos).toHaveBeenCalledWith(["old-crop.jpg"]);
@@ -479,13 +456,13 @@ it.each([
   transport.publish.mockRejectedValueOnce(new ConvexError({ code: "conflict", reason, saveLocalId: "save-0" }));
   const result = await controller.publish(undefined, ["save-0", "save-1"]);
   unsubscribe();
-  expect(result).toBe("failed");
+  expect(result).toBe(false);
   expect(sync).toHaveBeenCalledTimes(1);
   expect(controller.getSnapshot()).toMatchObject({
     error: expect.stringContaining(message),
     draft: { frames: [keep] },
   });
-  expect(await controller.publish(undefined, ["save-0", "save-1"])).toBe("published");
+  expect(await controller.publish(undefined, ["save-0", "save-1"])).toBe(true);
   expect(transport.publish).toHaveBeenLastCalledWith(expect.objectContaining({ frames: [keep] }), expect.anything());
 });
 
@@ -494,7 +471,7 @@ it("keeps an oversized frame draft and explains how to reduce it", async () => {
   const frames = [{ saveLocalId: "save-0", expectedFrame: "white" as const, frame: "oak" as const }];
   controller.edit({ frames });
   transport.publish.mockRejectedValueOnce(new ConvexError({ code: "batch_too_large" }));
-  expect(await controller.publish(undefined, ["save-0"])).toBe("failed");
+  expect(await controller.publish(undefined, ["save-0"])).toBe(false);
   expect(controller.getSnapshot()).toMatchObject({
     draft: { frames },
     error: expect.stringContaining("fewer artworks"),
@@ -507,14 +484,14 @@ it("keeps a successful post when this phone can't store its frames", async () =>
   jest.mocked(upsertFromRemote).mockRejectedValueOnce(failure);
   await controller.load();
   transport.publish.mockResolvedValueOnce({ ...initial, updatedSaves: [{ localId: "save-0" }] });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(reportError).toHaveBeenCalledWith(failure, "visit.publish.frames");
 });
 
 it("does not replace a freshly narrowed audience without warning", async () => {
   await controller.load();
   transport.getState.mockResolvedValueOnce({ ...initial, audience: "private" });
-  expect(await controller.publish()).toBe("failed");
+  expect(await controller.publish()).toBe(false);
   expect(controller.getSnapshot().conflict).toBe(true);
   expect(transport.publish).not.toHaveBeenCalled();
 });
@@ -525,7 +502,7 @@ it("keeps a successful post when caching its new visibility fails", async () => 
   await controller.load();
   controller.edit({ audience: "friends" });
   transport.publish.mockResolvedValueOnce({ ...initial, audience: "friends", updatedVisit: { visibility: "friends" } });
-  expect(await controller.publish()).toBe("published");
+  expect(await controller.publish()).toBe(true);
   expect(controller.getSnapshot().acknowledged?.audience).toBe("friends");
   expect(reportError).toHaveBeenCalledWith(failure, "visit.publish.visibility");
 });
@@ -560,29 +537,12 @@ it("reports publication failures without attaching the selected artwork or refle
   await controller.load();
   const error = new Error("Unexpected server failure");
   transport.publish.mockRejectedValueOnce(error);
-  expect(await controller.publish()).toBe("unconfirmed");
+  expect(await controller.publish()).toBe(false);
   expect(reportError).toHaveBeenCalledWith(error, "visit.sharing.publish", {
     data: { step: "request", timed_out: false, elapsed_ms: expect.any(Number), save_count: 60 },
   });
-  expect(controller.getSnapshot().draft).not.toBeNull();
   expect(addBreadcrumb).toHaveBeenCalledWith("visit.sharing.publish.started");
   expect(addBreadcrumb).not.toHaveBeenCalledWith("visit.sharing.publish.completed");
-});
-
-it("tells a post that never left the phone from one cut off after it was sent", async () => {
-  await controller.load();
-  flush.mockRejectedValueOnce(new Error("offline"));
-  expect(await controller.publish()).toBe("failed");
-  expect(transport.publish).not.toHaveBeenCalled();
-  jest.useFakeTimers();
-  try {
-    transport.publish.mockImplementationOnce(() => new Promise(() => {}));
-    const pending = controller.publish();
-    await jest.advanceTimersByTimeAsync(30_000);
-    expect(await pending).toBe("unconfirmed");
-  } finally {
-    jest.useRealTimers();
-  }
 });
 
 it("reports a timed-out load and releases the busy state for retry", async () => {

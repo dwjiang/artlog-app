@@ -1,4 +1,4 @@
-import { optionalNativeModule } from "../../optional-native-module";
+import { requireOptionalNativeModule } from "expo";
 
 export type LookAround = {
   /**
@@ -16,15 +16,26 @@ const EXPECTED_CODES = new Set([
   "ERR_LOOK_AROUND_NO_SCENE",
 ]);
 
+function errorCode(cause: unknown): unknown {
+  return (cause as { code?: unknown } | undefined)?.code;
+}
+
 /** Throttling, a lost connection or a place without imagery: conditions a phone meets routinely, not failures. */
 export function isExpectedLookAroundError(cause: unknown): boolean {
-  const code = (cause as { code?: unknown } | undefined)?.code;
+  const code = errorCode(cause);
   return typeof code === "string" && EXPECTED_CODES.has(code);
 }
 
-const lookUp = optionalNativeModule<LookAround>("LookAround");
+/** The phone has no room for the still, so further requests fail too until space is freed. */
+export function isLookAroundStorageError(cause: unknown): boolean {
+  return errorCode(cause) === "ERR_LOOK_AROUND_STORAGE_FULL";
+}
+
+// Keeps absence too: every museum row asks on render, and Jest's lookup of a missing module is slow.
+let native: LookAround | null | undefined;
 
 /** Undefined in builds without the native module, such as a dev client older than it. */
 export function getLookAround(): LookAround | undefined {
-  return lookUp() ?? undefined;
+  if (native === undefined) native = requireOptionalNativeModule<LookAround>("LookAround");
+  return native ?? undefined;
 }

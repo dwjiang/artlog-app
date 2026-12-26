@@ -2,20 +2,20 @@ import { Directory, File, Paths } from "expo-file-system";
 
 import { deleteAllLocalData } from "@/db/repos/local-data";
 import { forgetDeviceIdentity } from "@/lib/device-identity";
+import { cropCacheDirectory } from "@/lib/files/camera-temp";
 import { PHOTO_FOLDERS } from "@/lib/files/photo-folders";
 import { clearImageCaches } from "@/lib/image-cache";
 import { startNewInstallation } from "@/lib/installation-storage";
+import { createListeners } from "@/lib/listeners";
 
 import { initializeOwner } from "./owner-store";
 
-const listeners = new Set<(error: unknown) => void>();
+/** Museum packages that earlier builds downloaded. */
+const MUSEUM_PACKAGES_FOLDER = "museum-downloads";
 
-export function onEraseFailure(listener: (error: unknown) => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const listeners = createListeners<[error: unknown]>();
+
+export const onEraseFailure = listeners.subscribe;
 
 // A rolled-back SQLite transaction also restores the previous journal owner's setting.
 function pendingEraseFile() {
@@ -26,7 +26,7 @@ export function hasPendingErase(): boolean {
   return pendingEraseFile().exists;
 }
 
-/** Leaves this iPhone as a fresh install would: no journal, photos, preferences or device identity. */
+/** Leaves this iPhone as a fresh install would: no journal, photos, museum packages, preferences or device identity. */
 export async function eraseLocalData(): Promise<void> {
   // Retire the old installation before wiping its journal. A failure in one store must not spare the others.
   const failures: unknown[] = [];
@@ -45,9 +45,11 @@ export async function eraseLocalData(): Promise<void> {
   const beforeRotation = failures.length;
   await erase(() => initializeOwner(startNewInstallation()));
   await erase(deleteAllLocalData);
-  for (const folder of Object.values(PHOTO_FOLDERS)) {
+  const folders = [...Object.values(PHOTO_FOLDERS), MUSEUM_PACKAGES_FOLDER].map(
+    (folder) => new Directory(Paths.document, folder),
+  );
+  for (const directory of [...folders, cropCacheDirectory()]) {
     await erase(() => {
-      const directory = new Directory(Paths.document, folder);
       if (directory.exists) directory.delete();
     });
   }
@@ -60,8 +62,6 @@ export async function eraseLocalData(): Promise<void> {
   }
   if (failures.length === 0) return;
   const error = failures.length === 1 ? failures[0] : new AggregateError(failures, "Could not erase all local data");
-  if (failures.length > beforeRotation) {
-    for (const listener of listeners) listener(error);
-  }
+  if (failures.length > beforeRotation) listeners.emit(error);
   throw error;
 }

@@ -1,26 +1,27 @@
+import { expandPluralYear } from "../../shared/catalog/dates";
 import type { Lifespan } from "./wikidata";
 
 export type YearRange = { start: number; end: number };
 
 const CENTURY = /\b(\d{1,2})(?:st|nd|rd|th)\s+century\b/;
-const YEARS = /(?<![\d.])(\d{4})(?![\d.])(?:\s*[–—/-]\s*(\d{2}|\d{4})(?![\d.]))?/g;
+const YEARS = /(?<![\d.])(\d{4})(?![\d.])(['’]?s\b)?(?:\s*[–—/-]\s*(\d{2}|\d{4})(?![\d.])(['’]?s\b)?)?/g;
 
 export function parseYearRange(value: string): YearRange | null {
   const text = value.normalize("NFKC").toLowerCase();
-  const spans: YearRange[] = [];
-  for (const match of text.matchAll(YEARS)) {
-    const start = Number(match[1]);
+  const years: number[] = [];
+  const plurals: number[] = [];
+  for (const [, first, plural, last, lastPlural] of text.matchAll(YEARS)) {
+    const start = Number(first);
     if (start < 1000 || start > 2099) continue;
-    let end = match[2] === undefined ? start : Number(match[2]);
-    if (match[2]?.length === 2) end = Math.floor(start / 100) * 100 + end;
+    let end = last === undefined ? start : Number(last);
+    if (last?.length === 2) end = Math.floor(start / 100) * 100 + end;
     if (end < start) end += 100;
-    spans.push({ start, end });
+    years.push(start, end);
+    if (last === undefined ? plural : lastPlural) plurals.push(end);
   }
-  if (spans.length > 0) {
-    return {
-      start: Math.min(...spans.map((span) => span.start)),
-      end: Math.max(...spans.map((span) => span.end)),
-    };
+  if (years.length > 0) {
+    years.push(...plurals.map((year) => expandPluralYear(year, years)));
+    return { start: Math.min(...years), end: Math.max(...years) };
   }
   const century = CENTURY.exec(text);
   if (century) {

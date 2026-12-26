@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
 
 import { isArtworkInVisit } from "@/db/repos/artwork-album";
 import type { CaptureCompletion } from "@/lib/capture/completion";
@@ -8,6 +9,7 @@ import { useMakeVisit } from "@/lib/journal/visitless-saves";
 import { contributionErrorMessage, contributionMessage, type ContributeInput } from "@/lib/label/contribute";
 import { shareSavedLabel, type ContributionAttempt } from "@/lib/label/share-saved-label";
 import { reportError, addBreadcrumb } from "@/lib/observability";
+import { sqliteOpenFailureStorage } from "@/lib/sqlite-open-failure-storage";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
@@ -39,13 +41,13 @@ export function useSaveResult() {
     setState(next);
   };
   const completion = state.status === "saved" ? state.completion : undefined;
-  const retry = useRef<{ input: ContributeInput; savedLocalId: string } | undefined>(undefined);
   const sharingNow = useRef(false);
 
   useEffect(() => {
     if (!completion) return;
-    router.dismissAll();
-    router.navigate("/(tabs)/(scan)/scan");
+    // One action, because unsaved edits on a covered screen can refuse it: a `dismissAll` they refuse would leave the
+    // `navigate` after it to open a second set of tabs.
+    router.dismissTo("/(tabs)/(scan)/scan");
   }, [completion, router]);
 
   function confirmSave({ savedId, capture, visitOutcome, previewPath }: CaptureCompletion) {
@@ -67,7 +69,11 @@ export function useSaveResult() {
   }
 
   // The shared index answers after the save has returned to the camera, so its outcome replaces the save's toast there.
-  async function trackContribution(attempt: Promise<ContributionAttempt>) {
+  async function trackContribution(
+    attempt: Promise<ContributionAttempt>,
+    input: ContributeInput,
+    savedLocalId: string,
+  ) {
     sharingNow.current = true;
     let error: string | undefined;
     try {
@@ -81,17 +87,13 @@ export function useSaveResult() {
     } finally {
       sharingNow.current = false;
     }
-    if (error) {
-      showErrorToast(`${error}. Your artwork is saved to your collection.`, () => void retrySharing(), { quiet: true });
-    }
+    if (!error) return;
+    const retry = () => {
+      if (!sharingNow.current) void trackContribution(shareSavedLabel(input, savedLocalId), input, savedLocalId);
+    };
+    showErrorToast(`${error}. Your artwork is saved to your collection.`, retry, { quiet: true });
   }
 
-  async function retrySharing() {
-    if (!retry.current || sharingNow.current) return;
-    await trackContribution(shareSavedLabel(retry.current.input, retry.current.savedLocalId));
-  }
-
-  // A card saves once: a running or completed save turns further saves away.
   const save = async ({ capture, ...input }: SaveInput): Promise<void> => {
     if (status.current !== "editing") return;
     if (!capture) {
@@ -103,7 +105,9 @@ export function useSaveResult() {
     try {
       saved = await withEndVisitPrompt((withoutVisit) => saveResult({ ...input, capture }, { withoutVisit }));
     } catch (cause) {
-      reportError(cause, "result.save");
+      const freeStorage = saveFailureStorage(cause);
+      if (freeStorage) reportError(cause, "result.save", { data: { freeStorage } });
+      else reportError(cause, "result.save");
       console.warn("Could not save the work", cause);
       moveTo({ status: "editing", error: saveErrorMessage(cause) });
       return;
@@ -117,8 +121,7 @@ export function useSaveResult() {
     moveTo({ status: "saved", savedId: localId, completion });
     confirmSave(completion);
     if (contribution && input.contribution) {
-      retry.current = { input: input.contribution, savedLocalId: localId };
-      void trackContribution(contribution);
+      void trackContribution(contribution, input.contribution, localId);
     }
     playSuccessHaptic();
   };
@@ -126,8 +129,15 @@ export function useSaveResult() {
   return {
     saving: state.status === "saving",
     savedId: state.status === "saved" ? state.savedId : undefined,
-    completion,
     error: state.status === "editing" ? state.error : undefined,
     save,
   };
+}
+
+function saveFailureStorage(error: unknown): string | undefined {
+  try {
+    if (Platform.OS === "ios") return sqliteOpenFailureStorage(error);
+  } catch {
+    // A diagnostic must not interfere with reporting the original save failure.
+  }
 }

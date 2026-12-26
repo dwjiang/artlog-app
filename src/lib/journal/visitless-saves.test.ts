@@ -12,7 +12,7 @@ import { calendarDate } from "@/shared/journal/limits";
 
 import { addToMuseumVisit, sharedMuseum, useMakeVisit, visitlessToday } from "./visitless-saves";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();
@@ -43,6 +43,28 @@ it("keeps today’s saves that no visit holds and that were not set aside, in th
   ).toEqual(["today"]);
   // 4:00 UTC is still the 7th in London.
   expect(visitlessToday(works, [], [], noon, "Europe/London")).toHaveLength(4);
+});
+
+it("keeps the whole 25-hour day when the clocks change", () => {
+  const timeZone = "America/New_York";
+  const midnight = Date.parse("2026-11-01T04:00:00Z");
+  const last = Date.parse("2026-11-02T05:00:00Z") - 1;
+  const works = [save("day-before", midnight - 1), save("first", midnight), save("last", last), save("next", last + 1)];
+  for (const now of [midnight, last]) {
+    expect(visitlessToday(works, [], [], now, timeZone).map((work) => work.localId)).toEqual(["first", "last"]);
+  }
+});
+
+it("reads dates only for saves from around today, however many there are", () => {
+  const works = Array.from({ length: 1000 }, (_, index) => save(`save-${index}`, noon - index * 6 * HOUR));
+  const formatted = jest.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+  expect(visitlessToday(works, [], [], noon, "America/Chicago").map((work) => work.localId)).toEqual([
+    "save-0",
+    "save-1",
+    "save-2",
+  ]);
+  expect(formatted.mock.calls.length).toBeLessThan(20);
+  formatted.mockRestore();
 });
 
 it("names the museum only when every save agrees on one", () => {
@@ -132,8 +154,8 @@ describe("filing saved artworks into visits", () => {
     ]);
   });
 
-  it.each([museum, null])("stops if ownership changes while artworks are loading (museum %s)", async (venueId) => {
-    await savedWorksRepo.insertSavedWork({ ...save("loading", second, venueId), title: "Loading", artist: "Artist" });
+  it("stops if ownership changes while artworks are loading", async () => {
+    await savedWorksRepo.insertSavedWork({ ...save("loading", second, null), title: "Loading", artist: "Artist" });
     const read = savedWorksRepo.getSavedWork;
     jest.spyOn(savedWorksRepo, "getSavedWork").mockImplementationOnce(async (...args) => {
       const work = await read(...args);

@@ -5,24 +5,26 @@ import { artworkPhotos, savedWorks, visits } from "@/db/schema";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import {
+  acknowledgeAlbum,
   albumMediaPending,
   albumPhotoTransfers,
   applyAlbum,
   publishablePhotoSelections,
   publishableWallItems,
   saveArtworkSession,
-  addArtworkPhoto,
   editArtworkPhoto,
   linkArtworkVisit,
   linkArtworkVisits,
   linkArtworksVisit,
   pendingAlbum,
+  selectAllArtworkPhotos,
   selectArtworkEncounters,
   selectArtworkPhotos,
   selectVisitArtworkPhotos,
   unlinkArtworkVisit,
 } from "./artwork-album";
-import { createJournalRepository } from "./journal";
+import { addArtworkPhoto } from "./artwork-album.testing";
+import { listMissingAlbumPhotos } from "./missing-pictures";
 import {
   insertSavedWork,
   replaceSavedCrop,
@@ -30,27 +32,13 @@ import {
   selectSavedWork,
   updatePhotoTransfer,
 } from "./saved-works";
-import { discardVisit, upsertVisit } from "./visits";
+import { discardVisit, getVisit, upsertVisit } from "./visits";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/venue/venue-db", () => ({
-  venueMetadataForIds: async () => [],
-}));
+jest.mock("@/db/client");
 const mockFiles = new Set<string>();
-jest.mock("expo-file-system", () => ({
-  Paths: { document: "file:///documents" },
-  File: class {
-    uri: string;
-    constructor(...parts: string[]) {
-      this.uri = parts.join("/");
-    }
-    get exists() {
-      return mockFiles.has(this.uri);
-    }
-  },
-}));
+jest.mock("expo-file-system", () =>
+  jest.requireActual("@/lib/files/file-system-mock").mockFileSystem((uri: string) => mockFiles.has(uri)),
+);
 const owner = "device:test-installation";
 beforeAll(async () => {
   await upsertVisit({
@@ -118,14 +106,19 @@ it("scopes photos to the visit they were taken on, so a repeat visit does not in
   expect(selectVisitArtworkPhotos("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342", "account:other").all()).toEqual([]);
 });
 
-it("lists the same artwork on both visits without cloning it", async () => {
-  const journal = createJournalRepository(owner);
-  expect((await journal.savedWorks("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).page.map((row) => row.localId)).toEqual([
-    "work",
-  ]);
-  expect((await journal.savedWorks("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).page.map((row) => row.localId)).toEqual([
-    "work",
-  ]);
+it("lists all photos in the order they were taken, even when an older one is added later", async () => {
+  const importer = "account:importer";
+  const work = { localId: "scanned", title: "Lilies", artist: "Monet", savedAt: 2, photoPath: "scan.jpg" };
+  await insertSavedWork(work, importer);
+  addArtworkPhoto(
+    { localId: "library", savedLocalId: "scanned", path: "library.jpg", capturedAt: 1, kind: "full" },
+    importer,
+  );
+  expect(
+    selectAllArtworkPhotos(importer)
+      .all()
+      .map((row) => row.path),
+  ).toEqual(["library.jpg", "scan.jpg"]);
 });
 
 it("rejects foreign artwork and visit identifiers", async () => {
@@ -139,7 +132,7 @@ it("unlinking preserves photographs and the visit record", async () => {
   unlinkArtworkVisit("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342");
   expect(selectArtworkEncounters().all()).toHaveLength(1);
   expect(selectArtworkPhotos("work").all()).toHaveLength(3);
-  expect(await createJournalRepository(owner).detail("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).toMatchObject({
+  expect(await getVisit("ab7f8f54-0af5-4ac0-8839-bc5fc00e3342")).toMatchObject({
     localId: "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342",
   });
   linkArtworkVisit("work", "ab7f8f54-0af5-4ac0-8839-bc5fc00e3342");
@@ -157,7 +150,7 @@ it("deleting the artwork tombstones its album and retains visits", async () => {
   const album = db.select().from(artworkPhotos).where(eq(artworkPhotos.savedLocalId, "work")).all();
   expect(album.length).toBeGreaterThan(0);
   expect(album.every((row) => row.deletedAt === 20 && row.syncedAt === null)).toBe(true);
-  expect(await createJournalRepository(owner).detail("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toMatchObject({
+  expect(await getVisit("ab7f8f54-0af5-4ac0-8839-bc5fc00e3341")).toMatchObject({
     localId: "ab7f8f54-0af5-4ac0-8839-bc5fc00e3341",
   });
 });
@@ -474,7 +467,8 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     albumPhotoTransfers(owner)
       .filter((row) => row.savedLocalId === "lost-work")
       .map((row) => row.localId),
-  ).toEqual(["crop-restorable", "on-disk", "stored"]);
+  ).toEqual(["crop-restorable", "on-disk"]);
+  expect(listMissingAlbumPhotos(owner, [], 10).map((row) => row.localId)).toEqual(["stored"]);
   expect(
     publishablePhotoSelections(owner, [
       { saveLocalId: "lost-work", photoLocalIds: ["lost", "stored", "from-other-phone"] },
@@ -505,7 +499,42 @@ it("leaves photos that can never transfer out of the publish gate and payloads, 
     .set({ syncedAt: null, syncedBy: "device" as Id<"devices"> })
     .where(lostWork)
     .run();
-  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(3);
+  expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toHaveLength(2);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toHaveLength(1);
   db.update(savedWorks).set({ syncedBy: null }).where(lostWork).run();
   expect(albumPhotoTransfers(owner).filter((row) => row.savedLocalId === "lost-work")).toEqual([]);
+  expect(listMissingAlbumPhotos(owner, [], 10)).toEqual([]);
+});
+
+it("pushes only the asked owner's photos and visit links, also when two owners hold the same ids", async () => {
+  const venue = { venueId: "museum" as never, venueName: "Museum" };
+  const visitLocalId = "ab7f8f54-0af5-4ac0-8839-bc5fc00e3345";
+  const [reader, other] = ["account:reader", "account:other"];
+  for (const account of [reader, other]) {
+    await upsertVisit({ ...venue, localId: visitLocalId, visitedOn: "2026-09-04", timeZone: "UTC" }, account);
+    await insertSavedWork(
+      {
+        ...venue,
+        localId: "shared",
+        title: "Shared",
+        artist: "",
+        savedAt: 1,
+        photoPath: `${account}.jpg`,
+        visitLocalId,
+      },
+      account,
+    );
+  }
+  const accepted = { syncedAt: 5, syncedBy: "device" as Id<"devices"> };
+  db.update(savedWorks).set(accepted).where(eq(savedWorks.localId, "shared")).run();
+  db.update(visits).set(accepted).where(eq(visits.localId, visitLocalId)).run();
+  for (const account of [reader, other]) {
+    expect(pendingAlbum(account)).toEqual({
+      photos: [expect.objectContaining({ owner: account, path: `${account}.jpg` })],
+      encounters: [expect.objectContaining({ owner: account, savedLocalId: "shared" })],
+    });
+  }
+  acknowledgeAlbum(pendingAlbum(reader), reader);
+  expect(pendingAlbum(reader)).toEqual({ photos: [], encounters: [] });
+  expect(pendingAlbum(other)).toMatchObject({ photos: [{ owner: other }], encounters: [{ owner: other }] });
 });

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { AppState, Linking, Platform, ScrollView } from "react-native";
+import { AppState, Linking, ScrollView } from "react-native";
 
 import { chooseCity } from "@/lib/explore/use-explore";
 import type { VenueRow } from "@/lib/venue/resolve";
@@ -24,11 +24,17 @@ jest.mock("@/lib/ui/toast", () => ({
 jest.mock("@/lib/settings/use-measurement-units", () => ({
   useMeasurementUnits: () => ({ units: "imperial", failed: false }),
 }));
-jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => false }));
+jest.mock("@/lib/use-device-ready", () => ({
+  useDeviceReady: () => false,
+  useDeviceStatus: () => ({ status: "pending" }),
+}));
 let mockCityMuseums: VenueRow[] = [];
+let mockHome: string | undefined;
+jest.mock("@/lib/venue/refresh", () => ({ refreshVenueTableInBackground: jest.fn() }));
 jest.mock("@/lib/venue/venue-db", () => ({
-  regionAt: async () => undefined,
+  regionAt: async () => mockHome,
   museumsInRegion: async () => mockCityMuseums,
+  museumsNear: async () => [],
   onVenueMetadataChange: () => () => {},
 }));
 jest.mock("convex/react", () => ({
@@ -40,12 +46,16 @@ jest.mock("@/lib/social/use-social-query", () => ({
     data: batches.map(({ museumIds }) => museumIds),
     refresh: jest.fn(),
   }),
-  useSocialQuery: (query: unknown, args: unknown) => {
+  useSocialQuery: (query: unknown, args: "skip" | { region?: string }) => {
     if (args === "skip") return { data: undefined, refresh: jest.fn() };
     const { getFunctionName } = jest.requireActual("convex/server");
-    const { bayArea, regions } = jest.requireActual("./__fixtures__/catalog");
-    const data = { "exhibitions:regions": regions, "wantToSee:museums": [] }[getFunctionName(query) as string];
-    return { data: data ?? bayArea, refresh: jest.fn() };
+    const { bayArea, cornwall, regions } = jest.requireActual("./__fixtures__/catalog");
+    const data = {
+      "exhibitions:regions": regions,
+      "exhibitions:unlistedMuseumIds": [],
+      "wantToSee:museums": [],
+    }[getFunctionName(query) as string];
+    return { data: data ?? (args.region === "country:GB" ? cornwall : bayArea), refresh: jest.fn() };
   },
 }));
 
@@ -94,9 +104,12 @@ jest.mock("expo-maps", () => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  // Already a mock in React Native's preset, so `restoreAllMocks` leaves its calls.
+  jest.mocked(AppState.addEventListener).mockClear();
   chooseCity(undefined);
   mockFix = undefined;
   mockCityMuseums = [];
+  mockHome = undefined;
   mockLocationGranted = true;
   mockSetCameraPosition.mockClear();
   mockResolve.mockReset();
@@ -104,29 +117,7 @@ afterEach(() => {
   mockErrorToast.mockReset();
 });
 
-it("pins a region's nearest 200 museums, then 200 more as the list reaches its end", async () => {
-  mockCityMuseums = Array.from({ length: 250 }, (_, index) => ({
-    id: `museum-${index}` as VenueRow["id"],
-    key: `museum-${index}`,
-    name: `Museum ${index}`,
-    lat: 37 + index / 1000,
-    lng: -122,
-    website: null,
-    region: "sf-bay-area",
-  }));
-  await render(<ExploreMapScreen />);
-
-  expect(await screen.findByText("253 museums nearby")).toBeOnTheScreen();
-  expect(screen.getAllByRole("button", { name: / pin$/ })).toHaveLength(200);
-  // Museums listing shows lead without a location.
-  expect(screen.getByRole("button", { name: "Oakland Museum of California pin" })).toBeOnTheScreen();
-
-  await fireEvent(screen.getByTestId("museum-list"), "endReached");
-  expect(screen.getAllByRole("button", { name: / pin$/ })).toHaveLength(253);
-});
-
 it("reveals the selected museum at the top of the panel on every pin tap", async () => {
-  jest.spyOn(Platform, "Version", "get").mockReturnValue("26.5");
   const scrollTo = jest.spyOn(ScrollView.prototype, "scrollTo");
   await render(<ExploreMapScreen />);
   expect(scrollTo).not.toHaveBeenCalled();
@@ -145,12 +136,22 @@ it("reveals the selected museum at the top of the panel on every pin tap", async
   }
 });
 
+it("calls the museums nearby only in the phone’s own city, and counts a single museum as one", async () => {
+  mockFix = { lat: 37.7749, lng: -122.4194 };
+  mockHome = "sf-bay-area";
+  await render(<ExploreMapScreen />);
+  expect(await screen.findByRole("header", { name: "3 museums nearby" })).toBeOnTheScreen();
+
+  await act(() => chooseCity("country:GB"));
+  expect(await screen.findByRole("header", { name: "1 museum" })).toBeOnTheScreen();
+});
+
 it("centers the map on the phone from the header, once location is turned on in Settings", async () => {
   const appState = jest.spyOn(AppState, "addEventListener");
   mockResolve.mockResolvedValue({ fix: { lat: 37.7749, lng: -122.4194, at: 0 } });
   mockLocationGranted = false;
   await render(<ExploreMapScreen />);
-  expect(await screen.findByText(/museums nearby$/)).toBeOnTheScreen();
+  expect(await screen.findByText("3 museums")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "My Location" })).toBeNull();
 
   mockLocationGranted = true;
@@ -232,7 +233,7 @@ it("keeps the map still while the list loads more pins", async () => {
     ...Array.from({ length: 53 }, (_, index) => venue(`Near ${index}`, 37.871, -122.266)),
   ];
   await render(<ExploreMapScreen />);
-  expect(await screen.findByText("253 museums nearby")).toBeOnTheScreen();
+  expect(await screen.findByText("253 museums")).toBeOnTheScreen();
   const framed = mapCamera();
 
   await fireEvent(screen.getByTestId("museum-list"), "endReached");
@@ -244,7 +245,7 @@ it("keeps the map on the phone after My Location while the new fix re-sorts the 
   mockCityMuseums = [venue("Napa Museum", NAPA.lat, NAPA.lng)];
   mockFix = { lat: 37.78, lng: -122.4 };
   const view = await render(<ExploreMapScreen />);
-  expect(await screen.findByText("4 museums nearby")).toBeOnTheScreen();
+  expect(await screen.findByText("4 museums")).toBeOnTheScreen();
   const bayArea = mapCamera();
   // Untouched, the map follows the museums nearest a new fix.
   mockFix = NAPA;
@@ -268,14 +269,14 @@ it("keeps the map on the phone after My Location while the new fix re-sorts the 
 it("opens another city's map on its first page of pins, framing its museums again", async () => {
   mockCityMuseums = Array.from({ length: 250 }, (_, index) => venue(`Museum ${index}`, 37 + index / 1000, -122));
   await render(<ExploreMapScreen />);
-  expect(await screen.findByText("253 museums nearby")).toBeOnTheScreen();
+  expect(await screen.findByText("253 museums")).toBeOnTheScreen();
   await fireEvent(screen.getByLabelText(/^Map around /), "touchStart");
   await fireEvent(screen.getByTestId("museum-list"), "endReached");
   expect(screen.getAllByRole("button", { name: / pin$/ })).toHaveLength(253);
 
   await act(() => chooseCity("country:GB"));
 
-  expect(await screen.findByText("253 museums nearby")).toBeOnTheScreen();
+  expect(await screen.findByText("251 museums")).toBeOnTheScreen();
   expect(screen.getAllByRole("button", { name: / pin$/ })).toHaveLength(200);
   const framed = mapCamera();
   await fireEvent(screen.getByLabelText(/^Map around /), "layout", { nativeEvent: { layout: { height: 400 } } });

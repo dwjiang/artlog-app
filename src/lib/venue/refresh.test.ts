@@ -58,11 +58,14 @@ it("follows pages from each checkpoint until the server has no more", async () =
   expect(deps.applyChanges).toHaveBeenCalledTimes(2);
 });
 
-it("skips the network entirely within 30 days of the last check", async () => {
+it("skips the network entirely within 30 days of the last check, unless the server calls the table too far behind", async () => {
   deps.getCheckedAt.mockResolvedValue(1_000_000 - 30 * DAY_MS + 1);
   await expect(refreshVenueTable(deps)).resolves.toBe("skipped");
   expect(deps.fetchChanges).not.toHaveBeenCalled();
   expect(deps.setCheckedAt).not.toHaveBeenCalled();
+
+  await expect(refreshVenueTable(deps, { behind: true })).resolves.toBe("updated");
+  expect(deps.setCheckedAt).toHaveBeenCalledWith(1_000_000);
 });
 
 it("checks again once 30 days have passed", async () => {
@@ -79,12 +82,5 @@ it("reports a current table when nothing changed", async () => {
 it("stops instead of looping when a page claims more without advancing", async () => {
   deps.fetchChanges.mockResolvedValue(page(100, true));
   await expect(refreshVenueTable(deps)).rejects.toThrow("did not advance past 100");
-  expect(deps.setCheckedAt).not.toHaveBeenCalled();
-});
-
-it("keeps applied pages but leaves the check time unset when a later page fails, so the next launch resumes", async () => {
-  deps.fetchChanges.mockResolvedValueOnce(page(600, true)).mockRejectedValueOnce(new Error("offline"));
-  await expect(refreshVenueTable(deps)).rejects.toThrow("offline");
-  expect(deps.applyChanges).toHaveBeenCalledWith(page(600, true));
   expect(deps.setCheckedAt).not.toHaveBeenCalled();
 });

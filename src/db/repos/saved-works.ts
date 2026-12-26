@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
 import {
@@ -12,10 +12,12 @@ import {
 } from "@/db/schema";
 import { getLocalOwner } from "@/lib/account/owner-store";
 import { requestCollectionSync } from "@/lib/account/sync-events";
-import { photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
+import { nextPhotoTransfers, photoTransferNeeded } from "@/lib/files/photo-transfer-needed";
+import { readStoredFiles } from "@/lib/files/stored-files";
 
 import type { Doc } from "../../../convex/_generated/dataModel";
 import { hasLiveCapturePhoto, saveArtworkSession, selectArtworkPhotos, tombstoneEncounters } from "./artwork-album";
+import { changesRow } from "./changes-row";
 import { serverAccepted } from "./server-accepted";
 import { requireVisitMembership } from "./visit-membership";
 
@@ -44,7 +46,6 @@ export async function insertSavedWork(work: NewSavedWork, owner = getLocalOwner(
   );
 }
 
-/** The row as a query for `useLiveQuery`; `getSavedWork` reads it once. */
 export function selectSavedWork(localId: string, owner = getLocalOwner()) {
   return db
     .select()
@@ -56,25 +57,33 @@ export async function getSavedWork(localId: string, owner = getLocalOwner()): Pr
   return selectSavedWork(localId, owner).get();
 }
 
-export function listSavedWorks(owner = getLocalOwner(), includeDeleted = false) {
+/**
+ * Newest first. Live readers that need a part of the collection should pick it from this list: they then share one read
+ * instead of adding a read of the whole table after every change.
+ */
+export function listSavedWorks(owner = getLocalOwner()) {
   return db
     .select()
     .from(savedWorks)
-    .where(and(eq(savedWorks.owner, owner), includeDeleted ? undefined : isNull(savedWorks.deletedAt)))
+    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt)))
     .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
 }
 
-/** The owner's saves of catalog artworks, newest first, so catalog search and pages can open the saved copy. */
-export function listSavedCatalogWorks(owner = getLocalOwner()) {
+export function selectSavedWorkIds(localIds: string[], owner: string) {
   return db
-    .select()
+    .select({ localId: savedWorks.localId })
     .from(savedWorks)
-    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt), isNotNull(savedWorks.artworkId)))
-    .orderBy(desc(savedWorks.savedAt), desc(savedWorks.localId));
+    .where(and(eq(savedWorks.owner, owner), isNull(savedWorks.deletedAt), inArray(savedWorks.localId, localIds)));
 }
 
-/** Catalogue artworks the owner has kept, so suggestions can leave them out. */
-export function listSavedArtworkIds(owner = getLocalOwner()) {
+export function listDeletedSaveIds(owner = getLocalOwner()) {
+  return db
+    .select({ owner: savedWorks.owner, localId: savedWorks.localId })
+    .from(savedWorks)
+    .where(and(eq(savedWorks.owner, owner), isNotNull(savedWorks.deletedAt)));
+}
+
+export function listSavedArtworkIds(owner: string) {
   return db
     .selectDistinct({ artworkId: savedWorks.artworkId })
     .from(savedWorks)
@@ -118,24 +127,15 @@ function isNewer(row: Pick<Doc<"collections">, "updatedAt" | "updatedBy">, exist
 export async function markSynced(rows: SyncAcknowledgement[], owner = getLocalOwner()): Promise<void> {
   db.transaction((tx) => {
     for (const row of rows) {
-      const existing = tx
-        .select()
-        .from(savedWorks)
-        .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-        .get();
+      const target = and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId));
+      const existing = tx.select().from(savedWorks).where(target).get();
       if (!existing) continue;
       if (row.deletedAt !== undefined && existing.deletedAt === null) {
-        tx.update(savedWorks)
-          .set({ deletedAt: row.deletedAt })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-          .run();
+        tx.update(savedWorks).set({ deletedAt: row.deletedAt }).where(target).run();
         tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt);
       }
       if (existing.revision === row.revision && isNewer(row, existing)) {
-        tx.update(savedWorks)
-          .set({ syncedAt: row.updatedAt, syncedBy: row.updatedBy })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-          .run();
+        tx.update(savedWorks).set({ syncedAt: row.updatedAt, syncedBy: row.updatedBy }).where(target).run();
       }
     }
   });
@@ -165,41 +165,35 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
       // A delayed album page may predate a synced or pending visit move. The local parent owns its museum.
       const row = visit ? { ...remote, venueId: visit.venueId, venueName: visit.venueName } : remote;
       requireVisitMembership(owner, { ...row, visitId: undefined });
-      const existing = tx
-        .select()
-        .from(savedWorks)
-        .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-        .get();
+      const target = and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId));
+      const existing = tx.select().from(savedWorks).where(target).get();
       const newlyDeleted = existing?.deletedAt === null && row.deletedAt !== undefined;
       if (existing) {
         const pendingCrop = !!existing.cropPath && !existing.cropStorageId;
         if (!pendingCrop && row.cropStorageId && (row.photoUpdatedAt ?? 0) >= existing.photoUpdatedAt) {
           const replaced = row.cropStorageId !== existing.cropStorageId;
           if (replaced && existing.cropPath) displaced.push(existing.cropPath);
-          tx.update(savedWorks)
-            .set({
-              cropStorageId: row.cropStorageId,
-              cropPhotoLocalId: row.cropPhotoLocalId ?? null,
-              photoUpdatedAt: row.photoUpdatedAt ?? 0,
-              ...(replaced ? { cropPath: null, cropCorners: null } : {}),
-            })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-            .run();
+          const crop = {
+            cropStorageId: row.cropStorageId,
+            cropPhotoLocalId: row.cropPhotoLocalId ?? null,
+            photoUpdatedAt: row.photoUpdatedAt ?? 0,
+            ...(replaced ? { cropPath: null, cropCorners: null } : {}),
+          };
+          if (changesRow(existing, crop)) {
+            tx.update(savedWorks).set(crop).where(target).run();
+          }
         }
         // Tombstones must survive even when a local edit is pending. The server keeps a deleted save deleted, so a clean
         // row stays clean rather than pushing the tombstone back, and a pending edit's push is absorbed there.
         if (newlyDeleted) {
-          tx.update(savedWorks)
-            .set({ deletedAt: row.deletedAt })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-            .run();
+          tx.update(savedWorks).set({ deletedAt: row.deletedAt }).where(target).run();
           tombstoneEncounters(tx, owner, { savedLocalId: row.localId }, row.deletedAt!);
         }
         // A save's museum follows its visit on the server, even past an edit still pending here.
         if (existing.venueId !== (row.venueId ?? null) || existing.venueName !== (row.venueName ?? null)) {
           tx.update(savedWorks)
             .set({ venueId: row.venueId ?? null, venueName: row.venueName ?? null })
-            .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+            .where(target)
             .run();
         }
         // An acknowledgement stamps syncedAt before the matching page brings the frame.
@@ -209,10 +203,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             : undefined;
         if (existing.syncedAt === null || !isNewer(row, existing)) {
           if (frameChange) {
-            tx.update(savedWorks)
-              .set(frameChange)
-              .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
-              .run();
+            tx.update(savedWorks).set(frameChange).where(target).run();
           }
           continue;
         }
@@ -229,7 +220,7 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
             syncedAt: row.updatedAt,
             syncedBy: row.updatedBy,
           })
-          .where(and(eq(savedWorks.owner, owner), eq(savedWorks.localId, row.localId)))
+          .where(target)
           .run();
       } else {
         tx.insert(savedWorks)
@@ -262,10 +253,18 @@ export async function upsertFromRemote(rows: Doc<"collections">[], owner = getLo
   return displaced;
 }
 
-/** Crops of saves the server has accepted, even with an edit pending; the rest wait for their journal sync. */
+/**
+ * Crops this phone has stored that need an upload, or whose file is gone. Only saves the server has accepted, even with
+ * an edit pending; the rest wait for their journal sync.
+ */
 export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?: string) {
-  return db
-    .select()
+  const stored = readStoredFiles();
+  const works = db
+    .select({
+      localId: savedWorks.localId,
+      cropPath: savedWorks.cropPath,
+      cropStorageId: savedWorks.cropStorageId,
+    })
     .from(savedWorks)
     .where(
       and(
@@ -273,13 +272,12 @@ export async function listPhotoTransfers(owner = getLocalOwner(), afterLocalId?:
         isNull(savedWorks.deletedAt),
         serverAccepted(savedWorks),
         afterLocalId === undefined ? undefined : gt(savedWorks.localId, afterLocalId),
-        or(isNotNull(savedWorks.cropPath), isNotNull(savedWorks.cropStorageId)),
+        isNotNull(savedWorks.cropPath),
       ),
     )
     .orderBy(savedWorks.localId)
-    .all()
-    .filter((work) => photoTransferNeeded(work.cropPath, work.cropStorageId, "crop"))
-    .slice(0, 20);
+    .all();
+  return nextPhotoTransfers(works, (work) => photoTransferNeeded(work.cropPath, work.cropStorageId, "crop", stored));
 }
 
 export async function updatePhotoTransfer(

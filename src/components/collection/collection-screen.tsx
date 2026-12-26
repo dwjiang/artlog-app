@@ -40,7 +40,6 @@ function CollectionSession() {
       router.setParams({ view: undefined });
     }, [view, showPane]),
   );
-  const [search, setSearch] = useState("");
   return (
     <>
       <CollectionDataReader key={attempt} onData={setData} />
@@ -51,8 +50,6 @@ function CollectionSession() {
           setMode={showPane}
           editing={editing}
           setEditing={setEditing}
-          search={search}
-          setSearch={setSearch}
           onRetry={() => setAttempt((value) => value + 1)}
         />
       )}
@@ -60,7 +57,7 @@ function CollectionSession() {
   );
 }
 
-// Drizzle retains query errors until remount. Reset only its reader so recovery preserves the editor and visits.
+// A failed read runs again when its reader remounts. Reset only the reader so recovery preserves the editor and visits.
 // Memoization keeps publishing data from triggering another read/render of this component through its parent.
 const CollectionDataReader = memo(function CollectionDataReader({
   onData,
@@ -78,8 +75,6 @@ function OwnedCollection({
   setMode,
   editing,
   setEditing,
-  search,
-  setSearch,
   onRetry,
 }: {
   data: ReturnType<typeof useCollectionData>;
@@ -87,8 +82,6 @@ function OwnedCollection({
   setMode: (mode: "collection" | "visits") => void;
   editing: boolean;
   setEditing: (editing: boolean) => void;
-  search: string;
-  setSearch: (search: string) => void;
   onRetry: () => void;
 }) {
   const network = useNetworkState();
@@ -146,9 +139,6 @@ function OwnedCollection({
         header={header}
         collectionControls={<CollectionTabs surface="visits" onSwitch={switchPane} />}
         paneRef={visitsPane}
-        search={search}
-        onSearchChange={setSearch}
-        clearSearch={() => setSearch("")}
         onRetry={onRetry}
       />
     </CollectionSection>

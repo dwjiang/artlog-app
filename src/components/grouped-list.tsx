@@ -29,8 +29,6 @@ import { Gallery, Radius, Spacing } from "@/constants/theme";
 
 import { NativeLoadingRing } from "./native-loading-ring";
 
-type IconName = ComponentProps<typeof Icon>["name"];
-
 /** Render as a screen root: the native list needs the available screen frame. */
 export function GroupedList({ children }: { children: ReactNode }) {
   return (
@@ -122,13 +120,11 @@ export function GroupedFooter({ children, tone = "muted" }: { children: string; 
 
 export function NavigationRow({
   label,
-  detail,
   value,
   onPress,
   loading = false,
 }: {
   label: string;
-  detail?: string;
   value?: string;
   onPress: () => void;
   loading?: boolean;
@@ -153,13 +149,6 @@ export function NavigationRow({
         font({ textStyle: "body" }),
         frame({ minHeight: 44 }),
       ]}
-      supportingText={
-        detail ? (
-          <Text modifiers={[font({ textStyle: "footnote" })]} textStyle={{ color: Gallery.muted }}>
-            {detail}
-          </Text>
-        ) : undefined
-      }
       onPress={onPress}
     >
       {label}
@@ -169,13 +158,11 @@ export function NavigationRow({
 
 export function ActionRow({
   label,
-  icon,
   onPress,
   disabled = false,
   busy = false,
 }: {
   label: string;
-  icon?: IconName;
   onPress: () => void;
   disabled?: boolean;
   busy?: boolean;
@@ -184,13 +171,7 @@ export function ActionRow({
   // The spacer lets SwiftUI measure a spinner inserted into an initially idle slot.
   const indicator = (
     <Row spacing={0} alignment="center" modifiers={[frame({ width: 28, height: 28 })]}>
-      {busy ? (
-        <NativeLoadingRing label={`${label} in progress`} color={color} />
-      ) : icon ? (
-        <Icon name={icon} size={20} color={color} />
-      ) : (
-        <Spacer />
-      )}
+      {busy ? <NativeLoadingRing label={`${label} in progress`} color={color} /> : <Spacer />}
     </Row>
   );
   return (
@@ -211,11 +192,10 @@ export function ActionRow({
         alignment="center"
         modifiers={[frame({ maxWidth: Infinity, alignment: "leading" }), contentShape(shapes.rectangle())]}
       >
-        {icon && indicator}
         <Text modifiers={[font({ textStyle: "body" }), multilineTextAlignment("leading")]} textStyle={{ color }}>
           {label}
         </Text>
-        {!icon && indicator}
+        {indicator}
       </Row>
     </Button>
   );

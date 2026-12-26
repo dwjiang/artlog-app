@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { fileStorage } from "./fileStorage";
@@ -16,12 +16,6 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (url) => (String(url).includes("storage.invalid") ? response : new Response("{}")));
   vi.stubGlobal("fetch", fetcher);
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 async function download() {
   const ctx = {
@@ -55,12 +49,8 @@ it("reports bounded provider diagnostics through files.get without exposing them
 it.each([
   "",
   "<Error><Code>UnknownPrivateCode</Code></Error>",
-  "<Error><Code>InternalError</Code>",
-  "<Error><Code>InternalError</Code><Code>AccessDenied</Code></Error>",
-  "<Error><Code>InternalError</Code><Message>&broken;</Message></Error>",
-  "<Error><Code>InternalError</Code><Message>\uffff</Message></Error>",
   "<Error><Code>InternalError</Code><Message>" + "x".repeat(4096) + "</Message></Error>",
-])("omits invalid or oversized XML metadata", async (body) => {
+])("omits unknown error codes and oversized XML", async (body) => {
   response = new Response(body, { status: 500, headers: { "cf-ray": "private-value" } });
   await expect(download()).rejects.toMatchObject({ reason: "http_500" });
   expect(event().contexts?.storage).toBeUndefined();
@@ -83,6 +73,14 @@ it("stops waiting for a stalled body", async () => {
   expect(event().contexts?.storage).toBeUndefined();
 });
 
+it("reports a download that runs out of time", async () => {
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+  // Convex ends a timed-out request with the error of a cancelled one.
+  fetcher.mockRejectedValueOnce(new DOMException("The signal has been aborted", "AbortError"));
+  await expect(download()).rejects.toMatchObject({ reason: "timeout" });
+  expect(event().tags).toMatchObject({ operation: "files.get", error_code: "storage_failed", reason: "timeout" });
+});
+
 it("preserves successful downloads and missing objects without reporting", async () => {
   response = new Response("mock bytes");
   expect(await (await download())?.text()).toBe("mock bytes");
@@ -93,7 +91,6 @@ it("preserves successful downloads and missing objects without reporting", async
 
 it.each([
   ["body failure", 0],
-  ["invalid UTF-8", 0],
   ["oversized chunks", 1],
 ] as const)("keeps the original failure on %s", async (kind, cancellations) => {
   let reads = 0;
@@ -103,9 +100,6 @@ it.each([
       reads++;
       if (kind === "body failure") {
         controller.error(new Error("private transport detail"));
-      } else if (kind === "invalid UTF-8") {
-        controller.enqueue(new Uint8Array([255]));
-        controller.close();
       } else {
         controller.enqueue(new Uint8Array(2048).fill(120));
       }

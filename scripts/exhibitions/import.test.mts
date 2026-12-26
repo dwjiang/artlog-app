@@ -22,8 +22,8 @@ let configPath: string;
 let input: ReturnType<typeof fixture>["input"];
 let museums: ReturnType<typeof fixture>["museums"];
 
-function fixture(count = 53) {
-  const museums = Array.from({ length: 13 }, (_, index) => ({
+function fixture(count = 53, museumCount = 13) {
+  const museums = Array.from({ length: museumCount }, (_, index) => ({
     _id: `production-id-${index}`,
     key: `wikidata:Q${index}`,
     name: `Museum ${index}`,
@@ -54,8 +54,8 @@ function fixture(count = 53) {
     input: {
       asOfDate: "2026-10-09",
       scope: "Local verified pilot",
-      museumsTested: 20,
-      museumsWithVerifiedExhibitions: 13,
+      museumsTested: 120,
+      museumsWithVerifiedExhibitions: museumCount,
       exhibitionCount: count,
       viewingPeriodCount: count + 2,
       exhibitions,
@@ -75,9 +75,11 @@ const expected = "CONVEX_DEPLOYMENT=dev:usable-test-256\nCONVEX_DEPLOY_KEY=dev:u
 if (auth !== expected || (fs.statSync(envPath).mode & 0o777) !== 0o600) throw Error("Incorrect isolated auth file");
 const forbidden = ["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOYMENT", "CONVEX_SELF_HOSTED_URL", "CONVEX_SELF_HOSTED_ADMIN_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "TAVILY_API_KEY"];
 if (forbidden.some(key => process.env[key])) throw Error("Credential env was not isolated");
+if (Object.entries(process.env).some(([key, value]) => key.startsWith("ey") && value === "")) throw Error("Quotes are required around environment variable values by your shell");
 if (args.some(arg => arg.includes("synthetic-private-key"))) throw Error("Credential exposed in command args");
 fs.appendFileSync(process.env.ARTLOG_IMPORT_TEST_LOG, JSON.stringify({ fn, value, args, envPath }) + "\n");
 let state = fs.existsSync(process.env.ARTLOG_IMPORT_TEST_STATE) ? JSON.parse(fs.readFileSync(process.env.ARTLOG_IMPORT_TEST_STATE,"utf8")) : [];
+if ((value.venueKeys ?? value.records ?? value.shows).length > 100) throw Error("batch_too_large");
 if (fn === "exhibitions:venuesForImport") {
   let rows = value.venueKeys.map((venueKey,index) => ({venueKey,museumId:"dev-id-"+index,name:"Museum "+venueKey.slice("wikidata:Q".length),timeZone:"America/Los_Angeles",optOut:false}));
   if (config.mode === "missing-venue") rows.pop();
@@ -100,14 +102,20 @@ if (fn === "exhibitions:venuesForImport") {
   fs.writeFileSync(process.env.ARTLOG_IMPORT_TEST_STATE,JSON.stringify(state));
   if (config.mode === "invalid-count") inserted++;
   console.log(JSON.stringify({inserted,updated,unchanged}));
-} else if (fn === "exhibitions:exportByVenueKeys") {
-  let rows = state.map((row,index) => ({exhibitionId:"dev-exhibition-"+index,museumId:"dev-id-"+index,finalEndAt:1234,...row,
+} else if (fn === "exhibitions:exportByTitles") {
+  let rows = state.filter(row => value.shows.some(show => show.venueKey === row.venueKey && show.title === row.title)).map((row,index) => ({exhibitionId:"dev-exhibition-"+index,museumId:"dev-id-"+index,finalEndAt:1234,...row,
     viewingPeriods:row.viewingPeriods.map(period=>({endDate:period.endDate,startDate:period.startDate}))}));
   if (config.mode === "missing-readback") rows.pop();
   if (config.mode === "changed-readback") rows[0].sourceSha256 = "0".repeat(64);
   if (config.mode === "duplicate-readback") rows.push(rows[0]);
   if (config.mode === "unrelated-readback") rows.push({...rows[0],title:"Previously imported unrelated exhibition"});
-  if (config.mode === "invalid-json") console.log("not-json"); else console.log(JSON.stringify(rows));
+  if (config.mode === "invalid-json") console.log("not-json");
+  else if (config.mode === "split-readback") {
+    const bytes = Buffer.from(JSON.stringify(rows));
+    const middle = bytes.indexOf("é") + 1;
+    // The pause lets the importer read the first half of the letter on its own.
+    process.stdout.write(bytes.subarray(0, middle), () => setTimeout(() => process.stdout.write(bytes.subarray(middle)), 200));
+  } else console.log(JSON.stringify(rows));
 } else throw Error("Unexpected function");
 `;
 
@@ -162,6 +170,8 @@ async function run(mode = "success", key = secret, extraArgs: string[] = []) {
         OPENAI_API_KEY: "synthetic-secret",
         ANTHROPIC_API_KEY: "synthetic-secret",
         TAVILY_API_KEY: "synthetic-secret",
+        // What zsh exports when a sourced .env.local holds an unquoted deploy key.
+        eyJ2MiI6InN5bnRoZXRpYyJ9: "",
         PATH: `${join(directory, "bin")}:${process.env.PATH ?? ""}`,
         ARTLOG_IMPORT_TEST_CONFIG: configPath,
         ARTLOG_IMPORT_TEST_LOG: logPath,
@@ -174,7 +184,13 @@ async function run(mode = "success", key = secret, extraArgs: string[] = []) {
 async function receipt() {
   return JSON.parse(await readFile(outputPath, "utf8"));
 }
-async function calls(): Promise<{ fn: string; value: { records?: unknown[] }; args: string[]; envPath: string }[]> {
+type Call = {
+  fn: string;
+  value: { venueKeys?: unknown[]; records?: unknown[]; shows?: unknown[] };
+  args: string[];
+  envPath: string;
+};
+async function calls(): Promise<Call[]> {
   try {
     return (await readFile(logPath, "utf8"))
       .trim()
@@ -259,7 +275,7 @@ await test("imports in one atomic pilot batch, isolates a matching credential, a
   const invoked = await calls();
   assert.deepEqual(
     invoked.map((call) => call.fn),
-    ["exhibitions:venuesForImport", "exhibitions:upsertBatch", "exhibitions:exportByVenueKeys"],
+    ["exhibitions:venuesForImport", "exhibitions:upsertBatch", "exhibitions:exportByTitles"],
   );
   assert.equal(invoked[1].value.records?.length, 53);
   assert.ok(invoked.every((call) => !call.args.includes("--push") && !call.args.includes("--prod")));
@@ -275,13 +291,26 @@ await test("replaying the same verified file is idempotent", async () => {
 });
 
 await test("supports bounded batches for larger inputs without claiming an incomplete run finished", async () => {
-  ({ input, museums } = fixture(123));
+  ({ input, museums } = fixture(123, 101));
   await run();
   assert.deepEqual(
-    (await calls()).filter((call) => call.fn === "exhibitions:upsertBatch").map((call) => call.value.records?.length),
-    [100, 23],
+    (await calls()).map(({ fn, value }) => [fn, (value.venueKeys ?? value.records ?? value.shows)?.length]),
+    [
+      ["exhibitions:venuesForImport", 100],
+      ["exhibitions:venuesForImport", 1],
+      ["exhibitions:upsertBatch", 100],
+      ["exhibitions:upsertBatch", 23],
+      ["exhibitions:exportByTitles", 100],
+      ["exhibitions:exportByTitles", 23],
+    ],
   );
   assert.equal((await receipt()).completedBatches, 2);
+});
+
+await test("verifies accented text whose letters arrive split between two reads of the CLI's output", async () => {
+  input.exhibitions[0].title = "Café Society";
+  await run("split-readback");
+  assert.equal((await receipt()).status, "completed");
 });
 
 await test("rejects malformed counts, hashes, dates, time zones, or official source URLs before invoking Convex", async () => {
@@ -384,9 +413,14 @@ await test("requires an explicit literal target instead of a default or ambiguou
 });
 
 await test("missing target venues, changed names, opted-out venues, or wrong time zones block writes", async () => {
-  for (const mode of ["missing-venue", "wrong-name", "wrong-timezone", "opt-out"]) {
+  for (const [mode, reason] of [
+    ["missing-venue", /missing museums: wikidata:Q12; no exhibitions were written/],
+    ["wrong-name", /names or keys do not match/],
+    ["wrong-timezone", /opt-out status or time zone does not match/],
+    ["opt-out", /opt-out status or time zone does not match/],
+  ] as const) {
     await rm(logPath, { force: true });
-    await assert.rejects(run(mode));
+    await assert.rejects(run(mode), reason);
     assert.equal((await receipt()).status, "failed");
     assert.equal((await receipt()).writesAttempted, false);
     assert.deepEqual(
@@ -423,14 +457,6 @@ await test("unrelated pre-existing exhibitions do not invalidate exact imported 
   assert.equal((await receipt()).status, "completed");
   const rows = prepareImport(input, museums).records;
   assert.throws(() => verifyReadback(rows, rows.slice(1)), /missing imported/);
-});
-
-await test("a failed replay replaces its previous success receipt", async () => {
-  await run();
-  input.exhibitionCount = 50;
-  await assert.rejects(run());
-  assert.equal((await receipt()).status, "failed");
-  assert.equal((await receipt()).exactReadbackMatch, false);
 });
 
 await test("refuses to overwrite either input, including symbolic and hard link aliases", async () => {

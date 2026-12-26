@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { takeWorkerLease } from "./workerLease";
 
 // The feed hangs photos 200 pt tall and at most 352 pt wide (the widest iPhone's row), drawn at 3x.
 export const FEED_PHOTO_WIDTH = 1056;
@@ -19,7 +20,6 @@ export function needsFeedPhoto(photo: Photo): photo is Photo & { storageId: Id<"
   return !!photo.storageId && photo.deletedAt === undefined && !photo.feedStorageId && !fits;
 }
 
-/** Queues a feed copy for an album photo whose original is stored. */
 export async function queueFeedPhoto(ctx: MutationCtx, photo: Photo): Promise<void> {
   if (!needsFeedPhoto(photo)) return;
   const queued = await ctx.db
@@ -32,10 +32,6 @@ export async function queueFeedPhoto(ctx: MutationCtx, photo: Photo): Promise<vo
 
 // One worker runs at a time, so a burst of uploads never fans out into scheduled jobs.
 export async function wakeFeedPhotoWorker(ctx: MutationCtx): Promise<void> {
-  const worker = await ctx.db.query("feedPhotoWorker").first();
-  if (worker && worker.leasedUntil > Date.now()) return;
-  const fields = { lease: crypto.randomUUID(), leasedUntil: Date.now() + FEED_PHOTO_LEASE_MS };
-  if (worker) await ctx.db.patch("feedPhotoWorker", worker._id, fields);
-  else await ctx.db.insert("feedPhotoWorker", fields);
-  await ctx.scheduler.runAfter(0, internal.feedPhotosPrepare.work, { lease: fields.lease });
+  const lease = await takeWorkerLease(ctx, "feedPhotoWorker", FEED_PHOTO_LEASE_MS);
+  if (lease) await ctx.scheduler.runAfter(0, internal.feedPhotosPrepare.work, { lease });
 }

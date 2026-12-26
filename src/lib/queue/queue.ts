@@ -1,5 +1,4 @@
-import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
-import { AppState } from "react-native";
+import { getNetworkStateAsync } from "expo-network";
 
 import * as pending from "@/db/repos/pending-scans";
 import { captureOwner, getLocalOwner } from "@/lib/account/owner-store";
@@ -11,11 +10,12 @@ import { convex } from "@/lib/convex-client";
 import { connectionDiagnostics } from "@/lib/convex-connection";
 import { embedder } from "@/lib/embed/embedder";
 import { captureFileUri, persistCapture, scanPreviewPath } from "@/lib/files/photos";
+import { onForegroundOrReconnect } from "@/lib/foreground";
 import { removeFile } from "@/lib/label/crop";
 import { isFinalLabelCode, LabelFlowError } from "@/lib/label/flow";
 import { runLabelFlowForScan } from "@/lib/label/label-deps";
 import { errorMessage, isTransientError } from "@/lib/network-error";
-import { hasInternetSignal, isOffline } from "@/lib/network-state";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
 import { resolveScanVisit } from "@/lib/venue/visit-sync";
@@ -59,33 +59,35 @@ export const captureStore: CaptureStore = {
       cropUri: payload.cropUri,
       contentBounds: payload.contentBounds,
     });
-    if (!current.isOwnerCurrent()) {
-      removeFile(captureFileUri(files.photoPath));
-      removeFile(captureFileUri(files.cropPath));
-      removeFile(captureFileUri(scanPreviewPath(files.cropPath)));
-      throw new Error("Journal owner changed");
+    try {
+      if (!current.isOwnerCurrent()) throw new Error("Journal owner changed");
+      await pending.enqueuePendingScan(
+        {
+          localId: payload.localId,
+          ...files,
+          cropCorners: payload.cropCorners,
+          modelCropGeometry: { corners: payload.cropCorners, contentBounds: payload.contentBounds },
+          vector: payload.vector,
+          descriptors: payload.descriptors,
+          keypoints: payload.keypoints,
+          alternates: payload.alternates,
+          modelVersion: payload.modelVersion,
+          attemptModelVersion: payload.modelVersion,
+          venueId: payload.venueId,
+          visitId: payload.visitId,
+          visitLocalId: payload.visitLocalId,
+          capturedAt: payload.capturedAt,
+          status,
+          createdAt: Date.now(),
+        },
+        payload.owner,
+      );
+    } catch (error) {
+      for (const path of [files.photoPath, files.cropPath, scanPreviewPath(files.cropPath)]) {
+        removeFile(captureFileUri(path));
+      }
+      throw error;
     }
-    await pending.enqueuePendingScan(
-      {
-        localId: payload.localId,
-        ...files,
-        cropCorners: payload.cropCorners,
-        modelCropGeometry: { corners: payload.cropCorners, contentBounds: payload.contentBounds },
-        vector: payload.vector,
-        descriptors: payload.descriptors,
-        keypoints: payload.keypoints,
-        alternates: payload.alternates,
-        modelVersion: payload.modelVersion,
-        attemptModelVersion: payload.modelVersion,
-        venueId: payload.venueId,
-        visitId: payload.visitId,
-        visitLocalId: payload.visitLocalId,
-        capturedAt: payload.capturedAt,
-        status,
-        createdAt: Date.now(),
-      },
-      payload.owner,
-    );
     if (status === "queued") void flushQueue();
   },
   recordResult,
@@ -94,6 +96,11 @@ export const captureStore: CaptureStore = {
     void flushQueue();
   },
 };
+
+async function clearLabel(localId: string, label: pending.PendingLabel, owner: string) {
+  await pending.clearPendingLabel(localId, label, owner);
+  if (label.labelPhotoPath) removeFile(captureFileUri(label.labelPhotoPath));
+}
 
 function makeFlusher() {
   const current = captureOwner();
@@ -106,12 +113,7 @@ function makeFlusher() {
     listPendingLabels: () => pending.listPendingLabels(owner),
     recordLabelFailure: (id, error, options) => pending.recordLabelFailure(id, error, options, owner),
     isFinalLabelError: (error) => isFinalLabelCode(errorMessage(error)),
-    clearPendingLabel: async (localId, label) => {
-      await pending.clearPendingLabel(localId, label, owner);
-      if (label.labelPhotoPath) {
-        removeFile(captureFileUri(label.labelPhotoPath));
-      }
-    },
+    clearPendingLabel: (id, label) => clearLabel(id, label, owner),
     markIdentifying: (id) => pending.markIdentifying(id, owner),
     recordResult: (id, response) => recordResult(id, response, owner),
     recordFailure: (id, error, options) => pending.recordAttemptFailure(id, error, options, owner),
@@ -163,15 +165,8 @@ export async function discardPendingLabel(localId: string): Promise<void> {
   const owner = getLocalOwner();
   const row = await pending.getPendingScan(localId, owner);
   if (!row) return;
-  await pending.clearPendingLabel(
-    localId,
-    {
-      labelPhotoPath: row.labelPhotoPath ?? undefined,
-      qrUrl: row.qrUrl ?? undefined,
-    },
-    owner,
-  );
-  if (row.labelPhotoPath) removeFile(captureFileUri(row.labelPhotoPath));
+  const label = { labelPhotoPath: row.labelPhotoPath ?? undefined, qrUrl: row.qrUrl ?? undefined };
+  await clearLabel(localId, label, owner);
 }
 
 /** Flushes now and retries on reconnect and on foreground; the flusher's own backoff covers failures in between. */
@@ -186,16 +181,10 @@ export function startQueueFlusher(): () => void {
   void recovery.then(() => {
     if (active) return currentFlusher.start();
   });
-  const network = addNetworkStateListener((state) => {
-    if (hasInternetSignal(state)) void retryQueue();
-  });
-  const appState = AppState.addEventListener("change", (state) => {
-    if (state === "active") void retryQueue();
-  });
+  const stopRetrying = onForegroundOrReconnect(() => void retryQueue());
   return () => {
     active = false;
-    network.remove();
-    appState.remove();
+    stopRetrying();
     currentFlusher.stop();
     if (flusher === currentFlusher) flusher = undefined;
   };

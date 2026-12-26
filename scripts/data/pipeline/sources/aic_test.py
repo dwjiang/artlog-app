@@ -13,7 +13,7 @@ def rows():
 def test_three_aic_records_match_the_ingest_contract():
     actual = [
         [record.row() if record else None for record in triple]
-        for triple in list(iter_records(rows(), image_width=1686))[:3]
+        for triple in list(iter_records(rows()))[:3]
     ]
     assert actual == [
         [
@@ -36,9 +36,7 @@ def test_three_aic_records_match_the_ingest_contract():
                 "medium": "Oil",
                 "source": "corpus",
                 "sourceId": "1",
-                "imageRef": "https://www.artic.edu/iiif/2/image-1/full/1686,/0/default.jpg",
                 "pageUrl": "https://www.artic.edu/artworks/1",
-                "thumbnailUrl": "https://www.artic.edu/iiif/2/image-1/full/843,/0/default.jpg",
             },
             {
                 "objectKey": "aic:1",
@@ -64,7 +62,6 @@ def test_three_aic_records_match_the_ingest_contract():
                 "accession": "1900.2",
                 "source": "corpus",
                 "sourceId": "2",
-                "imageRef": "https://www.artic.edu/iiif/2/image-2/full/1686,/0/default.jpg",
                 "pageUrl": "https://www.artic.edu/artworks/2",
             },
             {
@@ -90,7 +87,6 @@ def test_three_aic_records_match_the_ingest_contract():
                 "accession": "1900.3",
                 "source": "corpus",
                 "sourceId": "3",
-                "imageRef": "https://www.artic.edu/iiif/2/image-3/full/1686,/0/default.jpg",
                 "pageUrl": "https://www.artic.edu/artworks/3",
             },
             {
@@ -110,10 +106,4 @@ def test_blocked_images_are_not_eligible_and_stale_dump_has_no_current_placement
     assert all(
         obj.imageRef is None and obj.thumbnailUrl is None and placement is None
         for _, obj, placement in result
-    )
-
-
-def test_permitted_smaller_iiif_size_is_used_for_embedding():
-    assert next(iter_records(rows(), image_width=843))[1].imageRef.endswith(
-        "/full/843,/0/default.jpg"
     )

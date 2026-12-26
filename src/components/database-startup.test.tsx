@@ -21,7 +21,6 @@ jest.mock("@/db/client", () => ({
   get db() {
     return mockDb;
   },
-  describeDatabase: jest.fn(),
 }));
 jest.mock("@/lib/installation-storage", () => ({
   getInstallationId: () => mockInstallationId,
@@ -69,7 +68,6 @@ beforeEach(() => {
   mockInstallationId = "test-installation";
   mockPendingErase = false;
   mockDb = createTestDatabase();
-  db.run(sql`ALTER TABLE savedWorks DROP COLUMN photoUpdatedAt`);
   db.run(sql`INSERT INTO savedWorks (owner, localId, savedAt, title, artist)
     VALUES ('device:test-installation', 'work', 1, 'Test painting', 'Test artist')`);
 });
@@ -77,13 +75,6 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   mockDb.$client.close();
-});
-
-it("repairs the missing column before database consumers mount", async () => {
-  await render(<App />);
-
-  expect(screen.getByText("Photo timestamp: 0")).toBeOnTheScreen();
-  expect(reportError).not.toHaveBeenCalled();
 });
 
 it("finishes a failed account erase offline before reopening the journal, then preserves fresh saves", async () => {
@@ -118,18 +109,19 @@ it("finishes a failed account erase offline before reopening the journal, then p
   expect(db.select().from(savedWorks).get()?.title).toBe("New work");
 });
 
-it("keeps consumers behind the gate after a failed repair and recovers on relaunch without losing the collection", async () => {
+it("keeps consumers behind the gate after a failed launch and recovers on relaunch without losing the collection", async () => {
   const error = new Error("disk I/O error");
-  jest.spyOn(db, "run").mockImplementationOnce(() => {
+  jest.spyOn(db, "select").mockImplementationOnce(() => {
     throw error;
   });
   const view = await render(<App />);
 
   expect(screen.getByText("Could not open the local database")).toBeOnTheScreen();
+  expect(screen.getByText("disk I/O error")).toBeOnTheScreen();
   expect(screen.queryByText(/Photo timestamp:/)).toBeNull();
   expect(reportError).toHaveBeenCalledWith(error, "database.initialize", {
     data: {
-      step: "photo_timestamp",
+      step: "owner_setting",
       applied_migrations: bundledMigrationCount,
       bundled_migrations: bundledMigrationCount,
     },
@@ -144,4 +136,13 @@ it("keeps consumers behind the gate after a failed repair and recovers on relaun
   expect(db.get(sql`SELECT title FROM savedWorks`)).toEqual({ title: "Test painting" });
   expect(db.all(sql`SELECT * FROM __drizzle_migrations`)).toEqual(ledger);
   expect(reportError).toHaveBeenCalledTimes(1);
+});
+
+it("reports a migration that fails as the migrate step", async () => {
+  db.run(sql`DELETE FROM __drizzle_migrations`);
+  await render(<App />);
+  expect(screen.getByText("Could not open the local database")).toBeOnTheScreen();
+  expect(reportError).toHaveBeenCalledWith(expect.any(Error), "database.initialize", {
+    data: { step: "migrate", applied_migrations: 0, bundled_migrations: bundledMigrationCount },
+  });
 });

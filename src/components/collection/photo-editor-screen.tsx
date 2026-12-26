@@ -1,6 +1,5 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { Stack, useLocalSearchParams, useNavigation } from "expo-router";
+import { useState } from "react";
 import { Alert, Keyboard, View } from "react-native";
 
 import { EmptyState } from "@/components/empty-state";
@@ -14,8 +13,10 @@ import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { editArtworkPhoto, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import type { ArtworkPhoto } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
 import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
@@ -58,9 +59,7 @@ function PhotoQuery({
   onRetry: () => void;
 }) {
   const photos = useLiveQuery(selectArtworkPhotos(savedId, owner), [savedId, owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "collection.photo.load");
-  }, [photos.error]);
+  useReportError(photos.error, "collection.photo.load");
   const photo = photos.data.find(
     (row) => row.owner === owner && row.savedLocalId === savedId && row.localId === photoId && row.deletedAt === null,
   );
@@ -80,14 +79,11 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   const { scrollRef, regionRef, onScroll, onFieldChange, onFieldContentSizeChange } = useKeyboardReveal(captionFocused);
   const [imageFailed, setImageFailed] = useState(false);
   const works = useLiveQuery(listSavedWorks(photo.owner), [photo.owner]);
-  useEffect(() => {
-    if (works.error) {
-      reportError(works.error, "collection.photo-destinations.load");
-    }
-  }, [works.error]);
+  useReportError(works.error, "collection.photo-destinations.load");
   const destinations = works.data.filter(
     (work) => work.owner === photo.owner && work.localId !== photo.savedLocalId && work.deletedAt === null,
   );
+  const navigation = useNavigation();
   const execute = (
     action: "save" | "move" | "delete",
     patch: Parameters<typeof editArtworkPhoto>[1],
@@ -95,7 +91,8 @@ function PhotoEditor({ photo }: { photo: ArtworkPhoto }) {
   ) => {
     try {
       editArtworkPhoto(photo.localId, patch, photo.owner);
-      leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused()) leave();
     } catch (cause) {
       reportError(cause, "collection.photo.update", { data: { action, retry } });
       showErrorToast("Couldn’t update this photo.", () => execute(action, patch, true));

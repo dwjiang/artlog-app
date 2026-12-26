@@ -4,8 +4,10 @@ import { upsertFromRemote } from "@/db/repos/saved-works";
 import { upsertVisitsFromRemote } from "@/db/repos/visits";
 import { requestCollectionSync } from "@/lib/account/sync-events";
 import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
+import { createListeners } from "@/lib/listeners";
 import { convexErrorCode } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
+import type { Session } from "@/lib/wall/wall-repository";
 import type { RequestContext } from "@/lib/wall/wall-transport";
 import { LIMITS } from "@/shared/journal/limits";
 import { socialErrorMessage } from "@/shared/social/errors";
@@ -13,12 +15,6 @@ import { randomWallStyle } from "@/shared/wall/defaults";
 
 import type { ShareSelection, ShareState, VisitSharingTransport } from "./visit-sharing-transport";
 
-type Session = {
-  owner: string;
-  scope?: string;
-  token: string | null;
-  isCurrent: () => boolean;
-};
 type State = {
   acknowledged: ShareState | null;
   draft: ShareSelection | null;
@@ -27,11 +23,6 @@ type State = {
   profileRequired: boolean;
   conflict: boolean;
 };
-/**
- * `failed`: the server holds no new post. `unconfirmed`: the post was sent, but its answer was lost, cut off, or came
- * after this session ended, so the server may hold it.
- */
-export type PublishOutcome = "published" | "failed" | "unconfirmed";
 type Failure = Pick<State, "error" | "profileRequired" | "conflict">;
 // Every settled request replaces all three fields together, so a conflict or profile prompt never outlives the request
 // that raised it. A retry hides only the error and conflict while it runs: the profile prompt decides whether the share
@@ -84,16 +75,16 @@ export function createVisitSharingController({
   let active: { operation: "load" | "publish"; request: AbortController } | undefined;
   let unsubscribe: (() => void) | undefined;
   let disposed = false;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
-    listeners.forEach((listener) => listener());
+    listeners.emit();
   };
   function reset() {
     active?.request.abort();
     active = undefined;
     state = empty();
-    listeners.forEach((listener) => listener());
+    listeners.emit();
   }
   async function run(
     operation: "load" | "publish",
@@ -208,11 +199,7 @@ export function createVisitSharingController({
             ? acknowledged.saveLocalIds.filter((id) => available.has(id))
             : [...available]
           ).slice(0, LIMITS.selectedSaves),
-          photoSelections: acknowledged.postId
-            ? (acknowledged.photoSelections ?? [])
-            : photoSelections().filter((row) =>
-                [...available].slice(0, LIMITS.selectedSaves).includes(row.saveLocalId),
-              ),
+          photoSelections: acknowledged.postId ? (acknowledged.photoSelections ?? []) : photoSelections(),
           ...(acknowledged.color ? { color: acknowledged.color, pattern: acknowledged.pattern } : randomWallStyle()),
           companionIds: acknowledged.companions.map((person) => person.profileId),
         };
@@ -231,12 +218,7 @@ export function createVisitSharingController({
     return staleNote;
   }
   return {
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     getSnapshot: () => state,
     connect() {
       disposed = false;
@@ -297,28 +279,20 @@ export function createVisitSharingController({
       emit({ draft: keepSelected(draft), ...(patch.withoutReflection === false ? { error: undefined } : {}) });
       return true;
     },
-    publish: async (reviewedReflection?: string, cropSaveLocalIds: string[] = []): Promise<PublishOutcome> => {
-      if (!state.draft || !state.acknowledged || state.acknowledged.removed) return "failed";
+    publish: async (reviewedReflection?: string, cropSaveLocalIds: string[] = []): Promise<boolean> => {
+      if (!state.draft || !state.acknowledged || state.acknowledged.removed) return false;
       const expectedAudience = state.acknowledged.audience;
       const draft = { ...state.draft, reflection: reviewedReflection ?? state.draft.reflection };
-      let request = "unsent" as "unsent" | "sent" | "refused";
-      const published = await run("publish", cropSaveLocalIds, async (context, current, owner) => {
+      return run("publish", cropSaveLocalIds, async (context, current, owner) => {
         const fresh = await transport.getState({ visitLocalId }, context);
         if (!current()) return;
         const staleNote = accept(fresh, draft);
         if (fresh.removed) throw new ConvexError({ code: "not_found" });
         if (staleNote) return false;
         if (fresh.audience !== expectedAudience) throw new ConvexError({ code: "conflict" });
-        request = "sent";
         // A detail photo can replace the framed crop without removing the artwork from the post.
         const frames = state.draft!.frames?.filter(({ saveLocalId }) => cropSaveLocalIds.includes(saveLocalId));
-        const result = await transport
-          .publish({ ...state.draft!, frames, expectedAudience }, context)
-          .catch((cause: unknown) => {
-            // Only a ConvexError is the server's answer; any other failure can follow a post it saved.
-            if (cause instanceof ConvexError) request = "refused";
-            throw cause;
-          });
+        const result = await transport.publish({ ...state.draft!, frames, expectedAudience }, context);
         if (!current()) return;
         accept(result, null);
         // Publishing already succeeded. A failed local write can be recovered by the next journal pull.
@@ -337,8 +311,6 @@ export function createVisitSharingController({
             });
         }
       });
-      if (published) return "published";
-      return request === "sent" ? "unconfirmed" : "failed";
     },
   };
 }

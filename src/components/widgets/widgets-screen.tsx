@@ -106,12 +106,7 @@ export function WidgetsScreen() {
     .map((visit) => ({
       visit,
       works: allArtworks.filter((art) =>
-        encounters.some(
-          (encounter) =>
-            encounter.deletedAt === null
-            && encounter.visitLocalId === visit.localId
-            && encounter.savedLocalId === art.id,
-        ),
+        encounters.some((encounter) => encounter.visitLocalId === visit.localId && encounter.savedLocalId === art.id),
       ),
     }))
     .filter((option) => option.works.length > 0);
@@ -179,7 +174,7 @@ export function WidgetsScreen() {
               <LoadingRing accessibilityLabel="Preparing your widget" />
             </View>
           )}
-          {!loading && !syncing && prepared.length === 0 && (
+          {!loading && !syncing && !error && prepared.length === 0 && (
             <Text variant="secondary" themeColor="textSecondary" style={{ marginTop: 16 }}>
               {allArtworks.length === 0
                 ? "Save a painting to see it in your widget."
@@ -304,7 +299,7 @@ export function WidgetsScreen() {
                   <SettingsGroup>
                     <WidgetSettingRow
                       title="Whole collection"
-                      subtitle={`Rotate through all ${allArtworks.length} saved artworks.`}
+                      subtitle="Rotates through all your saved artworks."
                       selected={preferences.source.kind === "collection"}
                       onPress={() => {
                         update({ source: { kind: "collection" } });

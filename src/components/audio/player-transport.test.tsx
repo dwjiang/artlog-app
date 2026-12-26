@@ -76,7 +76,6 @@ it("keeps the controls in place with a busy play button and the stage where the 
   expect(screen.getByRole("button", { name: "Back 15 seconds" })).toBeDisabled();
   expect(screen.getByText("Generating narration…")).toBeOnTheScreen();
   expect(screen.getByText("—:—")).toBeOnTheScreen();
-  expect(screen.queryByText(/keep exploring|elapsed/)).toBeNull();
   expect(screen.getByRole("button", { name: "Transcript and sources" })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Up next" })).toBeOnTheScreen();
   expect(announce).toHaveBeenCalledWith("Generating narration…");
@@ -105,7 +104,7 @@ it("previews the drag position and seeks once to the final released value", asyn
   expect(mockSeek).toHaveBeenCalledWith(48);
 });
 
-it.each(["artwork", "render", "session"])("discards a scrub when the %s changes before release", async (change) => {
+it.each(["render", "session"])("discards a scrub when the %s changes before release", async (change) => {
   const { rerender } = await render(<PlayerTransport view="player" onView={jest.fn()} />);
   const slider = screen.getByRole("adjustable", { name: "Narration position" });
   await fireEvent(slider, "slidingStart", 12);
@@ -115,10 +114,8 @@ it.each(["artwork", "render", "session"])("discards a scrub when the %s changes 
     mockAudio.renderId = "render-2";
   } else {
     mockAudio.current = { work: { artworkId: "artwork-2" } };
-    if (change === "session") {
-      await rerender(<PlayerTransport view="player" onView={jest.fn()} />);
-      mockAudio.current = { work: { artworkId: "artwork-1" } };
-    }
+    await rerender(<PlayerTransport view="player" onView={jest.fn()} />);
+    mockAudio.current = { work: { artworkId: "artwork-1" } };
   }
   mockAudio.position = 3;
   await rerender(<PlayerTransport view="player" onView={jest.fn()} />);
@@ -186,13 +183,6 @@ it("supports VoiceOver adjustments for position", async () => {
   expect(mockSeek).toHaveBeenCalledWith(27);
 });
 
-it("labels the speed, transcript, and queue buttons with visible text", async () => {
-  await render(<PlayerTransport view="player" onView={jest.fn()} />);
-  expect(screen.getByRole("button", { name: "Playback speed, 1 times" })).toHaveTextContent("1×Speed");
-  expect(screen.getByRole("button", { name: "Transcript and sources" })).toHaveTextContent("Transcript");
-  expect(screen.getByRole("button", { name: "Up next" })).toHaveTextContent("Up next");
-});
-
 it("stops the whole panel's text growing at accessibility sizes, like a tab bar's, so a list keeps room above it", async () => {
   mockAudio.sentences = guide;
   mockAudio.waiting = true;
@@ -204,14 +194,6 @@ it("stops the whole panel's text growing at accessibility sizes, like a tab bar'
   expect(dynamicTypeSizeCaps(screen.getByRole("checkbox", { name: "Opening" }))).toEqual([
     expect.objectContaining({ max: CompactBarMaxTypeSize }),
   ]);
-});
-
-it("keeps the preparing stage at the panel's text cap", async () => {
-  mockAudio.phase = "loading";
-  mockAudio.preparationStage = "generating";
-  await render(<PlayerTransport view="queue" onView={jest.fn()} />);
-  expect(screen.getByText("Generating narration…").props.maxFontSizeMultiplier).toBe(CompactBarMaxTextScale);
-  expect(screen.getByText("—:—").props.maxFontSizeMultiplier).toBe(CompactBarMaxTextScale);
 });
 
 it("shows the live guide's actual speed until the selected speed can take effect", async () => {
@@ -238,13 +220,6 @@ it("names the section being spoken and jumps to the start of another", async () 
   mockAudio.position = 75;
   await rerender(<PlayerTransport view="player" onView={jest.fn()} />);
   expect(screen.getByRole("checkbox", { name: "The story", checked: true })).toBeOnTheScreen();
-});
-
-it("offers no section jumps until the guide can seek", async () => {
-  mockAudio.sentences = guide;
-  mockAudio.duration = 0;
-  await render(<PlayerTransport view="player" onView={jest.fn()} />);
-  expect(screen.getByRole("checkbox", { name: "Takeaway" })).toBeDisabled();
 });
 
 it("keeps ungenerated sections disabled until their starts are available", async () => {

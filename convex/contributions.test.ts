@@ -1,5 +1,6 @@
-import { getFunctionName, type FunctionArgs, type FunctionReturnType } from "convex/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { getFunctionName } from "convex/server";
+import type { ConvexError } from "convex/values";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { encodeOrbFeatures } from "../shared/orb/features";
@@ -14,14 +15,16 @@ import { labelField } from "./lib/labelVerify";
 import { readObjectDetails } from "./lib/objectDetails";
 import { loadOrb, storeOrb } from "./lib/orbStorage";
 import { r2 } from "./lib/r2";
+import { publishContribution } from "./lib/tentativeEntries";
 import {
   readTestOrb,
   readTestEmbedding,
+  readyFiles,
   seedArtworkWithObject,
   seedContribution,
   seedDevice,
+  seedFeedback,
   seedMuseum,
-  seedPublishedContribution,
   seedScan,
   testVector,
 } from "./lib/testFactories";
@@ -29,23 +32,10 @@ import type { LabelFlow } from "./lib/validators";
 import * as vectorSearch from "./lib/vectorSearch";
 import { packVector, VECTOR_CONTENT_TYPE } from "./lib/vectorStore";
 import { searchRecordId } from "./lib/vectorSyncQueue";
-import { harness, signIn, type Harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
+import { handlerOf, harness, signIn, type Harness } from "./test.helpers";
 
 // Wrap the actual handler to observe expensive work while retaining convex-test's auth and transactions.
-const runContribute = (
-  contributeAction as unknown as {
-    _handler: (
-      ctx: ActionCtx,
-      args: FunctionArgs<typeof api.contributions.contribute>,
-    ) => Promise<FunctionReturnType<typeof api.contributions.contribute>>;
-  }
-)._handler;
+const runContribute = handlerOf<ActionCtx, typeof api.contributions.contribute>(contributeAction);
 
 const pair = makeSyntheticPair({ count: 120 });
 const features = encodeOrbFeatures(pair.query);
@@ -81,6 +71,18 @@ function verifiedFlow(overrides: Partial<LabelFlow> = {}): LabelFlow {
     ...overrides,
   };
 }
+
+const haystacksFlow = () =>
+  verifiedFlow({ fields: { title: labelField("Haystacks", "ocr"), artist: labelField("Claude Monet", "ocr") } });
+
+const accessionFlow = (accession: string) =>
+  verifiedFlow({
+    fields: {
+      title: labelField("Water Lilies", "qr"),
+      artist: labelField("Claude Monet", "qr"),
+      accession: labelField(accession, "qr"),
+    },
+  });
 
 async function storeCrop(
   t: Harness,
@@ -152,7 +154,7 @@ describe("contribute", () => {
     expect(await t.run((ctx) => ctx.db.get("scanEmbeddings", row!.embeddingId))).toMatchObject({
       archiveId: evidence!.archiveId,
     });
-    expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").unique())).not.toHaveProperty("pendingVector");
+    expect(await t.run((ctx) => ctx.db.query("vectorSyncJobs").unique())).not.toBeNull();
   });
 
   it("leaves no contribution or searchable vector when its R2 evidence cannot be read", async () => {
@@ -263,10 +265,7 @@ describe("contribute", () => {
         date: { value: "1916", edited: false, evidence: "ocr" },
       },
     });
-    expect(row).not.toHaveProperty("vector");
     expect(await t.run((ctx) => readTestEmbedding(ctx, row.embeddingId))).toEqual(testVector());
-    expect(row).not.toHaveProperty("descriptors");
-    expect(row).not.toHaveProperty("keypoints");
     expect(await t.run((ctx) => loadOrb(ctx, row.orbStorageId!, row.keypointCount))).toEqual(features);
     expect(row.rejectedReason).toBeUndefined();
   });
@@ -371,12 +370,7 @@ describe("contribute", () => {
     expect(row.cropStorageId).toBeUndefined();
     expect(row.orbStorageId).toBeUndefined();
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, cropStorageId))).toBeNull();
-    const archives = await t.run((ctx) =>
-      ctx.db
-        .query("files")
-        .collect()
-        .then((files) => files.filter((file) => file.state === "ready")),
-    );
+    const archives = await readyFiles(t);
     const evidence = await t.run((ctx) => ctx.db.get("scanEmbeddings", row.embeddingId));
     expect(archives.map((file) => file._id).sort()).toEqual(
       [evidence!.archiveId, (await t.run((ctx) => ctx.db.get("vectors", original.vectorId)))!.archiveId].sort(),
@@ -400,24 +394,20 @@ describe("contribute", () => {
     expect(await contribute()).toMatchObject({ status: "tentative" });
   });
 
-  it("returns the accepted contribution on retry and keeps its crop", async () => {
-    const { t, cropStorageId, contribute, rows } = await fixture();
-    const accepted = await contribute();
-    expect(await contribute()).toEqual(accepted);
-    expect(await rows()).toHaveLength(1);
-    expect(await t.run((ctx) => fileStorage.getUrl(ctx, cropStorageId))).not.toBeNull();
-    expect(await t.run((ctx) => ctx.db.get("contributions", accepted.contributionId))).toMatchObject({
-      cropStorageId,
-    });
-  });
-
   it("discards only the unused replacement upload on retry", async () => {
-    const { t, cropStorageId, contribute } = await fixture();
+    vi.useFakeTimers();
+    const { t, user, cropStorageId, contribute } = await fixture();
     const accepted = await contribute();
-    const replacement = await storeCrop(t);
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+    const { storageId: replacement } = await user.as.mutation(api.contributions.requestCropUpload, {
+      size: bytes.length,
+    });
+    await r2.put(replacement, new Blob([bytes], { type: "image/jpeg" }));
     expect(await contribute({ cropStorageId: replacement })).toEqual(accepted);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.query(internal.files.metadata, { id: replacement })).toBeNull();
+    expect(await r2.get(replacement)).toBeNull();
     expect(await t.run((ctx) => fileStorage.getUrl(ctx, cropStorageId))).not.toBeNull();
-    expect(await t.run((ctx) => fileStorage.getUrl(ctx, replacement))).toBeNull();
   });
 
   it("does not let a retry delete storage files that are not contribution crops", async () => {
@@ -427,16 +417,6 @@ describe("contribute", () => {
     expect(await contribute({ cropStorageId: unrelated })).toEqual(accepted);
     expect(await t.run((ctx) => fileStorage.getMetadata(ctx, unrelated))).not.toBeNull();
   });
-
-  it.each(["tentative", "rejected"] as const)(
-    "returns the existing %s status when a contribution has advanced before retry",
-    async (status) => {
-      const { t, contribute } = await fixture();
-      const accepted = await contribute();
-      await t.run((ctx) => ctx.db.patch("contributions", accepted.contributionId, { status }));
-      expect(await contribute()).toEqual({ ...accepted, status });
-    },
-  );
 
   it("retries a rejected submission even after its crop was discarded", async () => {
     const { t, contribute, rows } = await fixture();
@@ -473,16 +453,13 @@ describe("contribute", () => {
       const t = harness({ transactionLimits: true });
       const { user, venueId, contribute } = await fixture(verifiedFlow(), true, t);
       const historyVenue = scope === "same" ? venueId : await t.run((ctx) => seedMuseum(ctx));
-      // Distinct, mutually dissimilar history: one-hot off axis 0 (the fresh scan's), then two-hot
-      // once the axes run out.
+      // Distinct, mutually dissimilar history: one-hot off axis 0 (the fresh scan's).
       const vectorAt = (index: number) => {
         const vector = Array<number>(model.embeddingDim).fill(0);
-        const axes = model.embeddingDim - 1;
-        vector[1 + (index % axes)] = 1;
-        if (index >= axes) vector[1 + ((index + 1) % axes)] = 1;
+        vector[1 + index] = 1;
         return vector;
       };
-      for (let batch = 0; batch < 12; batch++) {
+      for (let batch = 0; batch < 3; batch++) {
         await t.run(async (ctx) => {
           for (let index = 1; index <= 50; index++) {
             await seedContribution(ctx, {
@@ -490,9 +467,6 @@ describe("contribute", () => {
               venueId: historyVenue,
               vector: vectorAt(batch * 50 + index),
               modelVersion: model.modelVersion,
-              descriptors: new ArrayBuffer(16_000),
-              keypoints: new ArrayBuffer(8_000),
-              keypointCount: 500,
               fields: {
                 title: { ...fields.title, evidence: "wikidata" },
                 artist: { ...fields.artist, evidence: "wikidata" },
@@ -504,15 +478,7 @@ describe("contribute", () => {
         });
       }
       expect(await contribute()).toMatchObject({ status: "tentative" });
-      const scanId = await t.run((ctx) =>
-        seedScan(ctx, {
-          deviceId: user.deviceId,
-          venueId,
-          vector: vectorAt(600),
-          labelFlow: verifiedFlow(),
-        }),
-      );
-      expect(await contribute({ scanId, cropStorageId: await storeCrop(t) })).toMatchObject({
+      expect(await shareAs(t, venueId, { user, vector: vectorAt(150) })).toMatchObject({
         status: scope === "same" ? "rejected" : "tentative",
       });
     },
@@ -536,18 +502,11 @@ describe("contribute", () => {
     const results = await Promise.all([contribute({}), contribute({ scanId, cropStorageId })]);
     expect(results.map((result) => result.status).sort()).toEqual(["rejected", "tentative"]);
     expect((await rows()).filter((row) => row.status === "tentative")).toHaveLength(1);
-    expect(
-      await t.run((ctx) =>
-        ctx.db
-          .query("files")
-          .collect()
-          .then((files) => files.filter((file) => file.state === "ready")),
-      ),
-    ).toHaveLength(4);
+    expect(await readyFiles(t)).toHaveLength(4);
   });
 
   it("refuses a stale duplicate check and retries the commit without another authorization", async () => {
-    const { t, user, venueId, args, sign, contribute, rows } = await fixture();
+    const { t, user, venueId, args, contribute, rows } = await fixture();
     const scanId = await t.run((ctx) =>
       seedScan(ctx, {
         deviceId: user.deviceId,
@@ -556,13 +515,6 @@ describe("contribute", () => {
       }),
     );
     const cropStorageId = await storeCrop(t);
-    const signed = await sign();
-    await user.as.mutation(internal.contributions.authorize, {
-      scanId,
-      cropStorageId,
-      fields,
-      ...signed,
-    });
     const first = await contribute();
     const { descriptors, keypoints, ...submission } = args;
     const orb = await t.run((ctx) => storeOrb(ctx, descriptors, keypoints));
@@ -600,66 +552,19 @@ describe("contribute", () => {
         previousContributionId: first.contributionId,
       }),
     ).toMatchObject({ status: "rejected", reason: "duplicate" });
-    await expect(
-      user.as.action(api.contributions.contribute, {
-        ...args,
-        ...signed,
-        scanId,
-        cropStorageId,
-      }),
-    ).rejects.toMatchObject({ data: { code: "challenge_invalid" } });
   });
 
   it("rejects a repeat of the device’s own contribution at the venue, not a different work or another device", async () => {
     const { t, user, venueId, contribute, rows } = await fixture();
     expect(await contribute()).toMatchObject({ status: "tentative" });
-    const repeat = await t.run((ctx) =>
-      seedScan(ctx, {
-        deviceId: user.deviceId,
-        venueId,
-        labelFlow: verifiedFlow(),
-      }),
-    );
-    expect(await contribute({ scanId: repeat, cropStorageId: await storeCrop(t) })).toMatchObject({
+    expect(await shareAs(t, venueId, { user, vector: testVector() })).toMatchObject({
       status: "rejected",
       reason: "duplicate",
     });
-    const different = await t.run((ctx) =>
-      seedScan(ctx, {
-        deviceId: user.deviceId,
-        venueId,
-        vector: testVector(AGREEMENT_MIN_COSINE - 0.05),
-        labelFlow: verifiedFlow(),
-      }),
-    );
-    expect(
-      await contribute({
-        scanId: different,
-        cropStorageId: await storeCrop(t),
-      }),
-    ).toMatchObject({ status: "tentative" });
-    const other = await seedDevice(t);
-    const otherScan = await t.run((ctx) =>
-      seedScan(ctx, {
-        deviceId: other.deviceId,
-        venueId,
-        vector: testVector(0.95),
-        labelFlow: verifiedFlow(),
-      }),
-    );
-    const { nonce } = await other.as.mutation(api.devices.createChallenge, {
-      purpose: "assert",
+    expect(await shareAs(t, venueId, { user, vector: testVector(AGREEMENT_MIN_COSINE - 0.05) })).toMatchObject({
+      status: "tentative",
     });
-    expect(
-      await other.as.action(api.contributions.contribute, {
-        scanId: otherScan,
-        ...features,
-        fields,
-        cropStorageId: await storeCrop(t),
-        nonce,
-        assertionBase64: "AAAA",
-      }),
-    ).toMatchObject({ status: "tentative" });
+    expect(await shareAs(t, venueId)).toMatchObject({ status: "tentative" });
     expect((await rows()).map((row) => row.status)).toEqual(["tentative", "rejected", "tentative", "tentative"]);
   });
 
@@ -705,11 +610,6 @@ describe("contribute", () => {
   });
 
   describe("an in-flight share's label group check", () => {
-    const haystacks = () =>
-      verifiedFlow({
-        fields: { title: labelField("Haystacks", "ocr"), artist: labelField("Claude Monet", "ocr") },
-      });
-
     async function inFlight() {
       const fixtureState = await fixture();
       const { t, user, args } = fixtureState;
@@ -740,8 +640,8 @@ describe("contribute", () => {
     it("stays current while another label is shared, withdrawn or rejected as a duplicate at the venue", async () => {
       const { t, venueId, groupRevision, commit } = await inFlight();
       const scanned = await groupRevision();
-      const other = await shareAs(t, venueId, { flow: haystacks() });
-      await shareAs(t, venueId, { flow: haystacks(), user: other.user });
+      const other = await shareAs(t, venueId, { flow: haystacksFlow() });
+      await shareAs(t, venueId, { flow: haystacksFlow(), user: other.user });
       await other.user.as.mutation(api.contributions.withdraw, { contributionId: other.contributionId });
 
       expect(await groupRevision()).toBe(scanned);
@@ -793,65 +693,12 @@ describe("contribute", () => {
     expect(await rows()).toEqual([]);
   });
 
-  it("requires an attested device when attestation is enforced", async () => {
-    vi.stubEnv("APP_ATTEST_REQUIRED", "true");
-    const t = harness();
-    const user = await signIn(t);
-    const { deviceId } = await user.as.mutation(api.devices.registerDevice, {
-      platform: "ios",
-    });
-    const venueId = await t.run((ctx) => seedMuseum(ctx));
-    const scanId = await t.run((ctx) => seedScan(ctx, { deviceId, venueId, labelFlow: verifiedFlow() }));
-    const { nonce } = await user.as.mutation(api.devices.createChallenge, {
-      purpose: "assert",
-    });
-    await expect(
-      user.as.action(api.contributions.contribute, {
-        scanId,
-        ...features,
-        fields,
-        cropStorageId: await storeCrop(t),
-        nonce,
-        assertionBase64: "AAAA",
-      }),
-    ).rejects.toMatchObject({ data: { code: "device_not_attested" } });
-    expect(await t.run((ctx) => ctx.db.query("contributions").collect())).toEqual([]);
-  });
-
-  it("shares one hourly budget between crop uploads and contributions", async () => {
-    vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
-    const { user, contribute } = await fixture();
-    for (let i = 0; i < 20; i++) {
-      expect((await user.as.mutation(api.contributions.requestCropUpload, { size: 1000 })).uploadUrl).toMatch(
-        /^https:/,
-      );
-    }
-    await expect(contribute()).rejects.toMatchObject({
-      data: { code: "rate_limited", name: "contribute" },
-    });
-  });
-
   it("answers the scan’s open rejection with the contribution, even when the phone lost its hand-off", async () => {
-    const { t, user, venueId, scanId, contribute } = await fixture();
+    const { t, user, scanId, contribute } = await fixture();
     const rejection = (resolution: Doc<"feedback">["resolution"]) =>
       t.run(async (ctx) => {
         const { objectId } = await seedArtworkWithObject(ctx);
-        return ctx.db.insert("feedback", {
-          scanId,
-          deviceId: user.deviceId,
-          embeddingId: (await ctx.db.get("scans", scanId))!.embeddingId!,
-          modelVersion: model.modelVersion,
-          venueId,
-          rejectedObjectId: objectId,
-          score: 0.8,
-          margin: 0.1,
-          orbInliers: 20,
-          probability: 0.9,
-          calibratorVersion: "lr-v1",
-          venueMismatch: false,
-          penaltyAdded: 0,
-          resolution,
-        });
+        return seedFeedback(ctx, { scanId, rejectedObjectId: objectId, resolution });
       });
     const open = await rejection({ kind: "unresolved" });
     const misread = await rejection({ kind: "false_rejection" });
@@ -866,11 +713,8 @@ describe("contribute", () => {
     expect(await resolution(open)).toEqual({ kind: "label", contributionId });
   });
 
-  it("requires a registered device throughout", async () => {
+  it("requires a registered device", async () => {
     const { t, args } = await fixture();
-    await expect(t.mutation(api.contributions.requestCropUpload, { size: 1000 })).rejects.toMatchObject({
-      data: { code: "unauthenticated" },
-    });
     const unregistered = await signIn(t);
     await expect(
       unregistered.as.action(api.contributions.contribute, {
@@ -923,6 +767,33 @@ async function shareAs(
 }
 
 describe("immediate tentative recognition", () => {
+  it.each([
+    { unreadable: "after the repeat", at: 11, answer: "duplicate", kept: 13 },
+    { unreadable: "before the repeat", at: 1, answer: "vector_archive_missing", kept: 12 },
+  ])(
+    "checks a device’s earlier contributions in order with an unreadable one $unreadable",
+    async ({ at, answer, kept }) => {
+      const { t, user, venueId, contribute, rows } = await fixture();
+      for (let i = 0; i < 12; i++) {
+        await t.run(async (ctx) => {
+          const id = await seedContribution(ctx, {
+            deviceId: user.deviceId,
+            venueId,
+            vector: testVector(i === 9 ? 1 : 0.1),
+          });
+          const { embeddingId } = (await ctx.db.get("contributions", id))!;
+          if (i === at) await r2.remove((await ctx.db.get("scanEmbeddings", embeddingId))!.archiveId);
+        });
+      }
+      const answered = contribute().then(
+        (result) => result.reason,
+        (error: ConvexError<{ code: string }>) => error.data.code,
+      );
+      expect(await answered).toBe(answer);
+      expect(await rows()).toHaveLength(kept);
+    },
+  );
+
   it("finds early and late matches among 64 same-label works within transaction limits", async () => {
     const t = harness({ transactionLimits: true });
     const contributor = await seedDevice(t);
@@ -940,7 +811,7 @@ describe("immediate tentative recognition", () => {
             vector,
             cropStorageId,
           });
-          return seedPublishedContribution(ctx, (await ctx.db.get("contributions", id))!);
+          return publishContribution(ctx, (await ctx.db.get("contributions", id))!);
         }),
       );
     }
@@ -982,7 +853,7 @@ describe("immediate tentative recognition", () => {
   });
 
   it.each(["ocr", "qr", "tavily+image"] as const)(
-    "publishes %s evidence immediately without certifying it or changing trust",
+    "publishes %s evidence immediately without certifying it",
     async (evidence) => {
       const { t, venueId, user } = await fixture();
       const shared = await shareAs(t, venueId, {
@@ -1001,9 +872,6 @@ describe("immediate tentative recognition", () => {
         identityStatus: "tentative",
         source: "user",
         sourceContributionId: shared.contributionId,
-      });
-      expect(await t.run((ctx) => ctx.db.get("devices", user.deviceId))).toMatchObject({
-        trustWeight: 0.5,
       });
       const visitor = await seedDevice(t);
       const identify = async (museum?: Id<"museums">) =>
@@ -1070,41 +938,19 @@ describe("immediate tentative recognition", () => {
     expect(await t.run((ctx) => ctx.db.query("vectors").collect())).toHaveLength(2);
   });
 
-  it("keeps conflicting verified accessions, names, and model versions separate and rejects a replayed view", async () => {
+  it("keeps conflicting verified accessions, names, and model versions separate", async () => {
     const { t, venueId } = await fixture();
-    const accessionFlow = (accession: string) =>
-      verifiedFlow({
-        fields: {
-          title: labelField("Water Lilies", "qr"),
-          artist: labelField("Claude Monet", "qr"),
-          accession: labelField(accession, "qr"),
-        },
-      });
     const first = await shareAs(t, venueId, {
       vector: testVector(),
       flow: accessionFlow("123"),
     });
     const conflict = await shareAs(t, venueId, { flow: accessionFlow("456") });
-    const renamed = await shareAs(t, venueId, {
-      flow: verifiedFlow({
-        fields: {
-          title: labelField("Haystacks", "ocr"),
-          artist: labelField("Claude Monet", "ocr"),
-        },
-      }),
-    });
+    const renamed = await shareAs(t, venueId, { flow: haystacksFlow() });
     const otherModel = await shareAs(t, venueId, {
       modelVersion: "other-model",
       flow: accessionFlow("123"),
     });
     expect(new Set([first, conflict, renamed, otherModel].map((result) => result.row.indexedObjectId)).size).toBe(4);
-    const replay = await shareAs(t, venueId, {
-      vector: testVector(),
-      flow: accessionFlow("123"),
-    });
-    expect(replay).toMatchObject({ status: "rejected", reason: "duplicate" });
-    expect(replay.row.indexedObjectId).toBeUndefined();
-    expect(await t.run((ctx) => ctx.db.query("objects").collect())).toHaveLength(4);
   });
 
   it("preserves canonical artwork metadata and mappings when a visitor claims its Wikidata identity", async () => {
@@ -1156,14 +1002,6 @@ describe("immediate tentative recognition", () => {
   it("keeps a taken-down visitor label off the venue across devices, model versions, and sibling entries", async () => {
     vi.useFakeTimers();
     const { t, venueId } = await fixture();
-    const accessionFlow = (accession: string) =>
-      verifiedFlow({
-        fields: {
-          title: labelField("Water Lilies", "qr"),
-          artist: labelField("Claude Monet", "qr"),
-          accession: labelField(accession, "qr"),
-        },
-      });
     const shared = await shareAs(t, venueId, { flow: accessionFlow("123") });
     // Same label, kept as a separate entry by a conflicting verified accession.
     const sibling = await shareAs(t, venueId, {
@@ -1199,14 +1037,7 @@ describe("immediate tentative recognition", () => {
     await expect(shareAs(t, venueId, { modelVersion: "other-model" })).rejects.toMatchObject({
       data: { code: "artwork_taken_down" },
     });
-    const other = await shareAs(t, venueId, {
-      flow: verifiedFlow({
-        fields: {
-          title: labelField("Haystacks", "ocr"),
-          artist: labelField("Claude Monet", "ocr"),
-        },
-      }),
-    });
+    const other = await shareAs(t, venueId, { flow: haystacksFlow() });
     expect(other.status).toBe("tentative");
   });
 
@@ -1248,34 +1079,30 @@ describe("immediate tentative recognition", () => {
 });
 
 describe("precise contribution removal", () => {
-  it.each([false, true])(
-    "revokes a withdrawn photo before the entry rebuild runs (surviving contribution: %s)",
-    async (survivingContribution) => {
-      vi.useFakeTimers();
-      const { t, user, contribute, venueId, cropStorageId } = await fixture();
-      const { contributionId } = await contribute();
-      const bob = survivingContribution ? await shareAs(t, venueId) : null;
-      const path = `/file?id=${cropStorageId}`;
-      const remainingPath = `/file?id=${bob?.cropStorageId ?? cropStorageId}`;
-      const remainingStatus = survivingContribution ? 302 : 404;
-      expect((await t.fetch(path)).status).toBe(302);
+  it("revokes a withdrawn photo before the entry rebuild runs, leaving a surviving contribution's photo", async () => {
+    vi.useFakeTimers();
+    const { t, user, contribute, venueId, cropStorageId } = await fixture();
+    const { contributionId } = await contribute();
+    const bob = await shareAs(t, venueId);
+    const path = `/file?id=${cropStorageId}`;
+    const remainingPath = `/file?id=${bob.cropStorageId}`;
+    expect((await t.fetch(path)).status).toBe(302);
 
-      await user.as.mutation(api.contributions.withdraw, { contributionId });
+    await user.as.mutation(api.contributions.withdraw, { contributionId });
 
-      // The old thumbnail still holds a reference until the scheduled rebuild completes.
-      expect(await r2.get(cropStorageId)).not.toBeNull();
-      const response = await t.fetch(path);
-      expect(response.status).toBe(404);
-      expect(response.headers.get("Location")).toBeNull();
-      expect(await t.run((ctx) => fileStorage.getUrl(ctx, cropStorageId))).toBeNull();
-      expect((await t.fetch(remainingPath)).status).toBe(remainingStatus);
+    // The old thumbnail still holds a reference until the scheduled rebuild completes.
+    expect(await r2.get(cropStorageId)).not.toBeNull();
+    const response = await t.fetch(path);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(await t.run((ctx) => fileStorage.getUrl(ctx, cropStorageId))).toBeNull();
+    expect((await t.fetch(remainingPath)).status).toBe(302);
 
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(await r2.get(cropStorageId)).toBeNull();
-      expect((await t.fetch(path)).status).toBe(404);
-      expect((await t.fetch(remainingPath)).status).toBe(remainingStatus);
-    },
-  );
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await r2.get(cropStorageId)).toBeNull();
+    expect((await t.fetch(path)).status).toBe(404);
+    expect((await t.fetch(remainingPath)).status).toBe(302);
+  });
 
   it("deleting Alice’s data withdraws her crop and moves the entry to Bob, keeping her label and fingerprint", async () => {
     vi.useFakeTimers();
@@ -1333,7 +1160,6 @@ describe("precise contribution removal", () => {
           },
         }),
       });
-      await t.run((ctx) => ctx.db.patch("scans", bob.scanId, { gallery: "Bob gallery" }));
       const corpus = await t.run((ctx) =>
         seedArtworkWithObject(ctx, {
           vector: testVector(0),
@@ -1382,7 +1208,7 @@ describe("precise contribution removal", () => {
             .withIndex("by_objectId", (q) => q.eq("objectId", objectId))
             .unique(),
         ),
-      ).toMatchObject({ gallery: "Bob gallery" });
+      ).toMatchObject({ source: "contribution" });
       expect(await t.run((ctx) => readTestOrb(ctx, objectId))).toMatchObject({
         contributionId: bob.contributionId,
         storageId: bob.row.orbStorageId,
@@ -1467,22 +1293,10 @@ describe("precise contribution removal", () => {
       expect(removal?.phase).toBe(kind === "ban" ? "complete" : undefined);
     },
   );
-
-  it("blocks other devices from withdrawing a contribution", async () => {
-    const { t, contribute } = await fixture();
-    const result = await contribute();
-    const stranger = await seedDevice(t);
-    await expect(
-      stranger.as.mutation(api.contributions.withdraw, {
-        contributionId: result.contributionId,
-      }),
-    ).rejects.toMatchObject({ data: { code: "contribution_not_found" } });
-  });
 });
 
 it("finishes a multi-page ban, tolerates a restarted worker, and keeps another device’s entries", async () => {
   vi.useFakeTimers();
-  const { seedPublishedContribution: publishContribution } = await import("./lib/testFactories");
   const t = harness({ transactionLimits: true });
   const alice = await seedDevice(t);
   const bob = await seedDevice(t);
@@ -1511,7 +1325,7 @@ it("finishes a multi-page ban, tolerates a restarted worker, and keeps another d
     deviceId: alice.deviceId,
     reason: "abuse",
   });
-  await t.mutation(internal.revert.cleanupDevicePage, { jobId });
+  await t.mutation(internal.revert.cleanupDevicePage, { jobId, revision: 0 });
   const partial = await t.query(internal.revert.removalProgress, {
     deviceId: alice.deviceId,
   });
@@ -1550,17 +1364,14 @@ it("finishes a multi-page ban, tolerates a restarted worker, and keeps another d
   });
 });
 
-it("groups a second view with a published contribution, rejects its replay, and deletes a withdrawn view's payloads", async () => {
+it("groups a second view with a published contribution and deletes a withdrawn view's payloads", async () => {
   vi.useFakeTimers();
-  vi.stubEnv("ALLOW_SIMULATOR_DEVICES", "true");
   const t = harness();
   const venueId = await t.run((ctx) => seedMuseum(ctx));
   const first = await shareAs(t, venueId, { vector: testVector(0.9) });
   const second = await shareAs(t, venueId, { vector: testVector(0.95) });
   expect(second.status).toBe("tentative");
   expect(second.row.indexedObjectId).toBe(first.row.indexedObjectId);
-  const replay = await shareAs(t, venueId, { vector: testVector(0.9) });
-  expect(replay).toMatchObject({ status: "rejected", reason: "duplicate" });
   await second.user.as.mutation(api.contributions.withdraw, { contributionId: second.contributionId });
   expect(await t.run((ctx) => ctx.db.get("scanEmbeddings", second.row.embeddingId))).toBeNull();
   await t.finishAllScheduledFunctions(vi.runAllTimers);

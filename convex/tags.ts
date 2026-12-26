@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 
+import { compareText } from "../shared/compare-text";
 import { catalogMedia } from "../shared/social/contracts";
 import { normalizeHashtag, normalizeTagPrefix } from "../shared/social/hashtags";
 import { isOffensive } from "../shared/social/offensive-text";
@@ -27,7 +28,7 @@ const COVER_SCAN = 100;
 const publicCount = async (ctx: Parameters<typeof tagStats>[0], tag: string) =>
   (await tagStats(ctx, tag))?.publicCount ?? 0;
 const byCount = (a: { tag: string; count: number }, b: { tag: string; count: number }) =>
-  b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0);
+  b.count - a.count || compareText(a.tag, b.tag);
 
 /** A tag page's heading; null for text that can't be a tag or a tag that never gets a page. */
 export const get = query({
@@ -49,7 +50,7 @@ export const search = query({
     if (!start) return [];
     const stats = await ctx.db
       .query("tagStats")
-      .withIndex("by_tag", (q) => q.gte("tag", start).lt("tag", `${start}￿`))
+      .withIndex("by_tag", (q) => q.gte("tag", start).lt("tag", `${start}\u{10FFFF}`))
       .take(PREFIX_SCAN);
     return stats
       .map((row) => ({ tag: row.tag, count: row.publicCount }))

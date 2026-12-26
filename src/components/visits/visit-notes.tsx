@@ -1,7 +1,7 @@
 import { Host, Switch } from "@expo/ui";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { AppState, StyleSheet, View } from "react-native";
+import { AppState, StyleSheet, View, type TextInputProps } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { MotionPressable } from "@/components/motion-pressable";
@@ -33,6 +33,9 @@ type VisitNotesProps = {
   companionIds?: readonly Id<"profiles">[];
   /** Hears each edit to the note, as `useNoteEdited` does for a parent that holds the note for its own Save. */
   onDraftChange?: (text: string) => void;
+  /** Tells a page that keeps the note above the keyboard when and where the person types. */
+  onFocusChange?: (focused: boolean) => void;
+  onChange?: TextInputProps["onChange"];
   ref?: Ref<VisitNotesHandle>;
 };
 type NoteDraft = {
@@ -53,6 +56,8 @@ function persist(note: NoteDraft, sync = true) {
   clearTimeout(note.timer);
   const { text } = note;
   if (!note.pending && text === note.savedText && !(sync && note.unsynced)) {
+    // The text can be back to the saved note after a save failed.
+    note.onResult();
     return Promise.resolve(true);
   }
   note.pending++;
@@ -98,6 +103,8 @@ function NoteField({
   sharing,
   companionIds = [],
   onDraftChange,
+  onFocusChange,
+  onChange,
   ref,
 }: VisitNotesProps) {
   const [draft, setDraft] = useState(visit.reflection ?? "");
@@ -144,15 +151,15 @@ function NoteField({
       [autoSave],
     ),
   );
-  const shareForm = sharing !== undefined;
   useEffect(() => {
     const note = latest.current;
-    // A sharing conflict can hide the focused field before iOS delivers its blur.
-    if ((!note.focused || shareForm) && note.text === note.savedText) {
-      note.text = note.savedText = visit.reflection ?? "";
-      setDraft(note.text);
-    }
-  }, [visit.reflection, shareForm]);
+    const reflection = visit.reflection ?? "";
+    if (note.text !== note.savedText) return;
+    // This field's own save comes back trimmed; taking it while the person types would drop the space they just typed.
+    if (note.focused && reflection === note.savedText.trim()) return;
+    note.text = note.savedText = reflection;
+    setDraft(reflection);
+  }, [visit.reflection]);
 
   const change = (text: string) => {
     const note = latest.current;
@@ -165,6 +172,10 @@ function NoteField({
         void persist(note, false);
       }, 500);
     }
+  };
+  const setFocused = (focused: boolean) => {
+    latest.current.focused = focused;
+    onFocusChange?.(focused);
   };
   const tagging = useRichTextInput({
     text: draft,
@@ -204,7 +215,11 @@ function NoteField({
             fullWidth={false}
             disabled={!editable}
             onPress={() => {
-              if (editing) void persist(latest.current);
+              if (editing) {
+                // A focused field can close before iOS delivers its blur.
+                setFocused(false);
+                void persist(latest.current);
+              }
               setEditing(!editing);
             }}
           />
@@ -215,12 +230,11 @@ function NoteField({
       ) : editing ? (
         <>
           <VisitNoteInput
-            onFocus={() => {
-              latest.current.focused = true;
-            }}
+            onFocus={() => setFocused(true)}
             {...tagging.inputProps}
+            onChange={onChange}
             onBlur={() => {
-              latest.current.focused = false;
+              setFocused(false);
               if (autoSave) void persist(latest.current);
             }}
             autoFocus={autoSave}

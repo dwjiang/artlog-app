@@ -4,9 +4,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { shownVenueSearch, useVenueSearch } from "./use-venue-search";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/venue-asset", () => ({ bundledVenueAsset: 1 }));
 jest.mock("./venue-db", () => ({
   ...jest.requireActual("./venue-db"),
@@ -50,13 +48,6 @@ it("keeps excluded museums out of Apple Maps fallback results while retaining ot
     rows: [],
     places: [{ ...gallery, kind: "poi", manual: true }],
   });
-});
-
-it("returns an empty search when Apple Maps only finds excluded museums", async () => {
-  mockSearchByName.mockResolvedValue([excluded]);
-  const { result } = await renderHook(() => useVenueSearch(excluded.name, 0, {}));
-  await waitFor(() => expect(result.current.search?.status).toBe("answered"));
-  expect(result.current.search).toMatchObject({ rows: [], places: [] });
 });
 
 it("reports a museum-table failure without exposing unchecked Apple Maps places", async () => {

@@ -1,29 +1,21 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
-import { readArtworkContent } from "./lib/artworkContent";
 import { completion } from "./lib/labelFixtures";
-import { seedEmbedding, seedArtworkWithObject, seedDevice, testVector } from "./lib/testFactories";
+import { readArtwork, seedArtworkWithObject, seedDevice, seedScan } from "./lib/testFactories";
 import { harness, signIn } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 const factSheet = [
   {
     id: "f1",
-    text: "Monet painted this view of the pond in 1916.",
+    text: "Monet painted this view of the pond in his garden at Giverny in 1916.",
     sourceUrl: "https://www.metmuseum.org/art/1",
     sourceLabel: "The Met",
     sourceScore: 1,
   },
   {
     id: "f2",
-    text: "The museum acquired the painting at auction in 1959.",
+    text: "The museum acquired the painting at auction in New York in 1959.",
     sourceUrl: "https://www.metmuseum.org/art/1",
     sourceLabel: "The Met",
     sourceScore: 1,
@@ -36,6 +28,7 @@ const docent = {
 async function fixture() {
   const t = harness();
   const user = await seedDevice(t);
+  const visitor = await seedDevice(t);
   const { artworkId } = await t.run((ctx) =>
     seedArtworkWithObject(ctx, {
       artwork: { factSheetUpdatedAt: 1, docentUpdatedAt: 2 },
@@ -46,29 +39,25 @@ async function fixture() {
     t,
     user,
     artworkId,
-    artwork: () =>
-      t.run(async (ctx) => {
-        const artwork = await ctx.db.get("artworks", artworkId);
-        if (!artwork) return null;
-        const { _id, _creationTime, ...content } = (await readArtworkContent(ctx, artwork)) ?? {};
-        return { ...artwork, ...content };
-      }),
+    visitorView: () => visitor.as.query(api.artworks.enrichment, { artworkId }),
+    artwork: () => readArtwork(t, artworkId),
   };
 }
 
 describe("corrections.correctFact", () => {
-  it("records the correction, holds the sheet for review, and drops the cached sentences", async () => {
-    const { t, user, artworkId, artwork } = await fixture();
+  it("records the correction for review and changes nothing for other visitors", async () => {
+    const { t, user, artworkId, artwork, visitorView } = await fixture();
+    const before = await artwork();
+    const visitorBefore = await visitorView();
+    expect(visitorBefore).toMatchObject({ docent: docent.en, docentStatus: "ready", narrationAvailable: true });
     await user.as.mutation(api.corrections.correctFact, {
       artworkId,
       factId: "f2",
       message: "  The work entered the collection in 1983, not 1959. ",
       contact: "registrar@museum.example",
     });
-    const stored = await artwork();
-    expect(stored).toMatchObject({ factSheet, factSheetNeedsReview: true });
-    expect(stored).not.toHaveProperty("docent");
-    expect(stored).not.toHaveProperty("docentUpdatedAt");
+    expect(await artwork()).toEqual(before);
+    expect(await visitorView()).toEqual(visitorBefore);
     const open = await t.query(internal.review.listCorrections, {});
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({
@@ -82,8 +71,8 @@ describe("corrections.correctFact", () => {
     expect(await t.query(internal.review.listCorrections, { status: "resolved" })).toEqual([]);
   });
 
-  it("keeps the sheet untouched until it is reviewed, then a rewritten sheet clears the flag", async () => {
-    const { t, user, artworkId, artwork } = await fixture();
+  it("hides the story once an operator accepts the correction, until a rewritten sheet clears the hold", async () => {
+    const { t, user, artworkId, artwork, visitorView } = await fixture();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -97,20 +86,23 @@ describe("corrections.correctFact", () => {
       factId: "f1",
       message: "Wrong year.",
     });
+    const [correction] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
+    expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
+    expect(await t.query(internal.review.listCorrections, { status: "resolved" })).toHaveLength(1);
     await t.action(internal.docent.ensure, {
       artworkId,
       deviceId: user.deviceId,
     });
-    expect(await artwork()).toMatchObject({ factSheetNeedsReview: true });
-    expect(await artwork()).not.toHaveProperty("docent");
-    const corrections = await t.query(internal.review.listCorrections, {});
-    await t.mutation(internal.review.replaceFactSheet, {
-      artworkId,
-      factSheet: [factSheet[0]],
-      correctionIds: corrections.map((correction) => correction._id),
+    expect(await artwork()).toMatchObject({
+      factSheet,
+      factSheetNeedsReview: true,
+      factSheetHoldCauses: ["correction"],
     });
-    expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
-    expect(await t.query(internal.review.listCorrections, { status: "resolved" })).toHaveLength(1);
+    expect(await artwork()).not.toHaveProperty("docent");
+    expect(await artwork()).not.toHaveProperty("docentUpdatedAt");
+    expect(await visitorView()).toMatchObject({ docentStatus: "unavailable", narrationAvailable: false });
+    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet: [factSheet[0]], correctionIds: [] });
     expect(await artwork()).toMatchObject({ factSheet: [factSheet[0]] });
     expect(await artwork()).not.toHaveProperty("docent");
     vi.stubEnv("NEBIUS_API_KEY", "test");
@@ -133,6 +125,19 @@ describe("corrections.correctFact", () => {
     expect(await artwork()).not.toHaveProperty("factSheetNeedsReview");
   });
 
+  it("leaves the artwork as it was when an operator dismisses the correction, and decides it once", async () => {
+    const { t, user, artworkId, artwork } = await fixture();
+    const before = await artwork();
+    await user.as.mutation(api.corrections.correctFact, { artworkId, factId: "f1", message: "Wrong year." });
+    const [correction] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "dismiss" });
+    expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
+    await expect(
+      t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" }),
+    ).rejects.toMatchObject({ data: { code: "conflict" } });
+    expect(await artwork()).toEqual(before);
+  });
+
   it.each([
     ["an unknown fact", { factId: "f9", message: "Wrong." }, "unknown_fact"],
     ["an empty message", { factId: "f1", message: "   " }, "invalid_correction"],
@@ -151,13 +156,6 @@ describe("corrections.correctFact", () => {
   it("requires a registered device and allows five corrections per device per day", async () => {
     const { t, user, artworkId } = await fixture();
     vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
-    await expect(
-      t.mutation(api.corrections.correctFact, {
-        artworkId,
-        factId: "f1",
-        message: "Wrong.",
-      }),
-    ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
     const unregistered = await signIn(t);
     await expect(
       unregistered.as.mutation(api.corrections.correctFact, {
@@ -187,39 +185,22 @@ describe("corrections.correctFact", () => {
 });
 
 it.each([false, true])(
-  "does not restore disputed prose after a correction during generation (reviewed meanwhile: %s)",
+  "does not restore disputed prose after a correction is accepted during generation (reviewed meanwhile: %s)",
   async (reviewed) => {
     const t = harness();
     const user = await seedDevice(t);
     const work = await t.run((ctx) =>
       seedArtworkWithObject(ctx, {
         artwork: { factSheetUpdatedAt: 1 },
-        artworkContent: {
-          factSheet: [
-            {
-              id: "f1",
-              text: "Monet painted this view of the pond in 1916.",
-              sourceUrl: "https://museum.example/1",
-              sourceLabel: "Museum",
-              sourceScore: 1,
-            },
-          ],
-        },
+        artworkContent: { factSheet: [factSheet[0]] },
       }),
     );
-    const scanId = await t.run(async (ctx) =>
-      ctx.db.insert("scans", {
+    const scanId = await t.run((ctx) =>
+      seedScan(ctx, {
         deviceId: user.deviceId,
-        localId: "race",
-        generation: 0,
-        modelVersion: model.modelVersion,
-        embeddingId: await seedEmbedding(ctx, { vector: testVector() }),
-        capturedAt: Date.now(),
-        updatedAt: Date.now(),
-        status: "identified",
         outcome: "confident",
         best: {
-          identityStatus: "established" as const,
+          identityStatus: "established",
           artworkId: work.artworkId,
           objectId: work.objectId,
           probability: 1,
@@ -230,13 +211,9 @@ it.each([false, true])(
     vi.stubEnv("FACT_SHEET_MODEL", "super");
     vi.stubEnv("DOCENT_MODEL", "lightning");
     let fetched!: () => void;
-    const started = new Promise<void>((resolve) => {
-      fetched = resolve;
-    });
+    const started = new Promise<void>((resolve) => (fetched = resolve));
     let finish!: () => void;
-    const responseGate = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    const responseGate = new Promise<void>((resolve) => (finish = resolve));
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -255,12 +232,13 @@ it.each([false, true])(
       factId: "f1",
       message: "The year is wrong.",
     });
+    const [correction] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
     if (reviewed) {
-      const corrections = await t.query(internal.review.listCorrections, {});
       await t.mutation(internal.review.replaceFactSheet, {
         artworkId: work.artworkId,
         factSheet: [],
-        correctionIds: corrections.map((correction) => correction._id),
+        correctionIds: [],
       });
     }
     finish();

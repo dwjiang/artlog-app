@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
 import { Stack, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -31,7 +32,7 @@ import { useSocialSession } from "@/lib/social/use-social-session";
 import { useSuggestions } from "@/lib/social/use-suggestions";
 import { useVenueSearch } from "@/lib/venue/use-venue-search";
 import { catalogSearchText } from "@/shared/catalog/text";
-import { validateSearch } from "@/shared/social/contracts";
+import { peopleSearch } from "@/shared/journal/limits";
 
 import { api } from "../../../convex/_generated/api";
 import { PopularTags } from "./popular-tags";
@@ -49,15 +50,6 @@ const SHOWN_PEOPLE = 10;
 const SHOWN_ARTWORKS = 3;
 // Two spare rows stand in for hidden matches and tell Search whether "See all" has more.
 const ARTWORK_PAGE = SHOWN_ARTWORKS + 2;
-
-// The server rejects searches it can't run, so those never leave the phone.
-function peopleSearch(text: string) {
-  try {
-    return validateSearch(text) && text;
-  } catch {
-    return "";
-  }
-}
 
 /**
  * The Search tab: catalog artworks and artists, museums, exhibitions, tags and people, with recent searches, popular
@@ -77,7 +69,7 @@ export function SearchScreen() {
   const online = !session.offline;
   // A leading # asks for tags only, and a leading @ for people only.
   const tagPrefix = settled.replace(/^#/, "");
-  const people = settled.startsWith("#") ? "" : peopleSearch(settled);
+  const people = settled.startsWith("#") ? "" : peopleSearch(settled) && settled;
   const art = /^[#@]/.test(settled) || !catalogSearchText(settled) ? "" : settled;
   const catalogResults = useSocialQuery(
     api.catalog.search,
@@ -101,7 +93,11 @@ export function SearchScreen() {
     online && people ? { query: people, limit: SHOWN } : "skip",
     session.key,
   );
-  const suggestions = useSuggestions(session);
+  // Tabs mount at launch, so people are not asked for until this one is first opened.
+  const focused = useIsFocused();
+  const [opened, setOpened] = useState(focused);
+  if (focused && !opened) setOpened(true);
+  const suggestions = useSuggestions(session, { needed: opened });
   // Guests, and people with no one to suggest yet, see the newest profiles instead.
   const browsing = online && !query && session.status !== "loading" && !suggestions.loading;
   const newest = useSocialQuery(

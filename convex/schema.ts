@@ -99,6 +99,9 @@ export default defineSchema({
     expiresAt: v.optional(v.number()),
     deleteAttempts: v.number(),
   }).index("by_expiresAt", ["expiresAt"]),
+  // At most one row: the file sweep's lease while a run is scheduled or under way. Only the sweep's own jobs read or
+  // write it, so nothing a person saves or deletes can conflict with a running sweep.
+  fileSweepWorker: defineTable({ lease: v.string(), leasedUntil: v.number() }),
 
   // Durable bot receipts: immutable requests survive edits, companion revocation and lost responses.
   demoActivityReceipts: defineTable({
@@ -421,8 +424,7 @@ export default defineSchema({
     leasedUntil: v.optional(v.number()),
   })
     .index("by_museumId", ["museumId"])
-    .index("by_dueAt", ["dueAt"])
-    .index("by_region_dueAt", ["region", "dueAt"]),
+    .index("by_dueAt", ["dueAt"]),
 
   // Request slots belong to the fetch host, including robots and redirects, across every refresh worker.
   exhibitionFetchHosts: defineTable({ host: v.string(), nextAt: v.number() }).index("by_host", ["host"]),
@@ -487,8 +489,7 @@ export default defineSchema({
     descriptors: v.number(),
   }).index("by_shard", ["shard"]),
 
-  // "Right now" cache keyed by artist and region. A row with `pendingAt` set is being fetched; the
-  // scans listed in `waiting` receive the card when it lands, so concurrent misses spend one credit.
+  // Unused. The table stays while a deployment may still hold rows.
   artistContext: defineTable({
     artistId: v.string(),
     region: v.string(),
@@ -509,9 +510,7 @@ export default defineSchema({
     contact: v.optional(v.string()),
     deviceId: v.id("devices"),
     status: v.union(v.literal("open"), v.literal("resolved")),
-  })
-    .index("by_status", ["status"])
-    .index("by_artworkId_status", ["artworkId", "status"]),
+  }).index("by_status", ["status"]),
 
   appFeedback: defineTable({
     owner: v.optional(journalOwner),
@@ -643,8 +642,7 @@ export default defineSchema({
   })
     .index("by_expiresAt", ["expiresAt"])
     .index("by_object", ["objectId"])
-    .index("by_device", ["deviceId"])
-    .index("by_save", ["saveId"]),
+    .index("by_device", ["deviceId"]),
 
   feedbackRebuilds: defineTable({
     objectId: v.id("objects"),
@@ -844,6 +842,8 @@ export default defineSchema({
     photoUpdatedAt: v.optional(v.number()),
     visitId: v.optional(v.id("visits")),
     scanId: v.optional(v.id("scans")),
+    // The save a merge moved this one's photos and visits to. A phone that missed the merge still names this one.
+    mergedInto: v.optional(v.id("collections")),
     confirmationRecorded: v.optional(v.boolean()),
     updatedAt: v.number(),
     updatedBy: v.id("devices"),
@@ -1099,7 +1099,7 @@ export default defineSchema({
     commentId: v.id("visitComments"),
     likeCount: v.number(),
   }).index("by_comment", ["commentId"]),
-  // Expires after 30 days; database triggers on likes, comments, and friendships write and withdraw these rows.
+  // Expires after 30 days; the triggers in lib/notifications.ts write and withdraw these rows.
   notifications: defineTable({
     expiresAt: v.number(),
     recipientId: v.id("profiles"),

@@ -43,18 +43,15 @@ enum PoiSearcher {
     let group = DispatchGroup()
     var items: [MKMapItem] = []
     var failure: Error?
-    let lock = NSLock()
 
     func run(_ search: MKLocalSearch) {
       group.enter()
       search.start { response, error in
-        lock.lock()
         if let response {
           items.append(contentsOf: response.mapItems)
         } else if let error, !isNoResults(error) {
           failure = failure ?? error
         }
-        lock.unlock()
         group.leave()
       }
     }

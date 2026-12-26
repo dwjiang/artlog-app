@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 
 import appIcon from "../media/app-icon.png";
-import { API } from "./api.ts";
+import { API, post } from "./api.ts";
 import { PaintingPicker } from "./painting-picker.tsx";
 import { usePhoneNarration } from "./phone-narration.ts";
 import { PhotoUpload } from "./photo-upload.tsx";
@@ -57,14 +57,8 @@ export function DemoPage() {
     void narration.current?.play().catch(() => undefined);
     setPhase({ kind: "starting" });
     try {
-      const res = await fetch(`${API}/sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      const body = (await res.json()) as Session & { message?: string };
-      if (!res.ok) throw new Error(body.message ?? "The demo phone could not start.");
-      setPhase({ kind: "live", session: body });
+      const res = await post("sessions", JSON.stringify({ code }), "The demo phone could not start.");
+      setPhase({ kind: "live", session: (await res.json()) as Session });
     } catch (error) {
       setPhase({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }

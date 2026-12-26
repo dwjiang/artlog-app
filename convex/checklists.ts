@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { bumpCounter } from "./ingest";
+import { venueByKey } from "./lib/museumDiscovery";
 import { matchingPlacements } from "./lib/placements";
 import { isLiveObject } from "./lib/recognitionEligibility";
 import { checklistExhibition } from "./lib/validators";
@@ -47,12 +48,7 @@ async function resolveWork(ctx: QueryCtx, input: ChecklistWork): Promise<Resolut
         .take(2),
     );
   }
-  const owner = input.ownerKey
-    ? await ctx.db
-        .query("museums")
-        .withIndex("by_key", (q) => q.eq("key", input.ownerKey!))
-        .unique()
-    : null;
+  const owner = input.ownerKey ? await venueByKey(ctx, input.ownerKey) : null;
   if (input.ownerKey !== undefined && !owner) {
     return { reason: "owner_not_found" };
   }
@@ -111,10 +107,7 @@ export const ingestChecklist = internalMutation({
         maxWorks: MAX_WORKS,
       });
     }
-    const venue = await ctx.db
-      .query("museums")
-      .withIndex("by_key", (q) => q.eq("key", args.venueKey))
-      .unique();
+    const venue = await venueByKey(ctx, args.venueKey);
     if (!venue) throw new ConvexError({ code: "venue_not_found" });
     if (await isVenueOptedOut(ctx, venue)) {
       throw new ConvexError({ code: "venue_opted_out" });

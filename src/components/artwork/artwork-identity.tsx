@@ -24,7 +24,6 @@ export function ArtworkIdentity({
   date?: string | null;
   medium?: string;
   institution?: string;
-  /** Makes the artist's name a link. */
   onOpenArtist?: () => void;
   beforeTitle?: ReactNode;
   headingRef?: Ref<ComponentRef<typeof ThemedText>>;

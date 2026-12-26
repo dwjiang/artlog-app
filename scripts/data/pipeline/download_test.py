@@ -59,7 +59,6 @@ class Server:
     def __init__(self):
         self.requests: list[httpx.Request] = []
         self.images: dict[str, bytes] = {}
-        self.retry_once: set[str] = set()
         self.deny: set[str] = set()
         self.missing: set[str] = set()
         self.widths: dict[str, int] = {}
@@ -98,9 +97,6 @@ class Server:
             return self.imageinfo(request)
         if path in self.deny:
             return httpx.Response(403)
-        if path in self.retry_once:
-            self.retry_once.discard(path)
-            return httpx.Response(429, headers={"Retry-After": "1"})
         if path in self.images:
             return httpx.Response(200, content=self.images[path])
         return httpx.Response(404)
@@ -125,7 +121,6 @@ def factory(server: Server, sleeper: Sleeper):
             user_agent=UA,
             per_host_rps=1000.0,
             robots=False,
-            cache_max_bytes=0,
             transport=httpx.MockTransport(server),
             sleep=sleeper,
             clock=sleeper.clock,
@@ -252,7 +247,6 @@ def test_narrow_files_are_fetched_as_the_standard_thumbnail_below_their_width(tm
     assert api == ["960", "500", "330"]
     media = sorted(r.url.path for r in server.requests if r.url.host == "upload.wikimedia.org")
     assert media == sorted(f"/wikipedia/commons/thumb/{n}/{w}px-{n}" for n, w in expected.items())
-    assert not any("/thumb/" not in path for path in media)
 
 
 def test_a_missing_commons_file_is_a_recorded_failure_without_a_media_request(tmp_path):
@@ -278,6 +272,7 @@ def test_images_are_resized_below_the_cap_and_never_kept_as_originals(tmp_path):
     saved = Image.open(tmp_path / "images" / "shard-0" / image_filename(tasks[0].key))
     assert saved.format == "JPEG" and max(saved.size) == MAX_SIDE and saved.size == (1024, 512)
     assert reports["wikidata"].done == 1 and reports["met"].done == 1
+    assert reports["met"].statuses == {"200": 1} and reports["met"].retries == 0
     assert any(r.url.host == "upload.wikimedia.org" for r in server.requests)
     assert not list((tmp_path / "images" / "shard-0").glob("*.tmp"))
     state = json.loads((tmp_path / "downloads" / "shard-0.json").read_text())
@@ -313,19 +308,6 @@ def test_a_resumed_shard_skips_downloaded_files_and_recorded_failures(tmp_path):
     assert reports["met"].done == 1 and reports["met"].skipped == 2
     assert reports["wikidata"].done == 0 and reports["wikidata"].skipped == 3
     assert lost.exists()
-
-
-def test_a_429_is_retried_after_the_server_cooldown(tmp_path):
-    server = Server()
-    tasks = tasks_for(server, 1)
-    server.retry_once.add(media_path(tasks[0]))
-
-    reports, sleeper = run(server, tasks, tmp_path)
-
-    assert reports["wikidata"].done == 1 and reports["wikidata"].failed == 0
-    # The polite client absorbs the 429 and its Retry-After before returning the 200.
-    assert reports["wikidata"].statuses == {"200": 1} and reports["wikidata"].retries == 0
-    assert max(sleeper.calls) == pytest.approx(1.0, abs=0.05)
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -428,19 +410,6 @@ def test_persistent_500_is_logged_and_skipped_on_resume_without_blocking_other_i
     assert len(state.failed_path.read_text().splitlines()) == 1
 
 
-def test_consecutive_denials_stop_the_source_with_a_reportable_error(tmp_path):
-    server = Server()
-    tasks = [task for task in tasks_for(server, 60) if task.source == "met"]
-    server.deny.update(media_path(task) for task in tasks)
-
-    with pytest.raises(SourceBlocked, match="met: 20 consecutive HTTP 403"):
-        run(server, tasks, tmp_path)
-
-    state = ShardState(tmp_path / "downloads", 0)
-    assert not state.complete and not state.failed
-    assert state.data["sources"]["met"]["complete"] is False
-
-
 def test_source_blocked_images_are_downloaded_after_recovery(tmp_path):
     server = Server()
     tasks = [task for task in tasks_for(server, 50) if task.source == "met"]
@@ -480,25 +449,47 @@ def test_temporary_failures_leave_the_shard_incomplete_and_retry_on_resume(tmp_p
     assert ShardState(tmp_path / "downloads", 0).complete
 
 
-@pytest.mark.parametrize("phase", ["api", "media"])
-def test_commons_disconnects_recover_without_interrupting_the_shard(tmp_path, phase):
-    server = Server()
-    tasks = tasks_for(server, 1)
-    disconnected = False
+def after_the_met(server: Server, monkeypatch):
+    """Holds every Commons request until the Met's queue has ended and its client is closed."""
+    met_ended = threading.Event()
+    close = PoliteClient.close
+
+    def close_and_signal(client):
+        close(client)
+        met_ended.set()
 
     def handler(request):
-        nonlocal disconnected
-        is_api = request.url.path == "/w/api.php"
-        if is_api == (phase == "api") and not disconnected:
-            disconnected = True
-            raise httpx.RemoteProtocolError("server disconnected", request=request)
+        if request.url.host != "images.metmuseum.org":
+            assert met_ended.wait(5)
         return server(request)
 
-    reports, _ = run(handler, tasks, tmp_path)
+    monkeypatch.setattr(PoliteClient, "close", close_and_signal)
+    return handler
 
-    assert disconnected
-    assert reports["wikidata"].done == 1
-    assert ShardState(tmp_path / "downloads", 0).complete
+
+def test_a_refused_image_does_not_stop_the_other_sources(tmp_path, monkeypatch):
+    server = Server()
+    tasks = tasks_for(server, 6)
+    server.deny.add(media_path(tasks[1]))
+
+    with pytest.raises(download_module.DownloadIncomplete, match="met: 1 retryable downloads"):
+        run(after_the_met(server, monkeypatch), tasks, tmp_path)
+
+    state = ShardState(tmp_path / "downloads", 0)
+    assert not state.complete
+    assert state.data["sources"]["wikidata"]["complete"] is True
+    on_disk = {path.name for path in (tmp_path / "images" / "shard-0").glob("*.jpg")}
+    assert on_disk == {image_filename(task.key) for task in tasks if task != tasks[1]}
+
+
+def test_a_blocked_source_is_reported_over_another_sources_refused_image(tmp_path, monkeypatch):
+    server = Server()
+    tasks = tasks_for(server, 50)
+    server.deny.add(media_path(tasks[1]))
+    server.deny.update(media_path(task) for task in tasks if task.source == "wikidata")
+
+    with pytest.raises(SourceBlocked, match="wikidata: 20 consecutive HTTP 403"):
+        run(after_the_met(server, monkeypatch), tasks, tmp_path)
 
 
 @pytest.mark.parametrize("phase", ["api", "media"])

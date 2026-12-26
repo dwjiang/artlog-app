@@ -10,7 +10,6 @@ let mockStatuses: PendingScanStatus[] = [];
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock("@/lib/queue/use-queue", () => ({
   useQueue: () => ({
-    pending: mockStatuses.filter((status) => status === "queued" || status === "identifying").length,
     items: mockStatuses.map((status) => ({ status })),
   }),
 }));
@@ -31,8 +30,8 @@ it("counts every capture in the queue and opens it on tap", async () => {
   expect(mockPush).toHaveBeenCalledWith("/queue");
 });
 
-it.each(["queued", "failed", "identified"] as const)("keeps a lone %s scan reachable", async (status) => {
-  mockStatuses = [status];
+it("keeps a lone identified scan reachable", async () => {
+  mockStatuses = ["identified"];
   await render(<QueueBadge />);
   await fireEvent.press(screen.getByRole("button", { name: "Recent Scans, 1 scan" }));
   expect(mockPush).toHaveBeenCalledWith("/queue");

@@ -2,15 +2,17 @@ import { ConvexError, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import { internalAction, internalQuery } from "./_generated/server";
-import { clearDocent, holdFactSheet, liftFactSheetHold } from "./docent";
+import { clearDocent, holdFactSheet } from "./docent";
 import { internalMutation } from "./functions";
 import { patchArtworkContent, readArtworkContent } from "./lib/artworkContent";
 import { clearNarration } from "./lib/narrationEvidence";
 import { withErrorReporting } from "./lib/observability";
+import { findPublication } from "./lib/publicationAccess";
+import { findWall } from "./lib/publicWall";
 import { r2 } from "./lib/r2";
 import { researchConflict, factSheetEntry, factSheetHoldCause } from "./lib/validators";
 import { deleteVisitComment } from "./lib/visitReactions";
-import { deactivateWallItem } from "./lib/wallItems";
+import { advanceWallRevision, deactivateWallItem } from "./lib/wallItems";
 import schema from "./schema";
 
 const MAX_ROWS = 100;
@@ -18,7 +20,6 @@ const REVIEW_PAGE_BYTES = 1024 * 1024;
 const cursorArg = v.union(v.string(), v.null());
 
 const contributionFields = schema.tables.contributions.validator.fields;
-// Vectors and descriptors stay out of the listing; the dashboard reads JSON.
 const contributionReview = v.object({
   _id: v.id("contributions"),
   deviceId: contributionFields.deviceId,
@@ -119,7 +120,29 @@ export const listCorrections = internalQuery({
       .take(MAX_ROWS),
 });
 
-// Only a deliberate review may replace a disputed sheet and resume automatic generation.
+// Accepting hides the artwork's story and audio guide until replaceFactSheet; dismissing leaves the artwork alone.
+export const decideCorrection = internalMutation({
+  args: {
+    correctionId: v.id("factCorrections"),
+    decision: v.union(v.literal("accept"), v.literal("dismiss")),
+  },
+  returns: v.null(),
+  handler: async (ctx, { correctionId, decision }) => {
+    const correction = await ctx.db.get("factCorrections", correctionId);
+    if (!correction) throw new ConvexError({ code: "not_found" });
+    if (correction.status === "resolved") throw new ConvexError({ code: "conflict" });
+    await ctx.db.patch("factCorrections", correctionId, { status: "resolved" });
+    const artwork = decision === "accept" ? await ctx.db.get("artworks", correction.artworkId) : null;
+    if (artwork) {
+      await ctx.db.patch("artworks", artwork._id, holdFactSheet(artwork, "correction"));
+      await clearDocent(ctx, artwork);
+    }
+    return null;
+  },
+});
+
+// Only a deliberate review may replace a disputed sheet and resume automatic generation. It lifts every cause of a
+// hold, takedowns and report removals included.
 export const replaceFactSheet = internalMutation({
   args: {
     artworkId: v.id("artworks"),
@@ -140,15 +163,12 @@ export const replaceFactSheet = internalMutation({
       }
       await ctx.db.patch("factCorrections", correctionId, { status: "resolved" });
     }
-    const outstanding = await ctx.db
-      .query("factCorrections")
-      .withIndex("by_artworkId_status", (q) => q.eq("artworkId", artworkId).eq("status", "open"))
-      .first();
     await clearDocent(ctx, artwork);
     await patchArtworkContent(ctx, artwork, { factSheet, researchConflicts: undefined });
     await ctx.db.patch("artworks", artworkId, {
       factSheetUpdatedAt: Date.now(),
-      ...liftFactSheetHold(outstanding !== null),
+      factSheetNeedsReview: undefined,
+      factSheetHoldCauses: undefined,
     });
     return null;
   },
@@ -170,9 +190,6 @@ export const listReports = internalQuery({
   },
   returns: v.object({ rows: v.array(reportSummary), cursor: cursorArg }),
   handler: async (ctx, { status, cursor }) => {
-    if (cursor && cursor.length > 8192) {
-      throw new ConvexError({ code: "invalid_pagination" });
-    }
     const result = await ctx.db
       .query("reports")
       .withIndex("by_status", (q) => q.eq("status", status ?? "open"))
@@ -237,15 +254,8 @@ export const decideReport = internalMutation({
             publishedWallCount: 0,
             updatedAt: now,
           });
-          const wall = await ctx.db
-            .query("walls")
-            .withIndex("by_profileId", (q) => q.eq("profileId", profile._id))
-            .unique();
-          if (wall) {
-            await ctx.db.patch("walls", wall._id, {
-              layoutRevision: wall.layoutRevision + 1,
-            });
-          }
+          const wall = await findWall(ctx, profile._id);
+          if (wall) await advanceWallRevision(ctx, wall._id);
         }
       } else if (target.kind === "wallItem") {
         const item = await ctx.db.get("wallItems", target.itemId);
@@ -253,10 +263,7 @@ export const decideReport = internalMutation({
           await deactivateWallItem(ctx, item, removal);
         }
       } else if (target.kind === "sharedVisit") {
-        const publication = await ctx.db
-          .query("sharedVisits")
-          .withIndex("by_postId", (q) => q.eq("postId", target.postId))
-          .unique();
+        const publication = await findPublication(ctx, target.postId);
         if (publication && !publication.removal) {
           await ctx.db.patch("sharedVisits", publication._id, {
             status: "private",

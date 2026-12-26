@@ -8,6 +8,7 @@ import { requireDevice } from "./lib/auth";
 import { findMuseumPhoto, findMuseumPhotos, type MuseumPhoto } from "./lib/museumPhotos";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { isVenueOptedOut } from "./lib/venueOptOut";
+import schema from "./schema";
 
 // A lookup still pending after this long is taken to have failed, so the next view asks again.
 const LOOKUP_TIMEOUT_MS = 10 * 60 * 1000;
@@ -23,13 +24,7 @@ const photoView = v.object({
   author: v.optional(v.string()),
   license: v.optional(v.string()),
 });
-const checkedPhoto = v.object({
-  venueId: v.id("museums"),
-  wikidataId: v.optional(v.string()),
-  file: v.optional(v.string()),
-  author: v.optional(v.string()),
-  license: v.optional(v.string()),
-});
+const checkedPhoto = schema.tables.museumPhotos.validator.pick("venueId", "wikidataId", "file", "author", "license");
 const backfillProgress = v.object({ scanned: v.number(), photos: v.number() });
 
 async function venueRow(ctx: Pick<QueryCtx, "db">, venueId: Id<"museums">) {
@@ -39,7 +34,6 @@ async function venueRow(ctx: Pick<QueryCtx, "db">, venueId: Id<"museums">) {
     .unique();
 }
 
-/** The Wikidata item to look the museum's photo up in; none for a museum without one or that opted out. */
 async function lookupId(ctx: QueryCtx, venue: Doc<"museums">): Promise<string | undefined> {
   return (await isVenueOptedOut(ctx, venue)) ? undefined : venue.wikidataId;
 }
@@ -65,7 +59,7 @@ export const forVenue = query({
     const file = encodeURIComponent(row.file);
     return {
       photo: {
-        imageUrl: `https://commons.wikimedia.org/wiki/Special:FilePath/${file}?width=${PHOTO_WIDTH}`,
+        imageUrl: `https://commons.wikimedia.org/wiki/Special:Redirect/file/${file}?width=${PHOTO_WIDTH}`,
         pageUrl: `https://commons.wikimedia.org/wiki/File:${file}`,
         author: row.author,
         license: row.license,

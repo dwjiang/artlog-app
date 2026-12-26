@@ -3,7 +3,7 @@ import logging
 import random
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Self
@@ -16,7 +16,6 @@ log = logging.getLogger(__name__)
 
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 NETWORK_RETRIES = 5
-MAX_CACHE_ENTRIES = 128
 # HTTPX's default HTTP/1.1 transport reads at most 64 KiB from the socket at a time.
 READ_CHUNK_BYTES = 64 * 1024
 
@@ -26,20 +25,12 @@ class RobotsDisallowed(Exception):
 
 
 class RetryLater(Exception):
-    def __init__(self, host: str, retry_after: float, status_code: int):
-        self.host = host
+    def __init__(self, url: str, retry_after: float, status_code: int):
+        self.url = url
+        self.host = urlsplit(url).netloc
         self.retry_after = retry_after
         self.status_code = status_code
-        super().__init__(f"{host} is cooling down; retry in {retry_after:.1f}s")
-
-
-@dataclass
-class CachedBody:
-    etag: str | None
-    last_modified: str | None
-    content: bytes
-    headers: httpx.Headers
-    vary_headers: dict[str, str | None]
+        super().__init__(f"{self.host} is cooling down; retry in {retry_after:.1f}s")
 
 
 @dataclass
@@ -149,8 +140,8 @@ class BandwidthLimiter:
 
 
 class PoliteClient:
-    """httpx client with a per-host request budget, `Retry-After` handling, ETag /
-    Last-Modified conditional GETs and a daily-refreshed robots.txt cache."""
+    """httpx client with a per-host request budget, `Retry-After` handling and a
+    daily-refreshed robots.txt cache."""
 
     def __init__(
         self,
@@ -162,22 +153,20 @@ class PoliteClient:
         max_retry_after: float = 120.0,
         robots: bool = True,
         robots_ttl: float = 24 * 60 * 60,
-        cache_max_bytes: int = 16 * 1024 * 1024,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ):
         if per_host_rps <= 0:
             raise ValueError("per_host_rps must be positive")
-        if max_retries < 0 or max_retry_after < 0 or cache_max_bytes < 0:
-            raise ValueError("retry and cache limits must be non-negative")
+        if max_retries < 0 or max_retry_after < 0:
+            raise ValueError("retry limits must be non-negative")
         self.user_agent = user_agent
         self.interval = 1.0 / per_host_rps
         self.max_retries = max_retries
         self.max_retry_after = max_retry_after
         self.robots_enabled = robots
         self.robots_ttl = robots_ttl
-        self.cache_max_bytes = cache_max_bytes
         self._clock = clock
         self._sleep = sleep
         self._http = httpx.Client(
@@ -190,13 +179,9 @@ class PoliteClient:
         self._slot_lock = threading.Lock()
         self._cooldowns: dict[str, tuple[float, int]] = {}
         self._robots: dict[tuple[str, str], RobotsEntry] = {}
-        self._cache: OrderedDict[str, CachedBody] = OrderedDict()
-        self._cache_bytes = 0
 
     def close(self) -> None:
         self._http.close()
-        self._cache.clear()
-        self._cache_bytes = 0
 
     def __enter__(self) -> Self:
         return self
@@ -251,45 +236,13 @@ class PoliteClient:
                     raise ValueError(f"{url} is outside the permitted source hosts")
             if check_robots and not self.allowed(url):
                 raise RobotsDisallowed(url)
-            cached = self._cache.get(url)
-            if cached is not None and any(
-                request.headers.get(name) != value for name, value in cached.vary_headers.items()
-            ):
-                cached = None
-            if cached is not None:
-                if cached.etag:
-                    request.headers["If-None-Match"] = cached.etag
-                if cached.last_modified:
-                    request.headers["If-Modified-Since"] = cached.last_modified
-
             response = self._send_with_retries(request, limiter=limiter)
             response.history = list(history)
             if response.next_request is None:
-                if response.status_code == 304 and cached is not None:
-                    replay_headers = cached.headers.copy()
-                    replay_headers.update(response.headers)
-                    # Revalidation can update Vary, but the cached body is already decoded.
-                    for name in ("content-encoding", "content-length", "transfer-encoding"):
-                        replay_headers.pop(name, None)
-                    replay = httpx.Response(
-                        200,
-                        content=cached.content,
-                        headers=replay_headers,
-                        request=response.request,
-                        history=response.history,
-                    )
-                    self._remember(url, replay)
-                    replay.extensions["from_cache"] = True
-                    return replay
-                if response.status_code == 200:
-                    self._remember(url, response)
                 return response
 
             history.append(response)
             request = response.next_request
-            # Validators describe the previous URL's representation, not the redirect target.
-            request.headers.pop("If-None-Match", None)
-            request.headers.pop("If-Modified-Since", None)
         raise httpx.TooManyRedirects("Exceeded maximum allowed redirects", request=request)
 
     def _send_with_retries(
@@ -351,48 +304,11 @@ class PoliteClient:
                 return response
             remaining = max(0.0, until - self._clock())
             if remaining > self.max_retry_after:
-                raise RetryLater(host, remaining, response.status_code)
+                raise RetryLater(url, remaining, response.status_code)
             if status_retries == self.max_retries:
                 return response
             status_retries += 1
             log.warning("%s %s; waiting %.1fs", response.status_code, request.url, delay)
-
-    def _remember(self, url: str, response: httpx.Response) -> None:
-        previous = self._cache.pop(url, None)
-        if previous is not None:
-            self._cache_bytes -= len(previous.content)
-        etag = response.headers.get("ETag")
-        last_modified = response.headers.get("Last-Modified")
-        vary = {
-            name.strip().lower()
-            for name in response.headers.get("Vary", "").split(",")
-            if name.strip()
-        }
-        size = len(response.content)
-        if (
-            not self.cache_max_bytes
-            or size > self.cache_max_bytes
-            or not (etag or last_modified)
-            or "*" in vary
-        ):
-            return
-        while self._cache and (
-            self._cache_bytes + size > self.cache_max_bytes or len(self._cache) >= MAX_CACHE_ENTRIES
-        ):
-            _, evicted = self._cache.popitem(last=False)
-            self._cache_bytes -= len(evicted.content)
-        # HTTPX already decoded the body; replay must describe those decoded bytes.
-        headers = response.headers.copy()
-        for name in ("content-encoding", "content-length", "transfer-encoding"):
-            headers.pop(name, None)
-        self._cache[url] = CachedBody(
-            etag,
-            last_modified,
-            response.content,
-            headers,
-            {name: response.request.headers.get(name) for name in vary},
-        )
-        self._cache_bytes += size
 
     def allowed(self, url: str) -> bool:
         parts = urlsplit(url)
@@ -442,7 +358,7 @@ class PoliteClient:
                 cooldown = self._cooldowns.get(host)
                 retry_until = cooldown[0] if cooldown else now
                 if retry_until - now > self.max_retry_after:
-                    raise RetryLater(host, retry_until - now, cooldown[1])
+                    raise RetryLater(url, retry_until - now, cooldown[1])
                 wait = max(self._next_slot.get(host, now), retry_until) - now
                 if wait <= 0:
                     self._next_slot[host] = now + interval

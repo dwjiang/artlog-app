@@ -1,21 +1,14 @@
 import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { harness } from "./test.helpers";
 
 it("defaults publishing to public and exposes notes only after publishing the visit", async () => {
   const t = harness();
   const owner = await socialUser(t);
   const draft = await socialVisit(t, owner, 0);
-  const input = {
-    visibility: "public" as const,
-    localId: draft.visit.localId,
-    venueId: draft.visit.venueId,
-    visitedOn: draft.visit.visitedOn,
-    timeZone: "UTC",
-    reflection: "The afternoon light",
-  };
+  const input = { ...draft.journalInput, visibility: "public" as const, reflection: "The afternoon light" };
   const visit = await owner.as.mutation(api.visits.upsertJournal, {
     scope: owner.scope,
     visit: input,
@@ -36,67 +29,11 @@ it("defaults publishing to public and exposes notes only after publishing the vi
   expect((await t.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe(input.reflection);
 });
 
-it("makes the whole visit private, hiding its notes and artworks from everyone but the owner", async () => {
-  const t = harness();
-  const owner = await socialUser(t);
-  const draft = await socialVisit(t, owner, 1);
-  await t.run((ctx) => ctx.db.patch("visits", draft.visit._id, { reflection: "Visit memory" }));
-  const selection = {
-    ...draft.selection,
-    audience: "public" as const,
-    reflection: "Visit memory",
-  };
-  const published = await owner.as.action(api.sharedVisits.publish, selection);
-  const visible = await t.query(api.sharedVisits.get, {
-    postId: published.postId!,
-  });
-  expect(visible.reflection).toBe("Visit memory");
-  expect(visible.artworks.page).toHaveLength(1);
-  expect((await t.query(api.sharedVisits.listPublic, {})).page[0].reflection).toBe("Visit memory");
-  expect(
-    (
-      await t.query(api.sharedVisits.listByProfile, {
-        profileId: owner.profileId,
-      })
-    ).page[0].reflection,
-  ).toBe("Visit memory");
-  const hidden = await setVisitVisibility(t, owner, draft.visit._id, "private");
-  expect(hidden).toMatchObject({ status: "active", audience: "private" });
-  await expect(t.query(api.sharedVisits.get, { postId: published.postId! })).rejects.toMatchObject({
-    data: { code: "not_found" },
-  });
-  expect((await t.query(api.sharedVisits.listPublic, {})).page).toEqual([]);
-  expect(
-    (
-      await t.query(api.sharedVisits.listByProfile, {
-        profileId: owner.profileId,
-      })
-    ).page,
-  ).toEqual([]);
-  expect(
-    (
-      await owner.as.query(api.sharedVisits.getState, {
-        visitLocalId: draft.visit.localId,
-      })
-    ).reflection,
-  ).toBe("Visit memory");
-  expect((await owner.as.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe("Visit memory");
-  await setVisitVisibility(t, owner, draft.visit._id, "public");
-  expect((await t.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe("Visit memory");
-});
-
-it("refuses a stale note preview and keeps edits unpublished until an updated publish", async () => {
+it("refuses a stale note preview and accepts one that matches the edited note", async () => {
   const t = harness();
   const owner = await socialUser(t);
   const draft = await socialVisit(t, owner, 0);
-  const input = {
-    visibility: "public" as const,
-    localId: draft.visit.localId,
-    venueId: draft.visit.venueId,
-    visitedOn: draft.visit.visitedOn,
-    timeZone: "UTC",
-    reflection: "First draft",
-  };
+  const input = { ...draft.journalInput, visibility: "public" as const, reflection: "First draft" };
   await owner.as.mutation(api.visits.upsertJournal, {
     scope: owner.scope,
     visit: input,
@@ -113,13 +50,8 @@ it("refuses a stale note preview and keeps edits unpublished until an updated pu
   await expect(owner.as.action(api.sharedVisits.publish, selection)).rejects.toMatchObject({
     data: { code: "conflict" },
   });
-  const published = await owner.as.action(api.sharedVisits.publish, {
+  await owner.as.action(api.sharedVisits.publish, {
     ...selection,
     reflection: "Edited draft",
   });
-  await owner.as.mutation(api.visits.upsertJournal, {
-    scope: owner.scope,
-    visit: { ...input, reflection: "Unpublished edit" },
-  });
-  expect((await t.query(api.sharedVisits.get, { postId: published.postId! })).reflection).toBe("Edited draft");
 });

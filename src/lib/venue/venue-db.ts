@@ -4,8 +4,10 @@ import { File, Paths } from "expo-file-system";
 import { openDatabaseAsync, type SQLiteDatabase } from "expo-sqlite";
 
 import { getSetting, removeSetting, setSetting } from "@/db/repos/settings";
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { bundledVenueAsset } from "@/lib/venue-asset";
+import { haversineMeters } from "@/shared/haversine";
 import { normalizeVenueName } from "@/shared/venue-name";
 
 import type { api } from "../../../convex/_generated/api";
@@ -13,17 +15,17 @@ import type { Id } from "../../../convex/_generated/dataModel";
 import {
   boundingBox,
   CHOOSE_RADIUS_M,
-  haversineMeters,
   pickVenue,
   rankCandidates,
   type Coordinate,
   type VenueCandidate,
-  type VenueResolution,
   type VenueRow,
 } from "./resolve";
 
 export const VENUE_DB_NAME = "venues.db";
 const INSTALLED_ASSET_SETTING = "venueTableAssetHash";
+/** The journal venues of a table being replaced; set only while an install is unfinished. */
+const CARRIED_VENUES_SETTING = "venueTableCarriedVenues";
 export const VENUE_TABLE_CHECKED_AT = "venueTableCheckedAt";
 const deployment = process.env.EXPO_PUBLIC_CONVEX_URL!;
 
@@ -41,21 +43,27 @@ const VENUE_COLUMNS = "id, key, name, lat, lng, website, region, city, cityKey, 
  * Copies the bundled table into place on first launch, again after an app update ships a new asset,
  * and when the installed table holds another deployment's IDs; the new asset's checkpoint fetches
  * again any change it predates. Journal venues are read out first so the caller can carry them into
- * the new copy: the sync checkpoint has already passed them, so nothing would send them again.
+ * the new copy: the sync checkpoint has already passed them, so nothing would send them again. They
+ * are stored before the copy replaces the only other place that holds them, so an install the app
+ * closes during can finish at the next launch.
  */
 async function installBundledTable(target: File): Promise<{ assetKey: string; carried: VenueRow[] } | undefined> {
   const asset = Asset.fromModule(bundledVenueAsset);
   const assetKey = asset.hash ?? asset.uri;
+  const unfinished = await getSetting(CARRIED_VENUES_SETTING);
   const state = target.exists ? await installedTableState() : "replace";
-  if (state === "current" && (await getSetting(INSTALLED_ASSET_SETTING)) === assetKey) {
+  if (!unfinished && state === "current" && (await getSetting(INSTALLED_ASSET_SETTING)) === assetKey) {
     return undefined;
   }
   await asset.downloadAsync();
   if (!asset.localUri) {
     throw new Error("The bundled venue table could not be loaded");
   }
-  const carried = state !== "replace" ? await journalVenueRows() : [];
+  let carried: VenueRow[] = [];
+  if (unfinished) carried = JSON.parse(unfinished) as VenueRow[];
+  else if (state !== "replace") carried = await journalVenueRows();
   target.parentDirectory.create({ intermediates: true, idempotent: true });
+  await setSetting(CARRIED_VENUES_SETTING, JSON.stringify(carried));
   await new File(asset.localUri).copy(target, { overwrite: true });
   return { assetKey, carried };
 }
@@ -109,7 +117,6 @@ async function missingVenueColumn(db: SQLiteDatabase): Promise<string | undefine
   }
 }
 
-/** The writable venue table, installed from the app's bundled asset when that changes. */
 export function openVenueDb(): Promise<SQLiteDatabase> {
   opening ??= (async () => {
     const target = new File(Paths.document, "SQLite", VENUE_DB_NAME);
@@ -131,6 +138,7 @@ export function openVenueDb(): Promise<SQLiteDatabase> {
         // The asset counts as installed only after that, so an install that stops in between runs again.
         await removeSetting(VENUE_TABLE_CHECKED_AT);
         await setSetting(INSTALLED_ASSET_SETTING, installed.assetKey);
+        await removeSetting(CARRIED_VENUES_SETTING);
       }
       if (__DEV__) console.debug("Venue table", await readVenueTableMeta(db));
       return db;
@@ -154,7 +162,7 @@ export async function readVenueTableMeta(db: SQLiteDatabase): Promise<VenueTable
   return meta;
 }
 
-/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the 42k-row table takes a few ms). */
+/** Seeded venues within `radiusM`, nearest first (a bounding-box scan of the whole table takes a few ms). */
 export async function nearest(db: SQLiteDatabase, origin: Coordinate, radiusM: number): Promise<VenueCandidate[]> {
   const box = boundingBox(origin, radiusM);
   const rows = await db.getAllAsync<VenueRow>(
@@ -203,32 +211,32 @@ export async function museumsNear(origin: Coordinate, radiusM: number): Promise<
   return nearest(await openVenueDb(), origin, radiusM);
 }
 
+export type RegionMuseum = VenueRow & {
+  /** The change version the table held when this was read; the rows are at least as new. */
+  tableVersion: number;
+  /** 1 for a row the journal wrote. Its sync answers carry no version, so a late one can be older than the table. */
+  fromJournal: 0 | 1;
+};
+
 /** Every discoverable museum in Explore's `region`, whether or not it lists shows. */
-export async function museumsInRegion(region: string): Promise<VenueRow[]> {
-  return (await openVenueDb()).getAllAsync<VenueRow>(
-    `SELECT ${VENUE_COLUMNS} FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
+export async function museumsInRegion(region: string): Promise<RegionMuseum[]> {
+  return (await openVenueDb()).getAllAsync<RegionMuseum>(
+    `SELECT ${VENUE_COLUMNS}, (SELECT changeVersion FROM meta) AS tableVersion, id IN (SELECT id FROM journalVenues) AS fromJournal
+    FROM venues WHERE region = ? AND excludedFromDiscovery = 0`,
     region,
   );
 }
 
-export async function resolveVenueAt(origin: Coordinate): Promise<VenueResolution> {
-  return pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
-}
-
 /** The venue an imported photo was taken at, when its EXIF position is unambiguous. */
 export async function venueIdAt(origin: Coordinate): Promise<Id<"museums"> | undefined> {
-  const resolution = await resolveVenueAt(origin);
+  const resolution = pickVenue(await nearest(await openVenueDb(), origin, CHOOSE_RADIUS_M));
   return resolution.kind === "auto" ? resolution.venue.id : undefined;
 }
 
-export type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
-const metadataListeners = new Set<() => void>();
-export function onVenueMetadataChange(listener: () => void): () => void {
-  metadataListeners.add(listener);
-  return () => {
-    metadataListeners.delete(listener);
-  };
-}
+type VenueMetadata = FunctionReturnType<typeof api.sync.syncJournal>["venues"][number];
+const metadataListeners = createListeners<[more: boolean]>();
+/** `more` says that further pages of the same table refresh are on their way. */
+export const onVenueMetadataChange = metadataListeners.subscribe;
 const VENUE_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 function venueValues(venue: VenueMetadata | VenueRow) {
   return [
@@ -251,20 +259,25 @@ async function writeVenue(
   venue: VenueMetadata | VenueRow,
   conflict: "REPLACE" | "IGNORE",
 ): Promise<void> {
+  // Marked first: if the app closes in between, a mark without its row is harmless, but the row alone would pass for one
+  // as new as the table.
+  await db.runAsync("INSERT OR IGNORE INTO journalVenues (id) VALUES (?)", venue.id);
   await db.runAsync(
     `INSERT OR ${conflict} INTO venues (${VENUE_COLUMNS}) VALUES ${VENUE_PLACEHOLDERS}`,
     ...venueValues(venue),
   );
-  await db.runAsync("INSERT OR IGNORE INTO journalVenues (id) VALUES (?)", venue.id);
 }
 export async function applyVenueMetadata(db: SQLiteDatabase, rows: VenueMetadata[]): Promise<void> {
   for (const venue of rows) await writeVenue(db, venue, "REPLACE");
-  if (rows.length > 0) for (const listener of metadataListeners) listener();
+  if (rows.length > 0) metadataListeners.emit(false);
 }
 export type VenueChanges = FunctionReturnType<typeof api.venueChanges.list>;
 export type VenueSnapshot = FunctionReturnType<typeof api.venueChanges.snapshot>;
 /** Rows are written before the checkpoint, so a page interrupted between the two is fetched and applied again. */
-export async function applyVenueChanges(db: SQLiteDatabase, { venues, checkpoint }: VenueChanges): Promise<void> {
+export async function applyVenueChanges(
+  db: SQLiteDatabase,
+  { venues, checkpoint, hasMore }: VenueChanges,
+): Promise<void> {
   if (venues.length > 0) {
     await db.runAsync(
       `INSERT OR REPLACE INTO venues (${VENUE_COLUMNS}) VALUES ${venues.map(() => VENUE_PLACEHOLDERS).join(", ")}`,
@@ -272,26 +285,19 @@ export async function applyVenueChanges(db: SQLiteDatabase, { venues, checkpoint
     );
   }
   await db.runAsync("UPDATE meta SET changeVersion = max(changeVersion, ?)", checkpoint);
-  if (venues.length > 0) for (const listener of metadataListeners) listener();
+  // The last page can be empty, and whoever waited for it still has the earlier ones to read.
+  if (venues.length > 0 || !hasMore) metadataListeners.emit(hasMore);
 }
 export async function venueMetadataForIds(ids: string[]): Promise<VenueRow[]> {
   if (ids.length === 0) return [];
   const db = await openVenueDb();
   const unique = [...new Set(ids)];
-  const rows: VenueRow[] = [];
-  for (let start = 0; start < unique.length; start += 50) {
-    const batch = unique.slice(start, start + 50);
-    rows.push(
-      ...(await db.getAllAsync<VenueRow>(
-        `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${batch.map(() => "?").join(",")})`,
-        ...batch,
-      )),
-    );
-  }
-  return rows;
+  return db.getAllAsync<VenueRow>(
+    `SELECT ${VENUE_COLUMNS} FROM venues WHERE id IN (${unique.map(() => "?").join(",")})`,
+    ...unique,
+  );
 }
 
-/** The display name of a venue from the local table; a saved work keeps it as text. */
 export async function venueNameById(id: Id<"museums">): Promise<string | undefined> {
   const row = await (await openVenueDb()).getFirstAsync<{ name: string }>("SELECT name FROM venues WHERE id = ?", id);
   return row?.name;

@@ -1,5 +1,6 @@
 import { decodeOrbFeatures, type OrbFeatures } from "../../shared/orb/features";
 import { applyHomography, solveHomography, type Point } from "../../shared/orb/homography";
+import type { DescriptorMatcher } from "../../shared/orb/match";
 import { verifyOrb, type VerifyResult } from "../../shared/orb/verify";
 import type { Doc, Id } from "../_generated/dataModel";
 import { decide, scoreCandidates, type Decision } from "./calibrator/calibrate";
@@ -12,7 +13,6 @@ export const MAX_ORB_VERIFICATIONS = 10;
 /** Candidates scoring sees: the pool calibrator training retrieves, so margins and inlier leads mean the same here. */
 export const MAX_CANDIDATES = 32;
 
-/** Everything scoring reads, so an offline package can ship these fields instead of whole documents. */
 export type PipelineCandidate = {
   object: Pick<Doc<"objects">, "_id" | "identityStatus" | "ownerId" | "calibratorPenalty" | "rejectionPenalty">;
   artwork: Pick<Doc<"artworks">, "_id">;
@@ -47,6 +47,7 @@ type PipelineInput<T extends PipelineCandidate> = {
   capturedAt: number;
   inputSize: number;
   config?: CalibratorConfig;
+  match?: DescriptorMatcher;
 };
 /** Only the primary embedding survives the search, so record where it cannot support a match. */
 type MatchedCandidate<T> = T & { alternateOnly: boolean };
@@ -157,10 +158,10 @@ function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) 
     if (references.has(candidate) && candidate.descriptors && candidate.keypoints) {
       const reference = decodeOrbFeatures(candidate.descriptors, candidate.keypoints);
       const inputSize = candidate.inputSize ?? input.inputSize;
-      const own = verifyOrb(input.query, reference, { inputSize });
+      const own = verifyOrb(input.query, reference, { inputSize, match: input.match });
       let best = own;
       for (const { features, project, inlierInRegion, scoreIndex } of alternates) {
-        const result = verifyOrb(features, reference, { inputSize, inlierInRegion });
+        const result = verifyOrb(features, reference, { inputSize, inlierInRegion, match: input.match });
         if (!result.verified || !result.corners) continue;
         const corners = result.corners.map(([x, y]) => project(x, y));
         if (!corners.flat().every(Number.isFinite) || !sharesCenter(corners, input.inputSize)) continue;

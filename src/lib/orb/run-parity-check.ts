@@ -4,9 +4,10 @@ import * as Device from "expo-device";
 import { measureCrop } from "@/lib/capture/triage";
 import fixture from "@/shared/orb/fixtures/orb-features-v1.json";
 
+import { base64ToBytes } from "../../../convex/lib/base64";
 import type { TriageMetrics } from "../../../modules/opencv-features/src";
 import { extractOrb } from "./extract";
-import { compareDescriptors, decodeBase64, type OrbParity } from "./parity";
+import { compareDescriptors, type OrbParity } from "./parity";
 
 export type OrbParityReport = OrbParity & TriageMetrics & { extractMs: number; triageMs: number; device: string };
 
@@ -28,7 +29,7 @@ export async function runOrbParityCheck(): Promise<OrbParityReport> {
   const metrics = await measureCrop(asset.localUri);
   const triageMs = performance.now() - triageStarted;
   const report: OrbParityReport = {
-    ...compareDescriptors(features.descriptors, decodeBase64(fixture.descriptorsBase64)),
+    ...compareDescriptors(features.descriptors, base64ToBytes(fixture.descriptorsBase64).buffer),
     ...metrics,
     extractMs,
     triageMs,

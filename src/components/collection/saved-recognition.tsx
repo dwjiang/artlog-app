@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, Radius, Spacing } from "@/constants/theme";
 import type { SavedWork } from "@/db/schema";
+import { useMounted } from "@/hooks/use-mounted";
 import { artistLine } from "@/lib/catalog/artist-line";
 import {
   acceptSavedRecognition,
@@ -32,13 +33,7 @@ export function SavedRecognition({
   const [result, setResult] = useState<SavedRecognitionResult>();
   const [busy, setBusy] = useState<"search" | ObjectId>();
   const running = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
 
   const run = async (kind: "search" | "accept", objectId?: ObjectId) => {
     // The error toast outlives the screen, so its Retry can arrive after the screen has closed.

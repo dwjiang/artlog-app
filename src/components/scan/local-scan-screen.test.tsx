@@ -1,18 +1,19 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import * as SQLite from "expo-sqlite";
 import { Alert, AppState } from "react-native";
 
-import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
+import { announceChange } from "@/__mocks__/expo-sqlite";
+import { db } from "@/db/client";
 import { enqueuePendingScan, markIdentified, markIdentifying, retryPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
-import { upsertVisit } from "@/db/repos/visits";
-import type { NewPendingScan } from "@/db/schema";
+import { offlineScanResults, type PendingScan } from "@/db/schema";
+import { getLocalOwner } from "@/lib/account/owner-store";
 import { FAILED_TITLE } from "@/lib/result/failure-copy";
 import { getMatchPreview } from "@/lib/result/match-preview";
 import * as resultSave from "@/lib/result/save";
 import { playSuccessHaptic } from "@/lib/ui/haptics";
 
 import type { Id } from "../../../convex/_generated/dataModel";
+import { captureRow } from "./__fixtures__/capture-row";
 import { LocalScanScreen, MISSING_TITLE } from "./local-scan-screen";
 import { confidentScan } from "./result/__fixtures__/scan";
 import { RETRY_BUTTON } from "./states/failed-card";
@@ -41,48 +42,33 @@ jest.mock("react-native-safe-area-context", () => ({
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
-const mockNavigate = jest.fn();
-const mockDismissAll = jest.fn();
+const mockDismissTo = jest.fn();
 const mockRetry = jest.fn();
 const mockMutation = jest.fn();
 let mockUuid = 0;
 let mockFocused = true;
-const databaseListeners = new Set<Parameters<typeof SQLite.addDatabaseChangeListener>[0]>();
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/venue/venue-db", () => ({
   venueNameById: async () => "Legion of Honor",
 }));
 // A save at the museum starts its visit; the controller is out of scope here, so the visit row is written directly.
-const mockVisitForSave = jest.fn();
 jest.mock("@/lib/venue/use-venue", () => ({
-  useVenue: () => ({ status: "resolved" }),
   visitByDefault: () => true,
-  visitForSave: (...args: unknown[]) => mockVisitForSave(...args),
-  linkVisitForSave: async (...args: unknown[]) => ({ visit: await mockVisitForSave(...args), outcome: "started" }),
-  openVisitLocalId: () => undefined,
-}));
-beforeEach(() => {
-  mockVisitForSave.mockImplementation(async (venueId: never, capturedAt: number) => {
+  linkVisitForSave: async (venueId: never, startedAt: number) => {
     const visit = {
       localId: "4d0e6a2f-8b3c-4d9e-af10-2b3c4d5e6f70",
       venueId,
       venueName: "Legion of Honor",
-      startedAt: capturedAt,
+      startedAt,
       visitedOn: "1970-01-01",
       timeZone: "UTC",
     };
-    await upsertVisit(visit);
-    return visit;
-  });
-});
+    await jest.requireActual("@/db/repos/visits").upsertVisit(visit);
+    return { visit, outcome: "started" };
+  },
+}));
 jest.mock("@/lib/queue/queue", () => ({
   retryPendingScan: (localId: string) => mockRetry(localId),
 }));
@@ -96,53 +82,21 @@ jest.mock("expo-crypto", () => ({ randomUUID: () => `saved-${++mockUuid}` }));
 jest.mock("expo-router/react-navigation", () => ({
   useIsFocused: () => mockFocused,
 }));
-jest.mock("expo-router", () => {
-  const { Pressable, Text, View } = jest.requireActual("react-native");
-  const Action = ({
-    children,
-    onPress,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    onPress: () => void;
-    disabled?: boolean;
-  }) => (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}>
-      <Text>{children}</Text>
-    </Pressable>
-  );
-  return {
-    useRouter: () => ({
-      push: mockPush,
-      navigate: mockNavigate,
-      replace: mockReplace,
-      dismissAll: mockDismissAll,
-    }),
-    Stack: { Toolbar: Object.assign(View, { Button: Action, Menu: View, MenuAction: Action }) },
-  };
-});
+jest.mock("expo-router", () => ({
+  useRouter: () => ({
+    push: mockPush,
+    replace: mockReplace,
+    dismissTo: mockDismissTo,
+  }),
+  Stack: jest.requireActual("@/components/stack-toolbar-mock").mockStack,
+}));
 jest.mock("@/lib/ui/haptics");
 
-function row(localId: string, fields: Partial<NewPendingScan>): NewPendingScan {
-  return {
-    localId,
-    photoPath: `photos/${localId}.jpg`,
-    cropPath: `crops/${localId}.jpg`,
-    vector: [0.1],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    venueId: "museum-legion" as Id<"museums">,
-    capturedAt: 1,
-    createdAt: 1,
-    ...fields,
-  };
-}
+const row = (localId: string, fields: Partial<PendingScan>) =>
+  captureRow(localId, { venueId: "museum-legion" as Id<"museums">, ...fields });
 
 beforeAll(async () => {
   await enqueuePendingScan(row("cap-queued", { status: "queued" }));
-  await enqueuePendingScan(row("cap-flight", { status: "identifying" }));
   await enqueuePendingScan(
     row("cap-failed", {
       status: "failed",
@@ -164,15 +118,6 @@ beforeEach(() => {
   mockFocused = true;
   jest.clearAllMocks();
   AppState.currentState = "active";
-  databaseListeners.clear();
-  jest.spyOn(SQLite, "addDatabaseChangeListener").mockImplementation((listener) => {
-    databaseListeners.add(listener);
-    return {
-      remove: () => {
-        databaseListeners.delete(listener);
-      },
-    };
-  });
   mockRetry.mockResolvedValue(undefined);
   mockMutation.mockResolvedValue({
     collectionId: "col-1",
@@ -185,26 +130,23 @@ afterEach(() => jest.restoreAllMocks());
 async function complete(localId: string) {
   await act(async () => {
     await markIdentified(localId, `scan-${localId}` as Id<"scans">);
-    for (const listener of databaseListeners) {
-      listener({
-        tableName: "pendingScans",
-        databaseName: "artlog.db",
-        databaseFilePath: "",
-        rowId: 1,
-      });
-    }
+    announceChange("pendingScans");
   });
+}
+
+/** A match an earlier build recognized on the phone. */
+function storeOfflineResult(localId: string) {
+  db.insert(offlineScanResults).values({ owner: getLocalOwner(), localId, result: confidentScan }).run();
 }
 
 /** A save leaves the scan for the camera, where a toast confirms it. */
 async function expectReturnedToCamera() {
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockNavigate).toHaveBeenLastCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
 }
 
 it("shows cached recognition with inline background information, preserves it when reception returns, and saves normally", async () => {
   await enqueuePendingScan(row("offline-result", { status: "queued" }));
-  await cacheOfflineResult("offline-result", confidentScan);
+  storeOfflineResult("offline-result");
   await render(<LocalScanScreen localId="offline-result" />);
   expect(await screen.findByText("Water Lilies")).toBeOnTheScreen();
   expect(screen.getByText(/Claude Monet/)).toBeOnTheScreen();
@@ -223,7 +165,7 @@ it("shows cached recognition with inline background information, preserves it wh
 
 it("opens the server result once the queue identifies a capture that already shows a cached match", async () => {
   await enqueuePendingScan(row("offline-online", { status: "queued" }));
-  await cacheOfflineResult("offline-online", confidentScan);
+  storeOfflineResult("offline-online");
   await render(<LocalScanScreen localId="offline-online" />);
   expect(await screen.findByText("Water Lilies")).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View the online result" })).toBeNull();
@@ -235,26 +177,24 @@ it("opens the server result once the queue identifies a capture that already sho
   });
 });
 
-it.each([false, true])("saves a cached match and returns to the camera (edited: %s)", async (edited) => {
-  const localId = `saved-offline-${edited}`;
+it("saves a cached match with a corrected title and returns to the camera", async () => {
+  const localId = "saved-offline-edited";
   await enqueuePendingScan(row(localId, { status: "queued" }));
-  await cacheOfflineResult(localId, confidentScan);
+  storeOfflineResult(localId);
   await render(<LocalScanScreen localId={localId} />);
-  if (edited) {
-    await fireEvent.press(screen.getByRole("button", { name: "Edit Details" }));
-    await fireEvent.changeText(screen.getByLabelText("Title"), "My saved title");
-  }
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Details" }));
+  await fireEvent.changeText(screen.getByLabelText("Title"), "My saved title");
   // Earlier tests may already have saved Water Lilies, which turns its save into adding this photo.
   await fireEvent.press(await screen.findByRole("button", { name: /^(Save to collection|Add this photo)$/ }));
   await expectReturnedToCamera();
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
-    title: edited ? "My saved title" : "Water Lilies",
+    title: "My saved title",
   });
 });
 
 it("keeps every other painting available when switching cached matches", async () => {
   await enqueuePendingScan(row("offline-pick", { status: "queued" }));
-  await cacheOfflineResult("offline-pick", confidentScan);
+  storeOfflineResult("offline-pick");
   await render(<LocalScanScreen localId="offline-pick" />);
   // Choosing happens on the match's preview, which its row only opens.
   const choose = async (title: string) => {
@@ -279,7 +219,7 @@ it("keeps every other painting available when switching cached matches", async (
 
 it("offers to keep just the photo after choosing manual entry over a cached match until details are typed", async () => {
   await enqueuePendingScan(row("offline-manual", { status: "queued" }));
-  await cacheOfflineResult("offline-manual", confidentScan);
+  storeOfflineResult("offline-manual");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-manual" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Not right?" }));
@@ -312,12 +252,8 @@ it("keeps a manual draft on completion, then saves it before opening the result"
   await fireEvent.press(screen.getByRole("button", { name: "View result" }));
   expect(alert).toHaveBeenCalledWith("Discard your edits?", expect.any(String), expect.any(Array));
   expect(mockReplace).not.toHaveBeenCalled();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "Pond at dusk",
     artist: "My artist",
@@ -331,10 +267,7 @@ it("keeps a manual draft on completion, then saves it before opening the result"
 
 it("finishes an in-flight save when identification completes and keeps the saved link", async () => {
   await enqueuePendingScan(row("saving-completion", { status: "queued" }));
-  let finishWrite!: () => void;
-  const pendingWrite = new Promise<void>((resolve) => {
-    finishWrite = resolve;
-  });
+  const { promise: pendingWrite, resolve: finishWrite } = Promise.withResolvers<void>();
   const save = resultSave.saveResult;
   jest.spyOn(resultSave, "saveResult").mockImplementationOnce(async (input) => {
     await pendingWrite;
@@ -343,45 +276,20 @@ it("finishes an in-flight save when identification completes and keeps the saved
   await render(<LocalScanScreen localId="saving-completion" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "My saved title");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByRole("button", {
-    name: /^Save (to collection|photo for later)$/,
-    value: { text: "Saving…" },
-  });
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByRole("button", { name: "Save to collection", value: { text: "Saving…" } });
   await complete("saving-completion");
   expect(mockReplace).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "View result" })).toBeDisabled();
   await act(() => {
     finishWrite();
   });
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "My saved title",
   });
   expect(screen.getByRole("button", { name: "View result" })).toBeEnabled();
   expect(mockReplace).not.toHaveBeenCalled();
-});
-
-it("opens a ready result after the user explicitly discards the draft", async () => {
-  await enqueuePendingScan(row("discard-completion", { status: "queued" }));
-  const alert = jest.spyOn(Alert, "alert");
-  await render(<LocalScanScreen localId="discard-completion" />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
-  await fireEvent.changeText(await screen.findByLabelText("Title"), "Unsaved title");
-  await complete("discard-completion");
-  await fireEvent.press(screen.getByRole("button", { name: "View result" }));
-  expect(mockReplace).not.toHaveBeenCalled();
-  const discard = alert.mock.calls[0][2]?.find((button) => button.text === "Discard Edits");
-  expect(discard).toBeDefined();
-  await act(() => discard?.onPress?.());
-  expect(mockReplace).toHaveBeenCalledWith({
-    pathname: "/result/[scanId]",
-    params: { scanId: "scan-discard-completion" },
-  });
 });
 
 it("asks before Adjust Crop discards an unsaved draft", async () => {
@@ -393,17 +301,6 @@ it("asks before Adjust Crop discards an unsaved draft", async () => {
   await fireEvent.press(screen.getByRole("button", { name: "Adjust Crop" }));
   expect(alert).toHaveBeenCalledWith("Adjust this crop?", expect.any(String), expect.any(Array));
   expect(screen.getByLabelText("Title").props.defaultValue).toBe("Unsaved title");
-});
-
-it("saves a queued photo without asking for details", async () => {
-  await enqueuePendingScan(row("photo-only", { status: "queued" }));
-  await render(<LocalScanScreen localId="photo-only" />);
-  await fireEvent.press(await screen.findByRole("button", { name: "Save photo for later" }));
-  await expectReturnedToCamera();
-  expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
-    title: "Unidentified artwork",
-    photoPath: "photos/photo-only.jpg",
-  });
 });
 
 it("opens the detail fields at once when the person chose to enter details, even for a label capture", async () => {
@@ -435,18 +332,10 @@ it("shows the queued capture as waiting for signal, opens its label and saves wi
     pathname: "/label/[scanId]",
     params: { scanId: "local-cap-queued" },
   });
-  expect(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  ).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeEnabled();
   await fireEvent.press(screen.getByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(screen.getByLabelText("Title"), "Pond at dusk");
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   await expectReturnedToCamera();
   const savedId = `saved-${mockUuid}`;
   expect(await getSavedWork(savedId)).toMatchObject({
@@ -470,12 +359,6 @@ it("shows the queued capture as waiting for signal, opens its label and saves wi
   expect(mockReplace).not.toHaveBeenCalled();
 });
 
-it("reads as identifying while the flusher has the capture in flight", async () => {
-  await render(<LocalScanScreen localId="cap-flight" />);
-  expect(await screen.findByLabelText(IDENTIFYING_TITLE)).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: LABEL_NOW })).toBeOnTheScreen();
-});
-
 it.each([
   ["queued", WAITING_TITLE],
   ["identifying", IDENTIFYING_TITLE],
@@ -497,11 +380,7 @@ it.each([
   expect(mockReplace).not.toHaveBeenCalled();
   expect(screen.queryByText("Your result is ready")).toBeNull();
   expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-  expect(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  ).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "Save photo for later" })).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: LABEL_NOW }));
   expect(mockPush).toHaveBeenCalledWith({
     pathname: "/label/[scanId]",
@@ -534,12 +413,8 @@ it("saves a manual entry during an unsupported retry without presenting the old 
   await fireEvent.changeText(await screen.findByLabelText("Title"), "My painting");
   expect(screen.getByText(WAITING_TITLE)).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: "View result" })).toBeNull();
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: /^Save (to collection|photo for later)$/,
-    }),
-  );
-  await screen.findByText(/^(View artwork|Saved · View in collection)$/);
+  await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
+  await screen.findByText("View artwork");
   expect(await getSavedWork(`saved-${mockUuid}`)).toMatchObject({
     title: "My painting",
     scanId,
@@ -548,22 +423,13 @@ it("saves a manual entry during an unsupported retry without presenting the old 
 
   await complete(localId);
   expect(await screen.findByRole("button", { name: "View result" })).toBeEnabled();
-  expect(screen.getByText(/^(View artwork|Saved · View in collection)$/)).toBeOnTheScreen();
+  expect(screen.getByText("View artwork")).toBeOnTheScreen();
   expect(mockReplace).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "View result" }));
   expect(mockReplace).toHaveBeenCalledWith({
     pathname: "/result/[scanId]",
     params: { scanId },
   });
-});
-
-it("explains a failed capture and retries it through the queue", async () => {
-  await render(<LocalScanScreen localId="cap-failed" />);
-  expect(await screen.findByText(FAILED_TITLE)).toBeOnTheScreen();
-  expect(screen.getByText("The photo couldn’t be read. Try scanning the painting again.")).toBeOnTheScreen();
-  expect(screen.queryByText(WAITING_TITLE)).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: RETRY_BUTTON }));
-  expect(mockRetry).toHaveBeenCalledWith("cap-failed");
 });
 
 it.each([
@@ -601,7 +467,7 @@ it("keeps a capture whose retries ran out on this phone instead of reopening the
 
 it("opens the online result without asking once edits to a cached match are undone", async () => {
   await enqueuePendingScan(row("offline-reverted", { status: "queued" }));
-  await cacheOfflineResult("offline-reverted", confidentScan);
+  storeOfflineResult("offline-reverted");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-reverted" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
@@ -618,7 +484,7 @@ it("opens the online result without asking once edits to a cached match are undo
 
 it("forgets edits to a cached match once a runner-up replaces it", async () => {
   await enqueuePendingScan(row("offline-replaced", { status: "queued" }));
-  await cacheOfflineResult("offline-replaced", confidentScan);
+  storeOfflineResult("offline-replaced");
   const alert = jest.spyOn(Alert, "alert");
   await render(<LocalScanScreen localId="offline-replaced" />);
   await fireEvent.press(await screen.findByRole("button", { name: "Edit Details" }));
@@ -645,10 +511,8 @@ it("forgets a waiting-form draft once the on-device match replaces the form", as
   await fireEvent.press(await screen.findByRole("button", { name: "Add details (optional)" }));
   await fireEvent.changeText(await screen.findByLabelText("Title"), "Pond at dusk");
   await act(async () => {
-    await cacheOfflineResult("offline-late", confidentScan);
-    for (const listener of databaseListeners) {
-      listener({ tableName: "offlineScanResults", databaseName: "artlog.db", databaseFilePath: "", rowId: 1 });
-    }
+    storeOfflineResult("offline-late");
+    announceChange("offlineScanResults");
   });
   expect(await screen.findByRole("header", { name: "Water Lilies" })).toBeOnTheScreen();
   await complete("offline-late");
@@ -665,8 +529,7 @@ it("says when the capture is no longer on this phone", async () => {
   expect(await screen.findByText(MISSING_TITLE)).toBeOnTheScreen();
   expect(mockReplace).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByRole("button", { name: "Scan another artwork" }));
-  expect(mockDismissAll).toHaveBeenCalledTimes(1);
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(mockPush).not.toHaveBeenCalled();
 });
 

@@ -20,7 +20,6 @@ const expectedCodes = new Set([
   "spend_cap",
   "rate_limited",
   "feature_off",
-  "opted_out",
   "venue_opted_out",
   "venue_unavailable",
   "not_found",
@@ -31,11 +30,9 @@ const expectedCodes = new Set([
   "nothing_read",
   "qr_host_not_allowed",
   "qr_no_artwork",
-  "no_venue_site",
-  "image_mismatch",
-  "identity_unresolved",
   "unknown_candidate",
   "unauthenticated",
+  "sign_in_required",
   "device_banned",
   "device_not_registered",
   "device_not_attested",
@@ -58,6 +55,7 @@ const expectedCodes = new Set([
   "invalid_wall",
   "conflict",
   "profile_required",
+  "username_taken",
   "sync_scope_changed",
   "claim_required",
   "invalid_scan",
@@ -91,11 +89,8 @@ const expectedCodes = new Set([
   "too_many_current_placements",
   "reference_descriptors_required",
   "batch_too_large",
-  "duplicate_descriptor_keys",
-  "bad_descriptors",
   "invalid_import_file",
   "unknown_key",
-  "bad_dimension",
   "thumbnail_rights",
 ]);
 const diagnosticCodes = new Set([
@@ -118,7 +113,6 @@ const diagnosticCodes = new Set([
   "google_unconfigured",
   "orb_file_missing",
   "orb_file_invalid",
-  "vector_payload_missing",
   "import_upload_mismatch",
   "bad_candidates",
   "push_send_failed",
@@ -134,6 +128,9 @@ const diagnosticCodes = new Set([
   "photo_file_missing",
   "storage_failed",
   "attest_failed",
+  "purge_stalled",
+  "object_revert_stalled",
+  "image_batch_died",
 ]);
 const errorTypes = new Set([
   "Error",
@@ -272,7 +269,7 @@ export async function reportBackendError(
     const safeCode = code && diagnosticCodes.has(code) ? code : undefined;
     const safeReason =
       reason
-      && /^(http_[45]\d\d|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
+      && /^(http_[2-5]\d\d|empty_page|redirect_off_host|too_many_redirects|api_error|bad_commons_response|invalid_language|bad_response|bad_json|schema|truncated|timeout|network|fetch_failed|invalid_output|sources_unavailable|no_facts|prose_rejected|catalogue_only|first_segment_timeout|invalid_client|invalid_grant|size|decode|unconfigured)$/.test(
         reason,
       )
         ? reason

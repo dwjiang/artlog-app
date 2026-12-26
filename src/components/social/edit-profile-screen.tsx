@@ -1,6 +1,7 @@
 import { useAction } from "convex/react";
+import { ConvexError } from "convex/values";
 import { router } from "expo-router";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { SettingsGroup } from "@/components/settings/settings-group";
@@ -8,11 +9,13 @@ import { CancelToolbar, CommitToolbar } from "@/components/sheet-controls";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useMounted } from "@/hooks/use-mounted";
 import { setLocalProfileName, setLocalProfilePicture, useLocalProfile } from "@/lib/account/local-profile";
-import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
+import { captureOwner, useLocalOwner, useOwnerIdentityGeneration } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { profilePictureArgs, shownPicture, useProfilePictureDraft } from "@/lib/social/profile-picture";
-import { profileTextArgs } from "@/lib/social/profile-text";
+import { matchesProfileText, profileTextArgs } from "@/lib/social/profile-text";
+import { needsToJoin } from "@/lib/social/social-status";
 import type { PublicProfile } from "@/lib/social/types";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
@@ -24,41 +27,65 @@ import { socialErrorMessage } from "@/shared/social/errors";
 import { api } from "../../../convex/_generated/api";
 import { BioField, ProfileField, UsernameField } from "./profile-fields";
 import { ProfilePictureField } from "./profile-picture-field";
-import { SocialGate, SocialState } from "./social-state";
+import { SocialGate, SocialState, StateScreen } from "./social-state";
 
 export function EditProfileScreen() {
   const guest = !useLocalOwner().startsWith("account:");
-  return guest ? <GuestProfileForm /> : <AccountProfileScreen />;
+  // The draft and its save belong to one account, so a switch starts the form over.
+  const identity = useOwnerIdentityGeneration();
+  return guest ? <GuestProfileForm /> : <AccountProfileScreen key={identity} />;
 }
 
 function AccountProfileScreen() {
   const session = useSocialSession();
-  const profile = useSocialQuery(api.profiles.mine, session.status === "ready" ? {} : "skip", session.key);
-  if (session.status !== "ready") return <SocialGate session={session} />;
-  if (profile.data === null) {
+  const mine = useSocialQuery(api.profiles.mine, session.status === "ready" ? {} : "skip", session.key);
+  // A dropped connection clears the read, but replacing the open form would lose its edits and its save's result.
+  const [loaded, setLoaded] = useState<PublicProfile | null>();
+  if (mine.data !== undefined && mine.data !== loaded) setLoaded(mine.data);
+  const profile = mine.data === undefined ? loaded : mine.data;
+  if (needsToJoin(session.status) || (session.status !== "ready" && profile === undefined)) {
     return (
-      <SocialState
-        title="Profile unavailable."
-        detail="Your profile is no longer available for this account."
-        action="Back"
-        onAction={() => router.back()}
-      />
+      <ProfileStateSheet>
+        <SocialGate session={session} />
+      </ProfileStateSheet>
     );
   }
-  if (!profile.data) {
+  if (profile === null) {
     return (
-      <SocialState
-        title={profile.error ? "Couldn’t load your profile." : "Opening your profile…"}
-        loading={!profile.error}
-        action={profile.error ? "Try again" : undefined}
-        onAction={profile.refresh}
-      />
+      <ProfileStateSheet>
+        <SocialState
+          title="Profile unavailable."
+          detail="Your profile is no longer available for this account."
+          action="Back"
+          onAction={() => router.back()}
+        />
+      </ProfileStateSheet>
     );
   }
-  return <EditProfileForm key={session.key} profile={profile.data} scope={session.key} />;
+  if (!profile) {
+    return (
+      <ProfileStateSheet>
+        <SocialState
+          title={mine.error ? "Couldn’t load your profile." : "Opening your profile…"}
+          loading={!mine.error}
+          action={mine.error ? "Try again" : undefined}
+          onAction={mine.refresh}
+        />
+      </ProfileStateSheet>
+    );
+  }
+  return <EditProfileForm profile={profile} scope={session.key} offline={session.offline} />;
 }
 
-export function EditProfileForm({ profile, scope }: { profile: PublicProfile; scope: string }) {
+export function EditProfileForm({
+  profile,
+  scope,
+  offline = false,
+}: {
+  profile: PublicProfile;
+  scope: string;
+  offline?: boolean;
+}) {
   const save = useAction(api.profilePhotos.save);
   const [initial] = useState({ name: profile.name, username: profile.username, bio: profile.bio ?? "" });
   const [name, setName] = useState(initial.name);
@@ -67,20 +94,22 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
   const { picture, choose } = useProfilePictureDraft();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const usernameChanged = username !== initial.username;
+  // A save whose reply was lost can already have renamed the profile, and its own username checks as taken.
+  const usernameChanged = username !== initial.username && username !== profile.username;
+  // For the same reason, what such a save sent goes out again even if the person has undone it since, and leaving
+  // without sending that undo asks first.
+  const [attempted, setAttempted] = useState<{ name?: string; bio?: string; username?: string }>({});
+  const draft = { name: name.trim(), username, bio: bio.trim() };
+  const undone = !matchesProfileText({ ...draft, ...attempted }, draft);
+  // Convex settles a save only once it reconnects, so a drop must not lock the person in the sheet.
+  const locked = busy && !offline;
   const leave = useDiscardEditsGuard({
-    edited: name !== initial.name || usernameChanged || bio !== initial.bio || !!picture,
-    busy,
+    edited: name !== initial.name || usernameChanged || bio !== initial.bio || !!picture || undone,
+    busy: locked,
   });
   const check = useUsernameCheck(username, scope);
   const usernameBlocked = usernameChanged && !canSubmitUsername(check);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   const submit = async () => {
     if (busy || !name.trim() || usernameBlocked) return;
     const owner = captureOwner();
@@ -89,8 +118,13 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
     try {
       const pictureArgs = await profilePictureArgs(picture);
       if (!owner.isOwnerCurrent() || !mounted.current) return;
+      const { name: sentName, ...changed } = profileTextArgs(initial, draft);
+      setAttempted({ ...attempted, ...changed, ...(sentName !== initial.name && { name: sentName }) });
       await save({
-        ...profileTextArgs(initial, { name, username, bio }),
+        name: sentName,
+        ...changed,
+        ...("bio" in attempted && { bio: draft.bio }),
+        ...("username" in attempted && { username }),
         ...pictureArgs,
       });
       if (owner.isOwnerCurrent() && mounted.current) {
@@ -98,6 +132,8 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
         leave();
       }
     } catch (cause) {
+      // The server's refusal is a reply: it stored nothing.
+      if (cause instanceof ConvexError) setAttempted(attempted);
       reportError(cause, "profile.update");
       if (owner.isOwnerCurrent() && mounted.current) {
         setError(socialErrorMessage(cause) ?? "Your profile was not saved. Please try again.");
@@ -110,8 +146,9 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
   return (
     <ProfileFormSheet
       busy={busy}
+      locked={locked}
       error={error}
-      canSave={!!name.trim() && !usernameBlocked}
+      canSave={!offline && !!name.trim() && !usernameBlocked}
       onSave={() => void submit()}
     >
       <ProfilePictureField name={name} shown={shown} disabled={busy} onChoose={choose} />
@@ -129,6 +166,11 @@ export function EditProfileForm({ profile, scope }: { profile: PublicProfile; sc
       <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
         Your picture, name and bio appear on your public profile.
       </Text>
+      {offline && (
+        <Text style={{ color: Gallery.muted, fontSize: 13, lineHeight: 18 }}>
+          Connect to the internet to save your profile.
+        </Text>
+      )}
     </ProfileFormSheet>
   );
 }
@@ -186,15 +228,27 @@ function GuestProfileForm() {
   );
 }
 
-/** Edit profile's sheet: Cancel and Save in the bar, then the fields and any save error. */
+/** Edit profile's sheet while there is no form to show, closed by the same Cancel. */
+function ProfileStateSheet({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <CancelToolbar onPress={() => router.back()} />
+      <StateScreen>{children}</StateScreen>
+    </>
+  );
+}
+
 function ProfileFormSheet({
   busy,
+  locked = busy,
   error,
   canSave,
   onSave,
   children,
 }: {
   busy: boolean;
+  /** Whether a save in flight keeps the sheet open. */
+  locked?: boolean;
   error?: string;
   canSave: boolean;
   onSave: () => void;
@@ -202,7 +256,7 @@ function ProfileFormSheet({
 }) {
   return (
     <>
-      <CancelToolbar disabled={busy} onPress={() => router.back()} />
+      <CancelToolbar disabled={locked} onPress={() => router.back()} />
       <CommitToolbar label="Save" busyLabel="Saving profile…" busy={busy} disabled={!canSave} onPress={onSave} />
       <SafeAreaScrollView
         style={{ flex: 1, backgroundColor: Gallery.groupedBackground }}

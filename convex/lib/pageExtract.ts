@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities/decode";
 import { parse, type DefaultTreeAdapterTypes } from "parse5";
 
 import { personMatches } from "./textMatch";
@@ -21,35 +22,6 @@ export function hasArtworkMetadata(page: ExtractedPage): boolean {
   return !!page.fields.title && (page.source === "jsonld" || !!(page.fields.artist && page.fields.accession));
 }
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-  ndash: "–",
-  mdash: "—",
-  hellip: "…",
-  lsquo: "‘",
-  rsquo: "’",
-  ldquo: "“",
-  rdquo: "”",
-  laquo: "«",
-  raquo: "»",
-  times: "×",
-  eacute: "é",
-  egrave: "è",
-  agrave: "à",
-  aacute: "á",
-  ccedil: "ç",
-  ouml: "ö",
-  uuml: "ü",
-  auml: "ä",
-  oslash: "ø",
-  aring: "å",
-  szlig: "ß",
-};
 const ARTWORK_TYPES = new Set(["visualartwork", "painting"]);
 const TITLE_SEPARATOR = /\s+[|\-–—]\s+|\s*\|\s*/;
 const ACCESSION_WITH_CUE =
@@ -57,17 +29,11 @@ const ACCESSION_WITH_CUE =
 // Bare tokens must start with a year so dimensions like "130.2" are not read as an accession.
 const ACCESSION_BARE = /\b((?:1[5-9]|20)\d{2}\.\d{1,4}(?:\.\d{1,4})?)\b/;
 
+// Strict, so a link's "&copy=2" stays as written; names and titles get ordinary spaces.
 export function decodeEntities(value: string): string {
-  return value.replaceAll(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
-    if (code[0] === "#") {
-      const point = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-      return Number.isFinite(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
-    }
-    return NAMED_ENTITIES[code.toLowerCase()] ?? match;
-  });
+  return decodeHTMLStrict(value).replaceAll("\u00A0", " ");
 }
 
-/** An HTML tag's attributes by lowercase name, with entities decoded. */
 export function tagAttributes(tag: string): Map<string, string> {
   const attrs = new Map<string, string>();
   for (const attr of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
@@ -85,6 +51,12 @@ export function metaTags(html: string): Map<string, string> {
     if (key && content && !tags.has(key)) tags.set(key, content);
   }
   return tags;
+}
+
+export function documentTitle(html: string): string {
+  return decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "")
+    .replaceAll(/\s+/g, " ")
+    .trim();
 }
 
 function jsonLdNodes(html: string): Record<string, unknown>[] {
@@ -208,7 +180,7 @@ function readable(nodes: HtmlNode[], lines: string[], markHeadings: boolean): vo
     }
     const block = BLOCKS.has(node.tagName);
     if (block) lines.push("");
-    readable(node.tagName === "template" ? [] : node.childNodes, lines, markHeadings);
+    readable(node.childNodes, lines, markHeadings);
     if (block) lines.push("");
   }
 }
@@ -223,7 +195,6 @@ function find(nodes: HtmlNode[], tags: readonly string[]): DefaultTreeAdapterTyp
   return undefined;
 }
 
-// Readable page text for the fact-sheet model: the main content region without site chrome.
 export function pageText(html: string, maxChars = 6000, markHeadings = false): string {
   const document = parse(html);
   const region = find(document.childNodes, ["main", "article"]) ?? find(document.childNodes, ["body"]);
@@ -257,9 +228,6 @@ function findAccession(body: string): string | undefined {
 
 export function extractPage(html: string): ExtractedPage {
   const meta = metaTags(html);
-  const pageTitle = decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "")
-    .replaceAll(/\s+/g, " ")
-    .trim();
   const imageUrls: string[] = [];
   const fields: PageFields = {};
   const node = jsonLdNodes(html).find(isArtworkNode);
@@ -278,7 +246,7 @@ export function extractPage(html: string): ExtractedPage {
   }
   const body = visibleText(html);
   fields.artist ??= meta.get("author");
-  fields.title ??= artworkPageTitle(meta.get("og:title") ?? pageTitle, fields.artist) || undefined;
+  fields.title ??= artworkPageTitle(meta.get("og:title") ?? documentTitle(html), fields.artist) || undefined;
   fields.accession ??= findAccession(body);
   if (imageUrls.length === 0) {
     const value = meta.get("og:image:secure_url") ?? meta.get("og:image") ?? meta.get("twitter:image");

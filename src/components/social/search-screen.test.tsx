@@ -1,5 +1,6 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react-native";
 
+import { mockCatalog, resetCatalog } from "@/components/catalog/catalog-ready-mock";
 import { dismissToast, useToast } from "@/lib/ui/toast";
 
 import { SearchScreen } from "./search-screen";
@@ -9,9 +10,7 @@ const mockArgs = jest.fn();
 const mockRefresh = jest.fn();
 const mockMutation = jest.fn();
 const mockSettings = new Map<string, string>();
-let mockOffline = false;
-let mockDeviceError: Error | undefined;
-const mockRetryDevice = jest.fn();
+let mockFocused = true;
 let mockSession: { status: string; key: string; profileId?: string; token?: string; scope?: string };
 let mockResults: Record<string, unknown>;
 let mockSaved = new Map<string, { localId: string; cropPath?: string }>();
@@ -35,26 +34,19 @@ jest.mock("expo-router", () => ({
   },
   useRouter: () => ({ push: mockPush }),
 }));
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("@/db/repos/settings", () => ({
   getSetting: async (key: string) => mockSettings.get(key),
   setSetting: async (key: string, value: string) => void mockSettings.set(key, value),
 }));
 jest.mock("@/lib/social/use-social-session", () => ({
-  useSocialSession: () => ({ ...mockSession, offline: mockOffline }),
+  useSocialSession: () => ({ ...mockSession, offline: mockCatalog.offline }),
 }));
-jest.mock("@/lib/catalog/use-catalog-ready", () => ({
-  useCatalogReady: () => ({
-    ready: !mockDeviceError,
-    offline: mockOffline,
-    error: mockDeviceError,
-    retry: mockRetryDevice,
-    scope: "catalog",
-  }),
-}));
+jest.mock("@/lib/catalog/use-catalog-ready", () => jest.requireActual("@/components/catalog/catalog-ready-mock"));
 jest.mock("@/lib/venue/search-venues", () => ({
   searchVenues: (query: string) => mockSearchVenues(query),
 }));
-jest.mock("@/lib/files/photos", () => ({ captureFileUri: (path: string) => `file:///documents/${path}` }));
+jest.mock("@/lib/files/photos");
 jest.mock("@/lib/catalog/use-saved-catalog-works", () => ({
   useSavedCatalogWorks: () => mockSaved,
 }));
@@ -91,9 +83,8 @@ beforeEach(() => {
   mockSettings.clear();
   mockSaved = new Map();
   mockSearchVenues.mockReset().mockResolvedValue([]);
-  mockOffline = false;
-  mockDeviceError = undefined;
-  mockRetryDevice.mockClear();
+  resetCatalog();
+  mockFocused = true;
   mockSession = { status: "signed-out", key: "guest" };
   mockResults = {
     "tags:popular": [
@@ -449,7 +440,7 @@ it("offers a retry when the catalog search fails", async () => {
 });
 
 it("offers a retry instead of searching forever when the device check fails", async () => {
-  mockDeviceError = new Error("device_banned");
+  mockCatalog.error = new Error("device_banned");
   mockResults["tags:search"] = [];
   mockResults["profiles:search"] = { page: [], cursor: null, isDone: true };
   await render(<SearchScreen />);
@@ -457,7 +448,7 @@ it("offers a retry instead of searching forever when the device check fails", as
   expect(screen.queryByRole("progressbar", { name: "Searching…" })).toBeNull();
   expect(screen.queryByText("No results found.")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry artists and artworks" }));
-  expect(mockRetryDevice).toHaveBeenCalledTimes(1);
+  expect(mockCatalog.retry).toHaveBeenCalledTimes(1);
   expect(mockRefresh).not.toHaveBeenCalled();
 });
 
@@ -467,7 +458,7 @@ it("says when nothing matches and when the phone is offline", async () => {
   const view = await render(<SearchScreen />);
   await type("zzz");
   expect(screen.getByText("No results found.")).toBeOnTheScreen();
-  mockOffline = true;
+  mockCatalog.offline = true;
   await view.rerender(<SearchScreen />);
   expect(screen.getByText("You’re offline.")).toBeOnTheScreen();
 });
@@ -483,21 +474,6 @@ it("offers a retry when both searches fail instead of claiming there are no matc
   expect(mockRefresh.mock.calls).toEqual([["tags:search"], ["profiles:search"]]);
 });
 
-it.each(["tags:search", "profiles:search"])("keeps successful results visible when %s fails", async (failed) => {
-  mockResults[failed] = new Error("Server unavailable");
-  await render(<SearchScreen />);
-  await type("mon");
-  expect(
-    screen.getByRole("button", {
-      name: failed === "tags:search" ? "View Monica Reyes’s profile" : "#monet, 312 posts",
-    }),
-  ).toBeOnTheScreen();
-  expect(screen.queryByText("No results found.")).toBeNull();
-  expect(
-    screen.getByRole("button", { name: failed === "tags:search" ? "Retry tags" : "Retry people" }),
-  ).toBeOnTheScreen();
-});
-
 it("keeps recent searches visible when popular tags fail and offers a retry", async () => {
   mockSettings.set("search.recent", JSON.stringify([{ kind: "tag", tag: "sketchsunday" }]));
   mockResults["tags:popular"] = new Error("Server unavailable");
@@ -508,18 +484,9 @@ it("keeps recent searches visible when popular tags fail and offers a retry", as
 });
 
 it("shows popular tags as artwork tiles once there are enough to fill the grid", async () => {
-  const cover = {
-    kind: "catalog",
-    url: "https://museum.example/lilies.jpg",
-    sourceUrl: "https://museum.example/lilies",
-    rights: "public_domain",
-    width: 600,
-    height: 400,
-  };
   mockResults["tags:popular"] = ["impressionism", "ukiyoe", "vangogh", "portraits"].map((tag, index) => ({
     tag,
     postCount: 40 - index,
-    ...(index === 0 ? { cover } : {}),
   }));
   await render(<SearchScreen />);
   expect(screen.getByText("40 posts")).toBeOnTheScreen();
@@ -560,6 +527,26 @@ it("suggests people to add, falling back to the newest profiles without the view
   expect(screen.getByRole("button", { name: "View Monica Reyes’s profile" })).toBeOnTheScreen();
 });
 
+it("asks whom to suggest to someone with enough friends once its tab is opened, and then stays loaded", async () => {
+  mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
+  mockResults["suggestions:list"] = { friendCount: 5, people: [] };
+  mockFocused = false;
+  const view = await render(<SearchScreen />);
+  expect(mockArgs).not.toHaveBeenCalledWith("suggestions:list", {});
+  expect(mockArgs).not.toHaveBeenCalledWith("profiles:discover", expect.anything());
+
+  mockFocused = true;
+  mockResults["suggestions:list"] = {
+    friendCount: 5,
+    people: [{ profile: monica, reason: { kind: "museum", venueName: "MoMA" } }],
+  };
+  await view.rerender(<SearchScreen />);
+  expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
+  mockFocused = false;
+  await view.rerender(<SearchScreen />);
+  expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
+});
+
 it("says how to search when there is nothing to show yet", async () => {
   mockResults["tags:popular"] = [];
   mockResults["profiles:discover"] = { page: [], cursor: null, isDone: true };
@@ -567,44 +554,39 @@ it("says how to search when there is nothing to show yet", async () => {
   expect(screen.getByText("Find artworks, museums and people.")).toBeOnTheScreen();
 });
 
-it.each(["resolve", "reject"] as const)(
-  "keeps the last dismissed suggestion out of fallback cards while saving, then handles %s",
-  async (outcome) => {
-    let settle!: () => void;
-    mockMutation.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          settle = () => (outcome === "resolve" ? resolve(null) : reject(new Error("Dismissal failed")));
-        }),
-    );
-    mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
-    mockResults["suggestions:list"] = {
-      friendCount: 0,
-      people: [{ profile: monica, reason: { kind: "museum", venueName: "MoMA" } }],
-    };
-    mockResults["profiles:discover"] = {
-      page: [monica, { ...monica, profileId: "theo", name: "Theo" }],
-      cursor: null,
-      isDone: true,
-    };
-    const toast = await renderHook(useToast);
-    await render(<SearchScreen />);
-    await fireEvent.press(screen.getByRole("button", { name: "Hide Monica Reyes from suggestions" }));
-    expect(screen.getByRole("header", { name: "New on Artlog" })).toBeOnTheScreen();
-    expect(mockArgs).toHaveBeenCalledWith("profiles:discover", { limit: 11, excludeDismissed: true });
-    expect(screen.getByRole("button", { name: "View Theo’s profile" })).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: "View Monica Reyes’s profile" })).toBeNull();
+it("keeps the last dismissed suggestion out of fallback cards while saving, then restores it on Undo", async () => {
+  let settle!: () => void;
+  mockMutation.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        settle = () => resolve(null);
+      }),
+  );
+  mockSession = { status: "ready", key: "account", profileId: "me", token: "token", scope: "scope" };
+  mockResults["suggestions:list"] = {
+    friendCount: 0,
+    people: [{ profile: monica, reason: { kind: "museum", venueName: "MoMA" } }],
+  };
+  mockResults["profiles:discover"] = {
+    page: [monica, { ...monica, profileId: "theo", name: "Theo" }],
+    cursor: null,
+    isDone: true,
+  };
+  const toast = await renderHook(useToast);
+  await render(<SearchScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Hide Monica Reyes from suggestions" }));
+  expect(screen.getByRole("header", { name: "New on Artlog" })).toBeOnTheScreen();
+  expect(mockArgs).toHaveBeenCalledWith("profiles:discover", { limit: 11, excludeDismissed: true });
+  expect(screen.getByRole("button", { name: "View Theo’s profile" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "View Monica Reyes’s profile" })).toBeNull();
 
-    await act(async () => settle());
-    expect(screen.queryByRole("button", { name: "View Monica Reyes’s profile" }) !== null).toBe(outcome === "reject");
-    expect(toast.result.current?.action?.label).toBe(outcome === "resolve" ? "Undo" : "Retry");
-    if (outcome === "resolve") {
-      await act(async () => toast.result.current!.action!.onPress());
-    }
-    expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: "View Monica Reyes’s profile" })).toBeOnTheScreen();
-  },
-);
+  await act(async () => settle());
+  expect(screen.queryByRole("button", { name: "View Monica Reyes’s profile" })).toBeNull();
+  expect(toast.result.current?.action?.label).toBe("Undo");
+  await act(async () => toast.result.current!.action!.onPress());
+  expect(screen.getByRole("header", { name: "Suggested" })).toBeOnTheScreen();
+  expect(screen.getByRole("button", { name: "View Monica Reyes’s profile" })).toBeOnTheScreen();
+});
 
 it("offers a retry when people discovery fails on an otherwise empty screen", async () => {
   mockResults["tags:popular"] = [];

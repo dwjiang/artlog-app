@@ -1,13 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LIMITS } from "../shared/journal/limits";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { befriend, socialUser } from "./lib/socialTestFixtures";
+import { befriend, socialUser, startClaim } from "./lib/socialTestFixtures";
 import { seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 async function seedShows(t: Harness, count: number): Promise<Id<"exhibitions">[]> {
   return await t.run(async (ctx) => {
@@ -72,10 +70,11 @@ describe("saving", () => {
     const shows = await seedShows(t, LIMITS.wantToSee + 1);
     const owner = { kind: "account" as const, accountId: ada.accountId };
     await t.run(async (ctx) => {
-      for (const [index, exhibitionId] of shows.entries()) {
+      for (const [index, exhibitionId] of shows.slice(0, -1).entries()) {
         await ctx.db.insert("exhibitionSaves", { owner, exhibitionId, savedAt: index });
       }
     });
+    await ada.as.mutation(api.wantToSee.set, { exhibitionId: shows.at(-1)!, saved: true });
 
     const mine = await ada.as.query(api.wantToSee.mine, {});
     expect(mine).toHaveLength(LIMITS.wantToSee);
@@ -110,6 +109,35 @@ describe("friends", () => {
     await ada.as.mutation(api.friendships.block, { scope: ada.scope, profileId: ben.profileId });
     expect(await ben.as.query(api.wantToSee.friends, {})).toEqual([]);
   });
+
+  it("lists the newest saves of a full friends list, up to the 8,192 rows one answer may hold", async () => {
+    const t = harness();
+    const ada = await socialUser(t, "Ada");
+    const ben = await socialUser(t, "Ben");
+    const friends = 165;
+    const shows = await seedShows(t, 50);
+    await t.run(async (ctx) => {
+      const { _id, _creationTime, ...profile } = (await ctx.db.get("profiles", ben.profileId))!;
+      for (let index = 0; index < friends; index++) {
+        await ctx.db.insert("friendships", {
+          firstProfileId: ada.profileId,
+          secondProfileId: await ctx.db.insert("profiles", profile),
+          requesterId: ada.profileId,
+          state: "accepted",
+          revision: 1,
+          updatedAt: 0,
+        });
+      }
+      const owner = { kind: "account" as const, accountId: ben.accountId };
+      for (const [savedAt, exhibitionId] of shows.entries()) {
+        await ctx.db.insert("exhibitionSaves", { owner, exhibitionId, savedAt });
+      }
+    });
+
+    const times = (await ada.as.query(api.wantToSee.friends, {})).map((save) => save.savedAt);
+    const newest = Array.from({ length: 50 * friends }, (_, index) => 49 - Math.floor(index / friends));
+    expect(times).toEqual(newest.slice(0, 8192));
+  });
 });
 
 describe("accounts", () => {
@@ -120,10 +148,7 @@ describe("accounts", () => {
     const [shared, another] = await seedShows(t, 2);
     await user.as.mutation(api.wantToSee.set, { exhibitionId: shared, saved: true });
     await guest.as.mutation(api.wantToSee.set, { exhibitionId: shared, saved: true });
-    await t.run(async (ctx) => {
-      await ctx.db.patch("devices", guest.deviceId, { accountId: user.accountId });
-      await ctx.db.insert("journalClaims", { deviceId: guest.deviceId, accountId: user.accountId, phase: "saves" });
-    });
+    await startClaim(t, guest.deviceId, user.accountId, "saves");
 
     await expect(guest.as.mutation(api.wantToSee.set, { exhibitionId: shared, saved: false })).rejects.toMatchObject({
       data: { code: "claim_required" },
@@ -153,9 +178,8 @@ describe("accounts", () => {
           savedAt: index,
         });
       }
-      await ctx.db.patch("devices", guest.deviceId, { accountId: user.accountId });
-      await ctx.db.insert("journalClaims", { deviceId: guest.deviceId, accountId: user.accountId, phase: "saves" });
     });
+    await startClaim(t, guest.deviceId, user.accountId, "saves");
 
     const scope = `account:${user.accountId}:0`;
     let claim = await guest.as.mutation(api.journalClaims.resume, { scope });
@@ -185,10 +209,7 @@ describe("accounts", () => {
     vi.advanceTimersByTime(1000);
     await device.as.mutation(api.wantToSee.set, { exhibitionId: both, saved: true });
     await device.as.mutation(api.wantToSee.set, { exhibitionId: guestOnly, saved: true });
-    await t.run(async (ctx) => {
-      await ctx.db.patch("devices", device.deviceId, { accountId: user.accountId });
-      await ctx.db.insert("journalClaims", { deviceId: device.deviceId, accountId: user.accountId, phase: "saves" });
-    });
+    await startClaim(t, device.deviceId, user.accountId, "saves");
 
     const scope = `account:${user.accountId}:0`;
     while (!(await device.as.mutation(api.journalClaims.resume, { scope })).complete) {}
@@ -286,10 +307,7 @@ describe("museums", () => {
     await device.as.mutation(api.wantToSee.setMuseum, { museumId: both, saved: true });
     await device.as.mutation(api.wantToSee.setMuseum, { museumId: guestOnly, saved: true });
     await device.as.mutation(api.wantToSee.set, { exhibitionId: show, saved: true });
-    await t.run(async (ctx) => {
-      await ctx.db.patch("devices", device.deviceId, { accountId: user.accountId });
-      await ctx.db.insert("journalClaims", { deviceId: device.deviceId, accountId: user.accountId, phase: "saves" });
-    });
+    await startClaim(t, device.deviceId, user.accountId, "saves");
 
     await expect(
       device.as.mutation(api.wantToSee.setMuseum, { museumId: guestOnly, saved: false }),

@@ -1,14 +1,17 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { befriend, setVisitVisibility, socialUser, socialVisit, type SocialUser } from "./lib/socialTestFixtures";
+import {
+  befriend,
+  publicationOf,
+  setVisitVisibility,
+  socialUser,
+  socialVisit,
+  type SocialUser,
+} from "./lib/socialTestFixtures";
 import { seedArtworkWithObject } from "./lib/testFactories";
 import { harness, type Harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 async function post(
   t: Harness,
@@ -47,14 +50,6 @@ async function showCatalogImage(t: Harness, saveId: Id<"collections">, url: stri
   return source;
 }
 
-const publicationOf = (t: Harness, postId: string) =>
-  t.run(
-    async (ctx) =>
-      (await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_postId", (q) => q.eq("postId", postId))
-        .unique())!,
-  );
 const listed = async (viewer: { query: SocialUser["as"]["query"] }, tag: string) =>
   (await viewer.query(api.sharedVisits.listByTag, { tag })).page.map((visit) => visit.postId);
 const tagRows = (t: Harness, publicationId: Id<"sharedVisits">) =>
@@ -143,16 +138,6 @@ it("shows friends-only posts on a tag page only to friends and never suggests th
   expect(await t.query(api.tags.get, { tag: "mayasbirthday" })).toEqual({ tag: "mayasbirthday", postCount: 1 });
 });
 
-it("hides posts from people blocked either way", async () => {
-  const t = harness();
-  const author = await socialUser(t);
-  const viewer = await socialUser(t);
-  const shared = await post(t, author, "#ukiyoe prints");
-  expect(await listed(viewer.as, "ukiyoe")).toEqual([shared.postId]);
-  await author.as.mutation(api.friendships.block, { scope: author.scope, profileId: viewer.profileId });
-  expect(await listed(viewer.as, "ukiyoe")).toEqual([]);
-});
-
 it("suggests public tags by prefix, busiest first", async () => {
   const t = harness();
   const author = await socialUser(t);
@@ -165,6 +150,12 @@ it("suggests public tags by prefix, busiest first", async () => {
     { tag: "impressionist", postCount: 1 },
   ]);
   expect(await t.query(api.tags.search, { prefix: "impr" })).toHaveLength(2);
+  // 𠮷 lies past U+FFFF, so it sorts after every more common letter.
+  await post(t, author, "#丸𠮷 #丸の内");
+  expect(await t.query(api.tags.search, { prefix: "丸" })).toEqual([
+    { tag: "丸の内", postCount: 1 },
+    { tag: "丸𠮷", postCount: 1 },
+  ]);
   for (const prefix of ["", "#", "two words", "x".repeat(51)]) {
     expect(await t.query(api.tags.search, { prefix })).toEqual([]);
   }

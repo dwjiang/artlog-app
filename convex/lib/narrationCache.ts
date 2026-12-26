@@ -3,15 +3,7 @@ import { SPEECH_MODEL, SPEECH_VOICE } from "../../shared/audio/speech";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, type QueryCtx } from "../_generated/server";
 import { fileStorage } from "./fileStorage";
-import type { GuideSentence } from "./validators";
-
-export type RenderedNarration = {
-  uri: string;
-  sentences: GuideSentence[];
-  renderId: string;
-  // A playlist that grows while speech is still being generated, instead of the finished file.
-  live: boolean;
-};
+import type { GuideAudio } from "./validators";
 
 // What a script is written from. One row per artwork; a script whose research, opening and model are
 // current is spoken again rather than rewritten, and `narration.clear` re-renders everything after a
@@ -24,7 +16,6 @@ export function scriptProvenance(artwork: Doc<"artworks">) {
   };
 }
 
-// What the audio is rendered from: the script and the voice that speaks it.
 export function narrationProvenance(artwork: Doc<"artworks">) {
   return { ...scriptProvenance(artwork), speechModel: SPEECH_MODEL, voice: SPEECH_VOICE };
 }
@@ -56,8 +47,11 @@ export function narrationFiles(entry: Doc<"narrationAudio">) {
   return [...(entry.storageId ? [entry.storageId] : []), ...(entry.segments ?? []).map(({ storageId }) => storageId)];
 }
 
-export async function renderedNarration(ctx: QueryCtx, artwork: Doc<"artworks">): Promise<RenderedNarration | null> {
-  const entry = await narrationEntry(ctx, artwork._id);
+export async function renderedNarration(
+  ctx: QueryCtx,
+  entry: Doc<"narrationAudio"> | null,
+  artwork: Doc<"artworks">,
+): Promise<GuideAudio | null> {
   if (!entry?.claim || !entry.storageId || !entry.sentences || !narrationCurrent(entry, artwork)) {
     return null;
   }
@@ -65,16 +59,8 @@ export async function renderedNarration(ctx: QueryCtx, artwork: Doc<"artworks">)
   return uri ? { uri, sentences: entry.sentences, renderId: entry.claim, live: false } : null;
 }
 
-export function liveNarration(entry: Doc<"narrationAudio">, artwork: Doc<"artworks">): RenderedNarration | null {
-  if (
-    !entry.claim
-    || entry.storageId
-    || !entry.sentences
-    || !entry.segments?.length
-    || !narrationCurrent(entry, artwork)
-  ) {
-    return null;
-  }
+export function liveNarration(entry: Doc<"narrationAudio">, artwork: Doc<"artworks">): GuideAudio | null {
+  if (!entry.claim || entry.storageId || !entry.sentences || !entry.segments?.length) return null;
   const params = new URLSearchParams({ artworkId: artwork._id, render: entry.claim });
   return {
     uri: `${env.CONVEX_SITE_URL}/narration-playlist?${params}`,

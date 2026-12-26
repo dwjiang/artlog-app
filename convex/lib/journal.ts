@@ -41,9 +41,7 @@ export async function upsertJournalVisit(
     endedAt: input.endedAt,
     owner,
     venueName: venue.name,
-    updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
-    updatedBy: deviceId,
-    changeVersion: await nextChangeVersion(ctx, owner),
+    ...(await writeStamps(ctx, owner, deviceId, existing)),
   };
   const id = existing?._id ?? (await ctx.db.insert("visits", fields));
   if (existing) await ctx.db.patch("visits", id, fields);
@@ -54,9 +52,7 @@ export async function upsertJournalVisit(
       await ctx.db.patch("collections", save._id, {
         venueId: input.venueId,
         venueName: venue.name,
-        updatedAt: Math.max(Date.now(), save.updatedAt + 1),
-        updatedBy: deviceId,
-        changeVersion: await nextChangeVersion(ctx, owner),
+        ...(await writeStamps(ctx, owner, deviceId, save)),
       });
     }
   }
@@ -148,7 +144,7 @@ export async function upsertJournalSave(
   ) {
     return existing;
   }
-  const stamps = await saveStamps(ctx, owner, deviceId, existing);
+  const stamps = await writeStamps(ctx, owner, deviceId, existing);
   const id =
     existing?._id
     ?? (await ctx.db.insert("collections", {
@@ -189,11 +185,13 @@ export async function deleteSave(
   owner: JournalOwner,
   deviceId: Id<"devices">,
   save: Doc<"collections">,
+  mergedInto: Id<"collections">,
 ): Promise<Doc<"collections">> {
   if (save.deletedAt !== undefined) return save;
   await ctx.db.patch("collections", save._id, {
     deletedAt: Date.now(),
-    ...(await saveStamps(ctx, owner, deviceId, save)),
+    mergedInto,
+    ...(await writeStamps(ctx, owner, deviceId, save)),
   });
   const deleted = (await ctx.db.get("collections", save._id))!;
   await settleSaveWrite(ctx, owner, deleted, save);
@@ -218,18 +216,19 @@ export async function frameSaves(
   }
   const updated = [];
   for (const { save, frame } of changes) {
-    const change = { frame, ...(await saveStamps(ctx, save.owner, deviceId, save)) };
+    const change = { frame, ...(await writeStamps(ctx, save.owner, deviceId, save)) };
     await ctx.db.patch("collections", save._id, change);
     updated.push({ ...save, ...change });
   }
   return updated;
 }
 
-async function saveStamps(
+/** The edit time, device and change version of a visit or save about to be written, always after its last edit. */
+export async function writeStamps(
   ctx: MutationCtx,
   owner: JournalOwner,
   deviceId: Id<"devices">,
-  previous: Doc<"collections"> | null,
+  previous: { updatedAt: number } | null,
 ) {
   return {
     updatedAt: Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1),
@@ -238,7 +237,7 @@ async function saveStamps(
   };
 }
 
-// Journal sync, removal and merge all settle here, so every tombstone moves the leaderboard and cascades alike.
+// Journal sync and merge both settle here, so every tombstone moves the leaderboard and cascades alike.
 async function settleSaveWrite(
   ctx: MutationCtx,
   owner: JournalOwner,

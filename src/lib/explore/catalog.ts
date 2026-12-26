@@ -1,8 +1,9 @@
 import type { FunctionReturnType } from "convex/server";
 
 import type { MeasurementUnits } from "@/lib/settings/measurement-units";
-import { formatDistance, haversineMeters, type Coordinate, type VenueRow } from "@/lib/venue/resolve";
+import { formatDistance, type Coordinate, type VenueRow } from "@/lib/venue/resolve";
 import { knownRegionName, regionName } from "@/lib/venue/venue-location";
+import { haversineMeters } from "@/shared/haversine";
 import { regionCountry } from "@/shared/sources/region-country";
 
 import type { api } from "../../../convex/_generated/api";
@@ -10,7 +11,7 @@ import { TIME_ZONE_PLACES } from "./time-zone-places";
 import type { ExploreCatalog, ExploreCity, ExploreData } from "./types";
 
 type Regions = FunctionReturnType<typeof api.exhibitions.regions>;
-type RegionCatalog = FunctionReturnType<typeof api.exhibitions.inRegion>;
+export type RegionCatalog = FunctionReturnType<typeof api.exhibitions.inRegion>;
 export type FriendSaves = FunctionReturnType<typeof api.wantToSee.friends>;
 
 const DAY = 86_400_000;
@@ -108,6 +109,18 @@ export function catalogData(
         },
       ];
     }),
+  };
+}
+
+/** One catalog from several reads, listing a museum or show that more than one returns once. */
+export function mergeCatalogs(batches: RegionCatalog[]): RegionCatalog {
+  return {
+    museums: [
+      ...new Map(batches.flatMap((batch) => batch.museums).map((museum) => [museum.museumId, museum])).values(),
+    ],
+    exhibitions: [
+      ...new Map(batches.flatMap((batch) => batch.exhibitions).map((show) => [show.exhibitionId, show])).values(),
+    ],
   };
 }
 

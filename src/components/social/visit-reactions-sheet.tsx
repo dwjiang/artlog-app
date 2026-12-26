@@ -11,7 +11,17 @@ import type { FunctionReturnType } from "convex/server";
 import { setStringAsync } from "expo-clipboard";
 import { randomUUID } from "expo-crypto";
 import { useRouter, type Href } from "expo-router";
-import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  createContext,
+  Fragment,
+  use,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   ActionSheetIOS,
   Alert,
@@ -60,15 +70,15 @@ import { PageFooter } from "./social-state";
 import { profileHref, TaggedText, tagHref, TextLink } from "./tagged-text";
 import type { ReactionSummary, ReactionVisit } from "./visit-reactions";
 
-type CommentPage = FunctionReturnType<typeof api.visitReactions.listComments>;
-type Comment = CommentPage["page"][number];
-const commentsPage = (value: CommentPage) => value;
+type Comment = FunctionReturnType<typeof api.visitReactions.listComments>["page"][number];
 const commentId = (value: Comment) => value.commentId;
-const likesPage = (value: FunctionReturnType<typeof api.visitReactions.listLikes>) => value;
 const profileId = (value: PublicProfile) => value.profileId;
 type CommentAction = { name: string; label: string; destructive?: boolean; run: () => void };
 // The composer runs one write at a time: posting locks the draft, deleting dims the comment it removes.
 type ComposerWrite = { kind: "idle" } | { kind: "posting" } | { kind: "deleting"; commentId: string };
+type ComposerHandle = { reply: (author: PublicProfile) => void };
+// The sheet's height below its heading. Only SheetList reads it, so the keyboard resizes the list without redrawing it.
+const ListSpace = createContext<number | undefined>(undefined);
 // A fade rather than motion, so it plays with Reduce Motion on too.
 const REVEAL_HIGHLIGHT = new Keyframe({
   0: { opacity: 1 },
@@ -149,21 +159,22 @@ export function VisitReactionsSheet({
                 </Text>
                 <CloseButton label={`Close ${kind}`} disabled={locked} onPress={onDismiss} />
               </View>
-              {kind === "comments" ? (
-                <Comments
-                  visit={visit}
-                  session={session}
-                  height={listSpace}
-                  locked={locked}
-                  write={write}
-                  onWrite={setWrite}
-                  onJoin={onJoin}
-                  onDismiss={onDismiss}
-                  onLeave={onLeave}
-                />
-              ) : (
-                <Likes postId={visit.postId} session={session} height={listSpace} onDismiss={onDismiss} />
-              )}
+              <ListSpace value={listSpace}>
+                {kind === "comments" ? (
+                  <Comments
+                    visit={visit}
+                    session={session}
+                    locked={locked}
+                    write={write}
+                    onWrite={setWrite}
+                    onJoin={onJoin}
+                    onDismiss={onDismiss}
+                    onLeave={onLeave}
+                  />
+                ) : (
+                  <Likes postId={visit.postId} session={session} onDismiss={onDismiss} />
+                )}
+              </ListSpace>
               <ToastLayer offset={0} />
             </View>
           </RNHostView>
@@ -173,23 +184,12 @@ export function VisitReactionsSheet({
   );
 }
 
-function Likes({
-  postId,
-  session,
-  height,
-  onDismiss,
-}: {
-  postId: string;
-  session: SocialSession;
-  height?: number;
-  onDismiss: () => void;
-}) {
-  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, likesPage, profileId);
+function Likes({ postId, session, onDismiss }: { postId: string; session: SocialSession; onDismiss: () => void }) {
+  const likes = useCursorPages(api.visitReactions.listLikes, { postId }, session.key, profileId);
   return (
     <SheetList
       items={likes.items}
       itemKey={profileId}
-      height={height}
       onEndReached={likes.loadMore}
       renderItem={(item, index) => (
         <View style={styles.person}>
@@ -197,11 +197,7 @@ function Likes({
         </View>
       )}
       empty={pageStatus(likes) === "done" ? <Empty title="No likes yet." /> : null}
-      footer={
-        pageStatus(likes) !== "done" ? (
-          <PageFooter {...likes} count={likes.items.length} noun="likes" skeleton="card" />
-        ) : null
-      }
+      footer={<PageFooter {...likes} count={likes.items.length} noun="likes" skeleton="card" />}
     />
   );
 }
@@ -209,7 +205,6 @@ function Likes({
 function Comments({
   visit,
   session,
-  height,
   locked,
   write,
   onWrite: setWrite,
@@ -219,7 +214,6 @@ function Comments({
 }: {
   visit: ReactionVisit;
   session: SocialSession;
-  height?: number;
   locked: boolean;
   write: ComposerWrite;
   onWrite: (write: ComposerWrite) => void;
@@ -228,74 +222,24 @@ function Comments({
   onLeave: (open: () => void) => void;
 }) {
   const router = useRouter();
-  const comments = useCursorPages(
-    api.visitReactions.listComments,
-    { postId: visit.postId },
-    session.key,
-    commentsPage,
-    commentId,
-  );
-  const viewer = useSocialQuery(api.profiles.mine, session.status === "ready" ? {} : "skip", session.key);
-  const addComment = useAction(api.visitReactions.addComment);
+  const comments = useCursorPages(api.visitReactions.listComments, { postId: visit.postId }, session.key, commentId);
   const deleteComment = useMutation(api.visitReactions.deleteComment);
   const setCommentLike = useMutation(api.visitReactions.setCommentLike);
   const canWrite = session.status === "ready";
   const blocking = useBlock(session);
   const list = useRef<ScrollViewInstance>(null);
-  const [draft, setDraft] = useState("");
+  const composer = useRef<ComposerHandle>(null);
   const posting = write.kind === "posting";
   const deleting = write.kind === "deleting" ? write.commentId : undefined;
-  // The recipient is part of the posted text, including the space before the draft.
-  const [replyTo, setReplyTo] = useState<PublicProfile>();
-  const prefix = replyTo ? `@${replyTo.username} ` : "";
-  const [scrolled, setScrolled] = useState(false);
-  const tagging = useRichTextInput({
-    text: prefix + draft,
-    onChangeText: (text) => {
-      if (text.startsWith(prefix)) {
-        setDraft(text.slice(prefix.length));
-      } else if (text === prefix.trimEnd() + draft) {
-        // Backspacing over the separating space removes the whole handle.
-        cancelReply(0);
-      } else {
-        // Selecting and replacing the prefix turns the result into an ordinary comment.
-        setReplyTo(undefined);
-        setDraft(text);
-      }
-    },
-    maxLength: MAX_COMMENT_LENGTH,
-    editable: !posting,
-    place: { kind: "comment", postId: visit.postId },
-  });
-  const input = useRef<TextInputInstance>(null);
-  const reply = (item: Comment) => {
-    if (posting) return;
-    const { length } = `@${item.author.username} ${draft}`;
-    if (length > MAX_COMMENT_LENGTH) {
-      setError("Shorten your comment to add a reply.");
-      return;
-    }
-    setError(undefined);
-    setReplyTo(item.author);
-    tagging.placeCaret(length);
-    input.current?.focus();
-  };
-  function cancelReply(caret = draft.length) {
-    if (posting) return;
-    setReplyTo(undefined);
-    tagging.placeCaret(caret);
-    setError(undefined);
-  }
-  const [now, setNow] = useState(Date.now);
+  const reply = (item: Comment) => composer.current?.reply(item.author);
+  const [{ now, monthDay }, setClock] = useState(readClock);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => setClock(readClock()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  const request = useRef<{ body: string; id: string } | null>(null);
   const [posted, setPosted] = useState<string>();
   const [error, setError] = useState<string>();
   const [menuFor, setMenuFor] = useState<string>();
-  const [composerHeight, setComposerHeight] = useState(0);
   const likes = usePendingLikes((commentId: Comment["commentId"], liked) =>
     setCommentLike({ postId: visit.postId, commentId, liked }),
   );
@@ -310,43 +254,16 @@ function Comments({
     if (posted && !postedVisible && canLoadMore) loadMore();
   }, [posted, postedVisible, canLoadMore, loadMore]);
   // The live list usually delivers a new comment before its mutation returns, so the reveal waits for both.
-  const [reveals, setReveals] = useState(0);
   const [revealed, setRevealed] = useState<string>();
   if (postedVisible) {
     setPosted(undefined);
     setRevealed(posted);
-    setReveals((count) => count + 1);
   }
   useEffect(() => {
-    if (reveals === 0) return;
+    if (!revealed) return;
     list.current?.scrollToEnd({ animated: true });
     playSuccessHaptic();
-  }, [reveals]);
-  const send = async () => {
-    if (!draft.trim() || write.kind !== "idle" || session.status !== "ready") return;
-    const body = (prefix + draft).trim();
-    setWrite({ kind: "posting" });
-    setError(undefined);
-    if (request.current?.body !== body) {
-      request.current = { body, id: randomUUID() };
-    }
-    try {
-      const id = await addComment({
-        postId: visit.postId,
-        body,
-        requestId: request.current.id,
-      });
-      setDraft("");
-      setReplyTo(undefined);
-      request.current = null;
-      setPosted(id);
-    } catch (cause) {
-      playErrorHaptic();
-      setError(socialErrorMessage(cause) ?? "Couldn’t post your comment. Your text is still here.");
-    } finally {
-      setWrite({ kind: "idle" });
-    }
-  };
+  }, [revealed]);
   const remove = (item: Comment) =>
     Alert.alert("Delete comment?", "This removes your comment from this visit.", [
       { text: "Cancel", style: "cancel" },
@@ -362,6 +279,7 @@ function Comments({
               commentId: item.commentId,
             });
           } catch (cause) {
+            reportError(cause, "social.comment.delete");
             setError(socialErrorMessage(cause) ?? "Couldn’t delete your comment. Try again.");
           } finally {
             setWrite({ kind: "idle" });
@@ -378,8 +296,8 @@ function Comments({
   };
   const copy = async (item: Comment) => {
     try {
-      if (await setStringAsync(item.body)) showToast("Comment copied.");
-      else showErrorToast("Couldn’t copy the comment.");
+      await setStringAsync(item.body);
+      showToast("Comment copied.");
     } catch (cause) {
       reportError(cause, "social.comment.copy", { level: "warning" });
       showErrorToast("Couldn’t copy the comment.");
@@ -431,232 +349,320 @@ function Comments({
     );
   };
   return (
-    <>
-      <SheetList
-        ref={list}
-        grouped
-        items={comments.items}
-        itemKey={commentId}
-        height={height === undefined ? undefined : height - composerHeight}
-        onEndReached={comments.loadMore}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
-        renderItem={(item, index) => {
-          const time =
-            now - item.createdAt < 86_400_000
-              ? formatRelativeTime(item.createdAt, now)
-              : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(item.createdAt);
-          const actions = actionsFor(item);
-          const openAuthor = () => leaveTo(profileHref(item.author.profileId));
-          // VoiceOver reads the comment as one element, so each link is also one of its actions.
-          const spoken = locked
-            ? actions
-            : [
-                ...actions,
-                { name: "profile", label: `View ${item.author.name}’s profile`, run: openAuthor },
-                ...extractHashtags(item.body).map((tag) => ({
-                  name: `tag:${tag}`,
-                  label: `Open #${tag}`,
-                  run: () => leaveTo(tagHref(tag)),
-                })),
-                ...item.mentions.map((mention) => ({
-                  name: `mention:${mention.username}`,
-                  label: `Open @${mention.username}`,
-                  run: () => leaveTo(profileHref(mention.profileId)),
-                })),
-              ];
-          const target = likes.target(item.commentId);
-          const { liked, likeCount } = withPendingLike(item, target);
-          return (
-            <View
-              style={[
-                styles.comment,
-                index > 0 && styles.commentDivider,
-                menuFor === item.commentId && { backgroundColor: Gallery.highlight },
-                deleting === item.commentId && { opacity: 0.5 },
-              ]}
-            >
-              {revealed === item.commentId && (
-                <Animated.View
-                  key={reveals}
-                  pointerEvents="none"
-                  entering={REVEAL_HIGHLIGHT}
-                  style={[StyleSheet.absoluteFill, styles.revealed]}
-                />
-              )}
-              <MotionPressable
-                accessibilityLabel={`${item.author.name}${item.isAuthor ? ", author" : ""}, ${time}: ${item.body}`}
-                accessibilityState={{ busy: deleting === item.commentId }}
-                accessibilityActions={spoken.map(({ name, label }) => ({ name, label }))}
-                onAccessibilityAction={({ nativeEvent }) =>
-                  spoken.find((action) => action.name === nativeEvent.actionName)?.run()
-                }
-                onLongPress={() => showActions(item)}
-                style={[styles.commentContent, canReply(item) && { paddingBottom: 0 }]}
-              >
-                <MotionPressable accessible={false} disabled={locked} onPress={openAuthor}>
-                  <ProfileAvatar
-                    name={item.author.name}
-                    photoUrl={item.author.photoUrl}
-                    avatar={item.author.avatar}
-                    size={37}
-                  />
-                </MotionPressable>
-                <View style={{ flex: 1, gap: Spacing.two }}>
-                  <View style={styles.byline}>
-                    <TextLink
-                      disabled={locked}
-                      href={profileHref(item.author.profileId)}
-                      onOpen={onDismiss}
-                      style={styles.name}
-                    >
-                      {item.author.name}
-                    </TextLink>
-                    {item.isAuthor && <Text style={styles.author}>Author</Text>}
-                    <Text style={styles.meta}>{time}</Text>
-                  </View>
-                  <TaggedText disabled={locked} style={styles.body} mentions={item.mentions} onOpenLink={onDismiss}>
-                    {item.body}
-                  </TaggedText>
-                  {canReply(item) && (
-                    <Pressable
-                      accessible={false}
-                      disabled={posting}
-                      hitSlop={{ left: 8, right: 16 }}
-                      onPress={() => reply(item)}
-                      style={styles.replyLink}
-                    >
-                      {({ pressed }) => <Text style={[styles.reply, pressed && { opacity: 0.5 }]}>Reply</Text>}
-                    </Pressable>
-                  )}
-                </View>
-              </MotionPressable>
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={`${liked ? "Unlike" : "Like"} ${item.author.name}’s comment`}
-                accessibilityValue={{ text: `${likeCount} ${likeCount === 1 ? "like" : "likes"}` }}
-                accessibilityState={{
-                  selected: liked,
-                  busy: target !== undefined,
-                  disabled: target !== undefined || session.status === "loading",
-                }}
-                disabled={target !== undefined || session.status === "loading"}
-                onPress={() => toggleLike(item)}
-                style={styles.commentLike}
-              >
-                <LikeHeart liked={liked} size={18} color={Gallery.ink} />
-                {likeCount > 0 && (
-                  <Text style={[styles.likeCount, liked && { color: Gallery.accent }]}>{likeCount}</Text>
-                )}
-              </MotionPressable>
-            </View>
-          );
-        }}
-        empty={pageStatus(comments) === "done" ? <Empty title="No comments yet." /> : null}
-        footer={
-          pageStatus(comments) !== "done" ? (
-            <PageFooter {...comments} count={comments.items.length} noun="comments" />
-          ) : null
-        }
-      />
-      <View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
-        {error && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        {canWrite ? (
-          <>
-            {tagging.suggestions}
-            <View style={styles.inputRow}>
-              <ProfileAvatar
-                name={viewer.data?.name ?? "You"}
-                photoUrl={viewer.data?.photoUrl}
-                avatar={viewer.data?.avatar}
-                size={32}
+    <SheetList
+      ref={list}
+      grouped
+      items={comments.items}
+      itemKey={commentId}
+      onEndReached={comments.loadMore}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      renderItem={(item, index) => {
+        const time =
+          now - item.createdAt < 86_400_000 ? formatRelativeTime(item.createdAt, now) : monthDay.format(item.createdAt);
+        const actions = actionsFor(item);
+        const openAuthor = () => leaveTo(profileHref(item.author.profileId));
+        // VoiceOver reads the comment as one element, so each link is also one of its actions.
+        const spoken = locked
+          ? actions
+          : [
+              ...actions,
+              { name: "profile", label: `View ${item.author.name}’s profile`, run: openAuthor },
+              ...extractHashtags(item.body).map((tag) => ({
+                name: `tag:${tag}`,
+                label: `Open #${tag}`,
+                run: () => leaveTo(tagHref(tag)),
+              })),
+              ...item.mentions.map((mention) => ({
+                name: `mention:${mention.username}`,
+                label: `Open @${mention.username}`,
+                run: () => leaveTo(profileHref(mention.profileId)),
+              })),
+            ];
+        const target = likes.target(item.commentId);
+        const { liked, likeCount } = withPendingLike(item, target);
+        return (
+          <View
+            style={[
+              styles.comment,
+              index > 0 && styles.commentDivider,
+              menuFor === item.commentId && { backgroundColor: Gallery.highlight },
+              deleting === item.commentId && { opacity: 0.5 },
+            ]}
+          >
+            {revealed === item.commentId && (
+              <Animated.View
+                pointerEvents="none"
+                entering={REVEAL_HIGHLIGHT}
+                style={[StyleSheet.absoluteFill, styles.revealed]}
               />
-              <View style={styles.inputWrap}>
-                <View style={styles.commentField}>
-                  <TextInput
-                    ref={input}
-                    accessibilityLabel="Add a comment"
-                    accessibilityHint={replyTo ? `Reply to ${replyTo.name}` : undefined}
-                    placeholder={replyTo ? undefined : "Add a comment…"}
-                    placeholderTextColor={Gallery.muted}
-                    {...tagging.inputProps}
-                    multiline
-                    style={styles.input}
-                    onScroll={({ nativeEvent }) => setScrolled(nativeEvent.contentOffset.y > 1)}
-                  />
-                  {replyTo && (
-                    // Attributed input text wraps and scrolls natively but doesn't receive presses on its spans.
-                    <View pointerEvents={scrolled ? "none" : "box-none"} style={styles.replyOverlay}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Cancel reply"
-                        accessibilityValue={{ text: replyTo.name }}
-                        accessibilityState={{ disabled: posting }}
-                        disabled={posting}
-                        onPress={() => cancelReply()}
-                        style={styles.replyTarget}
-                      >
-                        <Text numberOfLines={1} style={[styles.inputText, { color: "transparent" }]}>
-                          {prefix}
-                        </Text>
-                      </Pressable>
-                      {!draft && (
-                        <Text
-                          pointerEvents="none"
-                          numberOfLines={1}
-                          style={[styles.inputText, styles.replyPlaceholder]}
-                        >
-                          Reply…
-                        </Text>
-                      )}
-                    </View>
-                  )}
-                </View>
-                <MotionPressable
-                  accessibilityRole="button"
-                  accessibilityLabel={posting ? "Posting comment" : "Post comment"}
-                  accessibilityState={{
-                    disabled: !draft.trim() || write.kind !== "idle",
-                    busy: posting,
-                  }}
-                  disabled={!draft.trim() || write.kind !== "idle"}
-                  onPress={() => void send()}
-                  style={styles.sendTarget}
-                >
-                  <View
-                    style={[
-                      styles.send,
-                      (!draft.trim() || posting) && {
-                        backgroundColor: Gallery.fill,
-                      },
-                    ]}
+            )}
+            <MotionPressable
+              accessibilityLabel={`${item.author.name}${item.isAuthor ? ", author" : ""}, ${time}: ${item.body}`}
+              accessibilityState={{ busy: deleting === item.commentId }}
+              accessibilityActions={spoken.map(({ name, label }) => ({ name, label }))}
+              onAccessibilityAction={({ nativeEvent }) =>
+                spoken.find((action) => action.name === nativeEvent.actionName)?.run()
+              }
+              onLongPress={() => showActions(item)}
+              style={[styles.commentContent, canReply(item) && { paddingBottom: 0 }]}
+            >
+              <MotionPressable accessible={false} disabled={locked} onPress={openAuthor}>
+                <ProfileAvatar
+                  name={item.author.name}
+                  photoUrl={item.author.photoUrl}
+                  avatar={item.author.avatar}
+                  size={37}
+                />
+              </MotionPressable>
+              <View style={{ flex: 1, gap: Spacing.two }}>
+                <View style={styles.byline}>
+                  <TextLink
+                    disabled={locked}
+                    href={profileHref(item.author.profileId)}
+                    onOpen={onDismiss}
+                    style={styles.name}
                   >
-                    {posting ? (
-                      <LoadingRing accessibilityLabel="Posting comment" size={18} />
-                    ) : (
-                      <VisitSymbol name="arrow.up" size={18} color={draft.trim() ? Gallery.surface : Gallery.muted} />
+                    {item.author.name}
+                  </TextLink>
+                  {item.isAuthor && <Text style={styles.author}>Author</Text>}
+                  <Text style={styles.meta}>{time}</Text>
+                </View>
+                <TaggedText disabled={locked} style={styles.body} mentions={item.mentions} onOpenLink={onDismiss}>
+                  {item.body}
+                </TaggedText>
+                {canReply(item) && (
+                  <Pressable
+                    accessible={false}
+                    disabled={posting}
+                    hitSlop={{ left: 8, right: 16 }}
+                    onPress={() => reply(item)}
+                    style={styles.replyLink}
+                  >
+                    {({ pressed }) => <Text style={[styles.reply, pressed && { opacity: 0.5 }]}>Reply</Text>}
+                  </Pressable>
+                )}
+              </View>
+            </MotionPressable>
+            <MotionPressable
+              accessibilityRole="button"
+              accessibilityLabel={`${liked ? "Unlike" : "Like"} ${item.author.name}’s comment`}
+              accessibilityValue={{ text: `${likeCount} ${likeCount === 1 ? "like" : "likes"}` }}
+              accessibilityState={{ selected: liked, busy: target !== undefined }}
+              disabled={target !== undefined || session.status === "loading"}
+              onPress={() => toggleLike(item)}
+              style={styles.commentLike}
+            >
+              <LikeHeart liked={liked} size={18} color={Gallery.ink} />
+              {likeCount > 0 && <Text style={[styles.likeCount, liked && { color: Gallery.accent }]}>{likeCount}</Text>}
+            </MotionPressable>
+          </View>
+        );
+      }}
+      empty={pageStatus(comments) === "done" ? <Empty title="No comments yet." /> : null}
+      footer={<PageFooter {...comments} count={comments.items.length} noun="comments" />}
+      composer={
+        <Composer
+          ref={composer}
+          visit={visit}
+          session={session}
+          write={write}
+          onWrite={setWrite}
+          error={error}
+          onError={setError}
+          onPosted={setPosted}
+          onJoin={onJoin}
+        />
+      }
+    />
+  );
+}
+
+/** Holds the draft on its own, so a key press redraws the field and none of the comments above it. */
+function Composer({
+  ref,
+  visit,
+  session,
+  write,
+  onWrite: setWrite,
+  error,
+  onError: setError,
+  onPosted,
+  onJoin,
+}: {
+  ref: Ref<ComposerHandle>;
+  visit: ReactionVisit;
+  session: SocialSession;
+  write: ComposerWrite;
+  onWrite: (write: ComposerWrite) => void;
+  error?: string;
+  onError: (error?: string) => void;
+  onPosted: (commentId: string) => void;
+  onJoin: () => void;
+}) {
+  const viewer = useSocialQuery(api.profiles.mine, session.status === "ready" ? {} : "skip", session.key);
+  const addComment = useAction(api.visitReactions.addComment);
+  const canWrite = session.status === "ready";
+  const [draft, setDraft] = useState("");
+  const posting = write.kind === "posting";
+  // The recipient is part of the posted text, including the space before the draft.
+  const [replyTo, setReplyTo] = useState<PublicProfile>();
+  const prefix = replyTo ? `@${replyTo.username} ` : "";
+  const [scrolled, setScrolled] = useState(false);
+  const tagging = useRichTextInput({
+    text: prefix + draft,
+    onChangeText: (text) => {
+      if (text.startsWith(prefix)) {
+        setDraft(text.slice(prefix.length));
+      } else if (text === prefix.trimEnd() + draft) {
+        // Backspacing over the separating space removes the whole handle.
+        cancelReply(0);
+      } else {
+        // Selecting and replacing the prefix turns the result into an ordinary comment.
+        setReplyTo(undefined);
+        setDraft(text);
+      }
+    },
+    maxLength: MAX_COMMENT_LENGTH,
+    editable: !posting,
+    place: { kind: "comment", postId: visit.postId },
+  });
+  const input = useRef<TextInputInstance>(null);
+  const reply = (author: PublicProfile) => {
+    if (posting) return;
+    const { length } = `@${author.username} ${draft}`;
+    if (length > MAX_COMMENT_LENGTH) {
+      setError("Shorten your comment to add a reply.");
+      return;
+    }
+    setError(undefined);
+    setReplyTo(author);
+    tagging.placeCaret(length);
+    input.current?.focus();
+  };
+  function cancelReply(caret = draft.length) {
+    if (posting) return;
+    setReplyTo(undefined);
+    tagging.placeCaret(caret);
+    setError(undefined);
+  }
+  useImperativeHandle(ref, () => ({ reply }));
+  const request = useRef<{ body: string; id: string } | null>(null);
+  const send = async () => {
+    if (!draft.trim() || write.kind !== "idle" || session.status !== "ready") return;
+    const body = (prefix + draft).trim();
+    setWrite({ kind: "posting" });
+    setError(undefined);
+    if (request.current?.body !== body) {
+      request.current = { body, id: randomUUID() };
+    }
+    try {
+      const id = await addComment({
+        postId: visit.postId,
+        body,
+        requestId: request.current.id,
+      });
+      setDraft("");
+      setReplyTo(undefined);
+      request.current = null;
+      onPosted(id);
+    } catch (cause) {
+      playErrorHaptic();
+      setError(socialErrorMessage(cause) ?? "Couldn’t post your comment. Your text is still here.");
+    } finally {
+      setWrite({ kind: "idle" });
+    }
+  };
+  return (
+    <>
+      {error && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      )}
+      {canWrite ? (
+        <>
+          {tagging.suggestions}
+          <View style={styles.inputRow}>
+            <ProfileAvatar
+              name={viewer.data?.name ?? "You"}
+              photoUrl={viewer.data?.photoUrl}
+              avatar={viewer.data?.avatar}
+              size={32}
+            />
+            <View style={styles.inputWrap}>
+              <View style={styles.commentField}>
+                <TextInput
+                  ref={input}
+                  accessibilityLabel="Add a comment"
+                  accessibilityHint={replyTo ? `Reply to ${replyTo.name}` : undefined}
+                  placeholder={replyTo ? undefined : "Add a comment…"}
+                  placeholderTextColor={Gallery.muted}
+                  {...tagging.inputProps}
+                  multiline
+                  style={styles.input}
+                  onScroll={({ nativeEvent }) => setScrolled(nativeEvent.contentOffset.y > 1)}
+                />
+                {replyTo && (
+                  // Attributed input text wraps and scrolls natively but doesn't receive presses on its spans.
+                  <View pointerEvents={scrolled ? "none" : "box-none"} style={styles.replyOverlay}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel reply"
+                      accessibilityValue={{ text: replyTo.name }}
+                      disabled={posting}
+                      onPress={() => cancelReply()}
+                      style={styles.replyTarget}
+                    >
+                      <Text numberOfLines={1} style={[styles.inputText, { color: "transparent" }]}>
+                        {prefix}
+                      </Text>
+                    </Pressable>
+                    {!draft && (
+                      <Text pointerEvents="none" numberOfLines={1} style={[styles.inputText, styles.replyPlaceholder]}>
+                        Reply…
+                      </Text>
                     )}
                   </View>
-                </MotionPressable>
+                )}
               </View>
+              <MotionPressable
+                accessibilityRole="button"
+                accessibilityLabel={posting ? "Posting comment" : "Post comment"}
+                accessibilityState={{ busy: posting }}
+                disabled={!draft.trim() || write.kind !== "idle"}
+                onPress={() => void send()}
+                style={styles.sendTarget}
+              >
+                <View
+                  style={[
+                    styles.send,
+                    (!draft.trim() || posting) && {
+                      backgroundColor: Gallery.fill,
+                    },
+                  ]}
+                >
+                  {posting ? (
+                    <LoadingRing accessibilityLabel="Posting comment" size={18} />
+                  ) : (
+                    <VisitSymbol name="arrow.up" size={18} color={draft.trim() ? Gallery.surface : Gallery.muted} />
+                  )}
+                </View>
+              </MotionPressable>
             </View>
-          </>
-        ) : (
-          <View style={styles.join}>
-            <Text style={[styles.body, { flex: 1 }]}>
-              {session.status === "profile-required" ? "Create a profile to comment." : "Sign in to comment."}
-            </Text>
-            <GalleryButton
-              label={session.status === "profile-required" ? "Create profile" : "Sign in"}
-              onPress={onJoin}
-            />
           </View>
-        )}
-      </View>
+        </>
+      ) : (
+        <View style={styles.join}>
+          <Text style={[styles.body, { flex: 1 }]}>
+            {session.status === "profile-required" ? "Create a profile to comment." : "Sign in to comment."}
+          </Text>
+          <GalleryButton
+            label={session.status === "profile-required" ? "Create profile" : "Sign in"}
+            onPress={onJoin}
+          />
+        </View>
+      )}
     </>
   );
 }
@@ -670,7 +676,7 @@ function SheetList<T>({
   renderItem,
   empty,
   footer,
-  height,
+  composer,
   onEndReached,
   ref,
   ...scroll
@@ -681,40 +687,56 @@ function SheetList<T>({
   renderItem: (item: T, index: number) => ReactNode;
   empty: ReactNode;
   footer: ReactNode;
-  height?: number;
+  /** Sits under the list and takes its height from it. */
+  composer?: ReactNode;
   onEndReached: () => void;
   ref?: Ref<ScrollViewInstance>;
 } & Pick<ScrollViewProps, "keyboardShouldPersistTaps" | "keyboardDismissMode">) {
+  const space = use(ListSpace);
+  const [composerHeight, setComposerHeight] = useState(0);
+  const height = space === undefined ? undefined : space - composerHeight;
   const nearEnd = (visible: number, offset: number, content: number) => offset + visible * 1.4 >= content;
   return (
-    <ScrollView
-      {...scroll}
-      ref={ref}
-      style={height !== undefined && { height: Math.max(0, height) }}
-      scrollEventThrottle={100}
-      onScroll={({ nativeEvent }) => {
-        if (
-          nearEnd(nativeEvent.layoutMeasurement.height, nativeEvent.contentOffset.y, nativeEvent.contentSize.height)
-        ) {
-          onEndReached();
-        }
-      }}
-      onContentSizeChange={(_width, content) => {
-        if (height !== undefined && nearEnd(height, 0, content)) onEndReached();
-      }}
-    >
-      {items.length === 0 ? (
-        empty
-      ) : (
-        <View style={grouped && styles.thread}>
-          {items.map((item, index) => (
-            <Fragment key={itemKey(item)}>{renderItem(item, index)}</Fragment>
-          ))}
+    <>
+      <ScrollView
+        {...scroll}
+        ref={ref}
+        style={height !== undefined && { height: Math.max(0, height) }}
+        scrollEventThrottle={100}
+        onScroll={({ nativeEvent }) => {
+          if (
+            nearEnd(nativeEvent.layoutMeasurement.height, nativeEvent.contentOffset.y, nativeEvent.contentSize.height)
+          ) {
+            onEndReached();
+          }
+        }}
+        onContentSizeChange={(_width, content) => {
+          if (height !== undefined && nearEnd(height, 0, content)) onEndReached();
+        }}
+      >
+        {items.length === 0 ? (
+          empty
+        ) : (
+          <View style={grouped && styles.thread}>
+            {items.map((item, index) => (
+              <Fragment key={itemKey(item)}>{renderItem(item, index)}</Fragment>
+            ))}
+          </View>
+        )}
+        {footer}
+      </ScrollView>
+      {composer && (
+        <View style={styles.composer} onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}>
+          {composer}
         </View>
       )}
-      {footer}
-    </ScrollView>
+    </>
   );
+}
+
+/** The time and the phone's date format, read together each minute so the dates follow a change of time zone. */
+function readClock() {
+  return { now: Date.now(), monthDay: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }) };
 }
 
 function Empty({ title }: { title: string }) {

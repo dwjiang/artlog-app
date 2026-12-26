@@ -2,9 +2,8 @@ import * as Sentry from "@sentry/react-native";
 import * as ImagePicker from "expo-image-picker";
 import { useNetworkState } from "expo-network";
 import { useRouter } from "expo-router";
-import { useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePhotoOutput } from "react-native-vision-camera";
 
@@ -18,6 +17,8 @@ import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { Colors, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
 import { MAX_LABEL_ATTEMPTS, setLabelPhoto, setQrUrl } from "@/db/repos/pending-scans";
+import { useMounted } from "@/hooks/use-mounted";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useQrScanner } from "@/lib/capture/use-qr-scanner";
 import { persistLabelPhoto } from "@/lib/files/photos";
@@ -34,6 +35,7 @@ import { discardPendingLabel, flushQueue, retryPendingLabel } from "@/lib/queue/
 import { FAILED_TITLE, failureCopy } from "@/lib/result/failure-copy";
 import { localScanStage } from "@/lib/result/local-scan-stage";
 import { useScan } from "@/lib/result/use-scan";
+import { announce } from "@/lib/ui/announce";
 import { playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { matchingWebUrl } from "@/shared/label/web-page";
@@ -49,6 +51,7 @@ import { OverlayCaption } from "./overlay-caption";
 import { TapToFocusCamera } from "./tap-to-focus-camera";
 import { useCameraSession } from "./use-camera-session";
 
+const READING_LABEL = "Reading the label";
 export const QR_FOUND = "Found a QR code";
 export const QUEUED_MESSAGE = "Saved — we’ll finish this when you’re back online";
 export const QUEUED_ONLINE_MESSAGE = "Saved — we’ll finish this label shortly";
@@ -74,17 +77,16 @@ export function LabelCaptureScreen({ scanId }: LabelCaptureScreenProps) {
 
 function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const router = useRouter();
-  const isFocused = useIsFocused();
+  const screenActive = useScreenActive();
   const network = useNetworkState();
   const { bottom } = useSafeAreaInsets();
   const overlayPadding = useHorizontalSafeAreaPadding(styles.cameraOverlay);
-  const [appState, setAppState] = useState(AppState.currentState);
   const camera = useCameraSession();
   const { ready: cameraReady, error: cameraError } = camera;
   const [phase, setPhase] = useState<Phase>({ kind: "capture" });
   const [busy, setBusy] = useState(false);
   const capture = useLabelCapture(scanId);
-  const mounted = useRef(true);
+  const mounted = useMounted();
   const inFlight = useRef(false);
 
   // Queued captures carry a local id until identified: their label waits on the row for the queue. A capture queued to
@@ -116,17 +118,8 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   const offline = isOffline(network);
   const storeOnly = !remoteScanId || offline;
   const restoring = !!remoteScanId && !storeOnly && scan === undefined;
-  const active = isFocused && appState === "active" && phase.kind === "capture" && !restoring && !pendingLabel;
+  const active = screenActive && phase.kind === "capture" && !restoring && !pendingLabel;
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
-
-  useEffect(() => {
-    mounted.current = true;
-    const subscription = AppState.addEventListener("change", setAppState);
-    return () => {
-      mounted.current = false;
-      subscription.remove();
-    };
-  }, []);
 
   if (phase.kind === "queued" || phase.kind === "capture") {
     if (pendingLabel) {
@@ -144,19 +137,19 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     }
   }
 
-  async function queueLabel(label: { photoUri?: string; qrUrl?: string }) {
+  async function queueLabel(label: LabelSource) {
     if (!capture) {
       if (mounted.current) {
         setPhase({ kind: "error", message: MISSING_CAPTURE });
       }
       return;
     }
-    if (label.photoUri) {
+    if (label.labelPhotoUri) {
       await setLabelPhoto(
         capture.localId,
         await persistLabelPhoto({
           localId: capture.localId,
-          photoUri: label.photoUri,
+          photoUri: label.labelPhotoUri,
         }),
         capture.owner,
       );
@@ -188,10 +181,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
       console.warn("Label flow failed", error);
       if (isTransientError(error instanceof LabelFlowError ? (error.cause ?? error) : error)) {
         keepSource = true;
-        await queueLabel({
-          photoUri: source.labelPhotoUri,
-          qrUrl: source.qrUrl,
-        });
+        await queueLabel(source);
         return;
       }
       if (mounted.current) {
@@ -205,35 +195,33 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     }
   }
 
-  async function handleLabel(
-    getLabel: () => Promise<{ photoUri?: string; qrUrl?: string } | null>,
-    failureMessage?: string,
-  ) {
+  /** Runs one label action at a time; a failure leaves its message on the error card. */
+  async function runExclusive(operation: string, failureMessage: string, action: () => Promise<void>) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
-      const label = await getLabel();
-      if (!label) return;
-      if (!mounted.current) {
-        if (label.photoUri) removeFile(label.photoUri);
-        return;
-      }
-      if (storeOnly) await queueLabel(label);
-      else await runFlow({ labelPhotoUri: label.photoUri, qrUrl: label.qrUrl });
+      await action();
     } catch (error) {
-      reportError(error, "label.capture");
-      console.warn("Could not keep the label", error);
-      if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: failureMessage ?? (error instanceof Error ? error.message : "Couldn’t keep the label. Try again."),
-        });
-      }
+      reportError(error, operation);
+      console.warn(failureMessage, error);
+      if (mounted.current) setPhase({ kind: "error", message: failureMessage });
     } finally {
       inFlight.current = false;
       if (mounted.current) setBusy(false);
     }
+  }
+
+  function handleLabel(
+    getLabel: () => Promise<LabelSource | null>,
+    failureMessage = "Couldn’t keep the label. Try again.",
+  ) {
+    return runExclusive("label.capture", failureMessage, async () => {
+      const label = await getLabel();
+      if (!label) return;
+      if (mounted.current) await (storeOnly ? queueLabel(label) : runFlow(label));
+      else if (label.labelPhotoUri) removeFile(label.labelPhotoUri);
+    });
   }
 
   // The scanner keeps one stable callback; the ref hands it the latest capture and reachability.
@@ -242,7 +230,10 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     latestHandleLabel.current = handleLabel;
   });
   const onCode = useCallback((url: string) => {
-    void latestHandleLabel.current(async () => ({ qrUrl: url }));
+    void latestHandleLabel.current(async () => {
+      announce(QR_FOUND);
+      return { qrUrl: url };
+    });
   }, []);
   const qrOutput = useQrScanner(active && !busy, onCode);
   const outputs = useMemo(() => (qrOutput ? [photoOutput, qrOutput] : [photoOutput]), [photoOutput, qrOutput]);
@@ -252,8 +243,9 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
     void handleLabel(async () => {
       // Inside the in-flight guard, so a double tap buzzes once, like the artwork shutter.
       playLightHaptic();
+      announce(READING_LABEL);
       const { filePath } = await photoOutput.capturePhotoToFile({}, {});
-      return { photoUri: `file://${filePath}` };
+      return { labelPhotoUri: `file://${filePath}` };
     }, "Couldn’t take the photo. Try again.");
   }
 
@@ -265,51 +257,23 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         quality: 1,
       });
       if (result.canceled || !result.assets[0]) return null;
-      return { photoUri: result.assets[0].uri };
+      announce(READING_LABEL);
+      return { labelPhotoUri: result.assets[0].uri };
+    }, "Couldn’t import the photo. Try again.");
+  }
+
+  function retakeLabel() {
+    return runExclusive("label.discard", "Couldn’t replace the label. Try again.", async () => {
+      if (capture) await discardPendingLabel(capture.localId);
+      if (mounted.current) setPhase({ kind: "capture", restore: false, discarded: rowLabel });
     });
   }
 
-  async function retakeLabel() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    const discarded = rowLabel;
-    try {
-      if (capture) await discardPendingLabel(capture.localId);
-      if (mounted.current) setPhase({ kind: "capture", restore: false, discarded });
-    } catch (error) {
-      reportError(error, "label.discard");
-      console.warn("Could not discard the pending label", error);
-      if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: "Couldn’t replace the label. Try again.",
-        });
-      }
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-
   async function retryLabel() {
-    if (!capture || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    try {
-      await retryPendingLabel(capture.localId);
-    } catch (error) {
-      reportError(error, "label.retry");
-      if (mounted.current) {
-        setPhase({
-          kind: "error",
-          message: "Couldn’t retry this label. Your scan and label are still on this phone.",
-        });
-      }
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setBusy(false);
-    }
+    if (!capture) return;
+    await runExclusive("label.retry", "Couldn’t retry this label. Your scan and label are still on this phone.", () =>
+      retryPendingLabel(capture.localId),
+    );
   }
 
   function onChange(name: LabelFieldName, value: string) {
@@ -318,7 +282,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
 
   if (phase.kind === "running") {
     return (
-      <StateCard title={phase.qr ? QR_FOUND : "Reading the label"} busy>
+      <StateCard title={phase.qr ? QR_FOUND : READING_LABEL} busy>
         <ProgressSteps stage={phase.stage} qr={phase.qr} />
       </StateCard>
     );
@@ -457,7 +421,11 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
             label="Retake label"
             variant="filled"
             fullWidth
-            onPress={() => setPhase({ kind: "capture", restore: false })}
+            disabled={busy}
+            onPress={() => {
+              if (pendingLabel) void retakeLabel();
+              else setPhase({ kind: "capture", restore: false });
+            }}
           />
         </ActionStack>
       </StateCard>
@@ -474,7 +442,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
   }
 
   if (phase.kind === "review" && form) {
-    const { sourceUrl, warnings, updatedAt } = phase.flow;
+    const { sourceUrl, warnings } = phase.flow;
     const webUrl = matchingWebUrl(phase.flow, toVerifyInput(form));
     return (
       <ConfirmDetailsReview
@@ -491,7 +459,6 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
               : undefined,
         }}
         warnings={warnings}
-        formKey={updatedAt}
         onChange={onChange}
       />
     );
@@ -504,7 +471,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
         subject="label"
         onImport={importPhoto}
         importBusy={busy}
-        importBusyLabel="Reading the label"
+        importBusyLabel={READING_LABEL}
         loading={active && !cameraReady && !cameraError && !busy}
       >
         <Sentry.Mask style={StyleSheet.absoluteFill}>
@@ -528,12 +495,7 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
           contentInsetAdjustmentBehavior="never"
           contentContainerStyle={[styles.cameraOverlay, overlayPadding, { paddingBottom: bottom + Spacing.three }]}
         >
-          <View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={styles.guideArea}
-          >
+          <View pointerEvents="none" accessibilityElementsHidden style={styles.guideArea}>
             <View style={styles.guide}>
               <View style={[styles.guideCorner, styles.topLeft]} />
               <View style={[styles.guideCorner, styles.topRight]} />
@@ -547,19 +509,18 @@ function LabelCapture({ scanId }: LabelCaptureScreenProps) {
                 <OverlayCaption>{cameraError}</OverlayCaption>
               </View>
             ) : (
-              <View accessibilityLiveRegion="polite">
-                <OverlayCaption
-                  hint={
-                    busy
-                      ? undefined
-                      : offline
-                        ? "No signal. We’ll keep the label with your scan and finish when you’re back online."
-                        : "Tap the shutter to read the text. QR codes scan automatically."
-                  }
-                >
-                  {busy ? "Reading the label" : "Fill the frame with the museum label."}
-                </OverlayCaption>
-              </View>
+              <OverlayCaption
+                quiet
+                hint={
+                  busy
+                    ? undefined
+                    : offline
+                      ? "No signal. We’ll keep the label with your scan and finish when you’re back online."
+                      : "Tap the shutter to read the text. QR codes scan automatically."
+                }
+              >
+                {busy ? READING_LABEL : "Fill the frame with the museum label."}
+              </OverlayCaption>
             )}
             <CaptureControls importLabel="Import a label photo" importDisabled={busy || !active} onImport={importPhoto}>
               <ShutterButton

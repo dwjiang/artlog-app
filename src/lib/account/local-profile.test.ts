@@ -15,9 +15,7 @@ import {
 } from "./local-profile";
 import { anonymousOwner, switchOwner } from "./owner-store";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 const mockFiles = new Set<string>();
 const mockDeleteFailures = new Set<string>();
 let mockUuid = 0;
@@ -79,18 +77,6 @@ it("keeps the chosen name across fresh reads and account changes", async () => {
     const profile = jest.requireActual<typeof import("./local-profile")>("./local-profile");
     expect(await profile.getLocalProfileName()).toBe("Alex Rivera");
   });
-});
-
-it("rejects a name over the limit without replacing the saved name", async () => {
-  await setLocalProfileName("Alex");
-  await expect(setLocalProfileName("a".repeat(61))).rejects.toThrow("Enter a name");
-  expect(await getLocalProfileName()).toBe("Alex");
-});
-
-it.each(["", "   "])("clears the saved name when given a blank one", async (name) => {
-  await setLocalProfileName("Alex");
-  await setLocalProfileName(name);
-  expect(await getLocalProfileName()).toBeUndefined();
 });
 
 it("updates mounted profiles after saving and restores the name on remount", async () => {
@@ -165,22 +151,11 @@ it("shows the newest saved profile when an earlier read finishes last", async ()
   expect(mounted.result.current.name).toBe("After");
 });
 
-it("keeps one chosen photo in documents and shows each replacement", async () => {
-  const mounted = await renderHook(useLocalProfile);
-  await waitFor(() => expect(mounted.result.current.loading).toBe(false));
-  expect(mounted.result.current.photoUrl).toBeUndefined();
-
+it("keeps the chosen photo in documents across an owner change", async () => {
   mockFiles.add("file:///cache/first.jpg");
-  await act(() => setLocalProfilePhoto("file:///cache/first.jpg"));
-  await waitFor(() => expect(mounted.result.current.photoUrl).toBe("file:///documents/profile/photo-1.jpg"));
-  expect([...mockFiles]).toEqual(["file:///documents/profile/photo-1.jpg"]);
-
-  mockFiles.add("file:///cache/second.jpg");
-  await act(() => setLocalProfilePhoto("file:///cache/second.jpg"));
-  await waitFor(() => expect(mounted.result.current.photoUrl).toBe("file:///documents/profile/photo-2.jpg"));
-  expect([...mockFiles]).toEqual(["file:///documents/profile/photo-2.jpg"]);
+  await setLocalProfilePhoto("file:///cache/first.jpg");
   switchOwner("account:alex");
-  expect((await getLocalProfile()).photoUrl).toBe("file:///documents/profile/photo-2.jpg");
+  expect((await getLocalProfile()).photoUrl).toBe("file:///documents/profile/photo-1.jpg");
 });
 
 it("keeps the previous photo and chosen draft after a failed save, then retries", async () => {

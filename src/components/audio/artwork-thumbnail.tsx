@@ -1,12 +1,22 @@
 import { Image } from "expo-image";
 import { View } from "react-native";
 
-import { ImagePlaceholder } from "@/components/image-placeholder";
+import { ImagePlaceholder, type PlaceholderSubject } from "@/components/image-placeholder";
 import { Gallery, Radius } from "@/constants/theme";
 
-export function ArtworkThumbnail({ uri, title, size = 44 }: { uri?: string; title: string; size?: number }) {
+export function ArtworkThumbnail({
+  uri,
+  title,
+  size = 40,
+  subject = "artwork",
+}: {
+  uri?: string;
+  title: string;
+  size?: number;
+  subject?: PlaceholderSubject;
+}) {
   const frame = { width: size, height: size, borderRadius: Radius.thumbnail };
-  if (!uri) return <ImagePlaceholder subject="artwork" seed={title} style={frame} />;
+  if (!uri) return <ImagePlaceholder subject={subject} seed={title} style={frame} />;
   return (
     <View style={[frame, { overflow: "hidden", backgroundColor: Gallery.fill }]}>
       <Image

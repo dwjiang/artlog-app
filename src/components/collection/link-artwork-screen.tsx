@@ -1,6 +1,5 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { router, Stack, useLocalSearchParams, useNavigation } from "expo-router";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -11,15 +10,18 @@ import { ListRow } from "@/components/list-row";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaFlatList } from "@/components/safe-area-scroll";
 import { SearchField } from "@/components/search-field";
-import { SocialState, StateScreen } from "@/components/social/social-state";
+import { SocialState, SocialStateScreen } from "@/components/social/social-state";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, PinnedFooterBorder, Radius, Spacing } from "@/constants/theme";
 import { linkArtworkVisits, linkArtworksVisit, selectArtworkEncounters } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { formatVisitDate } from "@/lib/journal/history";
+import { matchesSearch } from "@/lib/journal/query";
 import { reportError } from "@/lib/observability";
 import { useHorizontalSafeAreaPadding } from "@/lib/ui/safe-area";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
@@ -53,14 +55,12 @@ export function LinkArtworkScreen() {
 
 function LinkUnavailable() {
   return (
-    <StateScreen>
-      <SocialState
-        title="Link unavailable."
-        detail="Open an artwork or visit before linking."
-        action="Go back"
-        onAction={() => router.back()}
-      />
-    </StateScreen>
+    <SocialStateScreen
+      title="Link unavailable."
+      detail="Open an artwork or visit before linking."
+      action="Go back"
+      onAction={() => router.back()}
+    />
   );
 }
 
@@ -71,15 +71,12 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
   const visits = useLiveQuery(listVisits(owner), [owner]);
   const encounters = useLiveQuery(selectArtworkEncounters(owner), [owner]);
   const queryError = works.error ?? visits.error ?? encounters.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "collection.link-options.load");
-  }, [queryError]);
+  useReportError(queryError, "collection.link-options.load");
   const [search, setSearch] = useState("");
   const { bottom } = useSafeAreaInsets();
   const footerPadding = useHorizontalSafeAreaPadding(styles.footer);
   const [selected, setSelected] = useState<string[]>([]);
   const destination = visits.data.find((visit) => visit.localId === visitId && visit.owner === owner);
-  const clearSearch = () => setSearch("");
   const rows = savedId
     ? visits.data
         .filter((row) => row.owner === owner)
@@ -99,19 +96,21 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
           path: row.cropPath,
           syncing: cropSyncing(row),
         }));
-  const filtered = rows.filter((row) =>
-    normalizeSearch(`${row.title} ${row.subtitle}`).includes(normalizeSearch(search)),
-  );
+  const term = normalizeSearch(search);
+  const filtered = rows.filter((row) => matchesSearch([row.title, row.subtitle], term));
   const query = savedId ? visits : works;
   // Sync can remove a selected row before Link is pressed; only rows still listed are linked.
   const chosen = selected.filter((id) => rows.some((row) => row.id === id));
   const noun = savedId ? (chosen.length === 1 ? "visit" : "visits") : chosen.length === 1 ? "artwork" : "artworks";
+  const navigation = useNavigation();
   const linkSelection = (ids: string[]) => {
     try {
       if (source.kind === "visit") linkArtworksVisit(ids, source.visitId, owner);
       else linkArtworkVisits(source.savedId, ids, owner);
       const linkedNoun = savedId ? (ids.length === 1 ? "visit" : "visits") : ids.length === 1 ? "artwork" : "artworks";
       showToast(`${ids.length} ${linkedNoun} linked.`);
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (!navigation.isFocused()) return;
       if (source.kind === "visit") {
         router.dismissTo({
           pathname: "/journal/[visitId]",
@@ -164,7 +163,6 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                 label={savedId ? "Search visits" : "Search artworks"}
                 showLabel={false}
                 onChange={setSearch}
-                onClear={clearSearch}
               />
             )}
             {rows.length > 0 && (
@@ -230,7 +228,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
             <SearchEmptyState
               title="No matches."
               detail={savedId ? "Try a museum or visit date." : "Try another title or artist."}
-              onClear={clearSearch}
+              onClear={() => setSearch("")}
             />
           ) : (
             <EmptyState
@@ -255,8 +253,7 @@ function LinkPicker({ owner, source, onRetry }: { owner: string; source: LinkSou
                         params: { savedId },
                       });
                     } else {
-                      router.dismissAll();
-                      router.navigate({ pathname: "/scan", params: { visitId } });
+                      router.dismissTo({ pathname: "/scan", params: { visitId } });
                     }
                   }}
                 />

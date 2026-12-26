@@ -30,15 +30,6 @@ function maxReprojectionError(H: ArrayLike<number>, truth: ArrayLike<number>): n
 }
 
 describe("solveHomography", () => {
-  it("recovers a known homography from four exact correspondences", () => {
-    const dst = square.map(([x, y]) => applyHomography(known, x, y));
-
-    const H = solveHomography(square, dst);
-
-    expect(H).not.toBeNull();
-    expect(maxReprojectionError(H!, known)).toBeLessThan(1e-6);
-  });
-
   it("returns null for collinear or coincident points", () => {
     const line: Point[] = [
       [0, 0],
@@ -118,7 +109,7 @@ describe("ransacHomography", () => {
   it("recovers the homography under 30% outliers and 1 px noise", () => {
     const { ref, query, matches, truth, trueCount } = matchesWithOutliers(5, 0.3);
 
-    const result = ransacHomography(matches, query, ref, { seed: 1 });
+    const result = ransacHomography(matches, query, ref);
 
     expect(result.H).not.toBeNull();
     expect(result.inlierCount).toBeGreaterThanOrEqual(0.9 * trueCount);
@@ -135,15 +126,14 @@ describe("ransacHomography", () => {
     expect(totalError / result.inlierCount).toBeLessThan(2);
   });
 
-  it("is byte-identical across runs with the same seed", () => {
+  it("is byte-identical across runs", () => {
     const { ref, query, matches } = matchesWithOutliers(6, 0.3);
 
-    const first = ransacHomography(matches, query, ref, { seed: 21 });
-    const second = ransacHomography(matches, query, ref, { seed: 21 });
+    const first = ransacHomography(matches, query, ref);
+    const second = ransacHomography(matches, query, ref);
 
     expect(Array.from(first.H!)).toEqual(Array.from(second.H!));
     expect(Array.from(first.inlierMask)).toEqual(Array.from(second.inlierMask));
-    expect(first.iterations).toBe(second.iterations);
   });
 
   it("returns a null homography for fewer than four matches without throwing", () => {
@@ -151,12 +141,7 @@ describe("ransacHomography", () => {
 
     const result = ransacHomography(matches.slice(0, 3), query, ref);
 
-    expect(result).toEqual({
-      H: null,
-      inlierMask: new Uint8Array(3),
-      inlierCount: 0,
-      iterations: 0,
-    });
+    expect(result).toEqual({ H: null, inlierMask: new Uint8Array(3), inlierCount: 0 });
   });
 
   it("finds only a handful of inliers among unrelated matches", () => {

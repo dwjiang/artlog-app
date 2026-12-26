@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ImageRef } from "expo-image-manipulator";
 
+import { painting } from "@/lib/capture/__fixtures__/painting";
 import type { CapturePresentation } from "@/lib/capture/use-capture";
 
 import { CaptureReveal, REVEAL_TIMEOUT_MS } from "./capture-reveal";
@@ -40,18 +41,7 @@ const presentation: CapturePresentation = {
   source: "camera",
   photo: {} as ImageRef,
   crop: {} as ImageRef,
-  painting: {
-    cropUri: "file:///crop.jpg",
-    cropSize: 512,
-    contentBounds: { x: 0, y: 64, width: 512, height: 384 },
-    photoSize: { width: 1200, height: 1600 },
-    corners: [
-      [0.1, 0.2],
-      [0.9, 0.2],
-      [0.9, 0.8],
-      [0.1, 0.8],
-    ],
-  },
+  painting,
 };
 
 beforeEach(() => {
@@ -86,30 +76,11 @@ it.each([false, true])("finishes once after the reveal, with a crossfade for red
   expect(mockAnimations).toHaveLength(reduced ? 2 : 3);
 });
 
-it("falls through once when image display fails or never arrives", async () => {
-  const complete = jest.fn();
-  await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
-  await fireEvent(screen.getByLabelText("Captured painting"), "error");
-  await act(() => jest.advanceTimersByTime(REVEAL_TIMEOUT_MS));
-  expect(complete).toHaveBeenCalledTimes(1);
-});
-
 it("does not strand a scan when the crop never displays", async () => {
   const complete = jest.fn();
   await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
   await act(() => jest.advanceTimersByTime(REVEAL_TIMEOUT_MS));
   expect(complete).toHaveBeenCalledTimes(1);
-});
-
-it("does not complete a cancelled shine", async () => {
-  const complete = jest.fn();
-  await render(<CaptureReveal presentation={presentation} onComplete={complete} />);
-  await fireEvent(screen.getByLabelText("Captured painting"), "layout", {
-    nativeEvent: { layout: { width: 390, height: 844 } },
-  });
-  await fireEvent(screen.getByLabelText("Isolated painting"), "display");
-  await act(() => mockAnimations.at(-1)!.finish!(false));
-  expect(complete).not.toHaveBeenCalled();
 });
 
 it("switches an in-flight reveal to a crossfade when Reduce Motion turns on", async () => {

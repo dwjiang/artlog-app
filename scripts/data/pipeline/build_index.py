@@ -31,20 +31,18 @@ from .drift_check import (
     DEFAULT_HASHES,
     DEFAULT_REFERENCE,
     DEFAULT_URLS,
-    MIN_MEAN,
-    MIN_MIN,
     check_with_fallback,
     fetch_calibration_images,
     format_report,
 )
 from .embed import BATCH_SIZE, WORKERS, embed_shard, update_manifest
 from .model import DEFAULT_FAKEQUANT, load_embedder, sha256_of
+from .model_version import MODEL_FIELDS
 from .polite_http import PoliteClient
-from .push import DEFAULT_CORPUS_LIMIT, checkpoint_name
 
 log = logging.getLogger(__name__)
 
-STAGES = ("download", "drift", "embed", "dedupe", "hubs", "push", "cleanup")
+STAGES = ("download", "drift", "embed", "dedupe", "hubs", "cleanup")
 
 
 class DriftCheckFailed(RuntimeError):
@@ -92,8 +90,6 @@ def run(
     *,
     settings: Settings,
     limit: int | None = None,
-    push_limit: int | None = DEFAULT_CORPUS_LIMIT,
-    keep_images: bool = False,
     shard_size: int = SHARD_SIZE,
     rates: dict[str, float] | None = None,
     streams: dict[str, int] | None = None,
@@ -107,10 +103,6 @@ def run(
     embed: Callable = embed_shard,
     drift: Callable | None = None,
 ) -> dict:
-    if push_limit is not None and push_limit < 1:
-        raise ValueError("--push-limit must be positive")
-    if keep_images and limit is None:
-        raise ValueError("--keep-images is only for debugging a --limit pilot")
     scratch = settings.scratch_dir
     images_dir, features_dir = scratch / "images", scratch / "features"
     checkpoint = Checkpoint.for_job(settings, "build_index")
@@ -135,12 +127,13 @@ def run(
             "before starting this run"
         )
     if "drift" in stages or "embed" in stages:
-        weights_sha256 = sha256_of(fakequant)
+        model = {**MODEL_FIELDS, "fakequantSha256": sha256_of(fakequant)}
         has_features = bool(manifest.get("shards") or checkpoint.done_keys("embed"))
-        if has_features and manifest.get("fakequantSha256") != weights_sha256:
+        if has_features and any(manifest.get(name) != value for name, value in model.items()):
             raise RuntimeError(
-                f"{features_dir}: completed features have different or unverified weights; "
-                "use the original --fakequant file or start a fresh build in a new SCRATCH_DIR"
+                f"{features_dir}: completed features have a different or unverified model version "
+                "or weights; use the original model version and --fakequant file or start a fresh "
+                "build in a new SCRATCH_DIR"
             )
     if sharded:
         update_manifest(features_dir, run=shard_plan)
@@ -153,7 +146,7 @@ def run(
         print(format_report(drift_result) if "mean" in drift_result else drift_result)
         update_manifest(
             features_dir,
-            run={"driftCheck": drift_result, "fakequantSha256": weights_sha256},
+            run={"driftCheck": drift_result, **model},
         )
         if not drift_result["passed"]:
             raise DriftCheckFailed("drift check failed; the build must not embed")
@@ -165,7 +158,7 @@ def run(
         key = f"shard-{number}"
         shard_dir = images_dir / key
         if "embed" in stages and checkpoint.is_done("embed", key):
-            if not keep_images and shard_dir.exists():
+            if shard_dir.exists():
                 shutil.rmtree(shard_dir)
             continue
         if "download" in stages:
@@ -183,7 +176,7 @@ def run(
                     images_dir=images_dir,
                     state_dir=scratch / "downloads",
                     client_factory=default_client_factory(settings, rates),
-                    streams=streams or dict(SOURCE_STREAMS),
+                    streams=streams,
                     mbps=mbps,
                 )
                 download_reports.append(reports)
@@ -200,8 +193,7 @@ def run(
             embed_reports.append(report)
             update_manifest(features_dir, shard_report=report)
             checkpoint.mark_done("embed", [key])
-            if not keep_images:
-                shutil.rmtree(shard_dir)
+            shutil.rmtree(shard_dir)
     if "cleanup" in stages and images_dir.exists():
         shutil.rmtree(images_dir)
     if images_dir.exists() and not any(images_dir.iterdir()):
@@ -222,25 +214,12 @@ def run(
         from .hubs import run as hubs
 
         summary["hubs"] = hubs(merged, merged / "penalties.jsonl")
-    if "push" in stages:
-        from .convex_writer import ConvexWriter
-        from .push import Corpus
-        from .push import run as push
-
-        summary["push"] = push(
-            Corpus(merged, limit=push_limit),
-            ConvexWriter(settings),
-            checkpoint=merged / checkpoint_name(push_limit),
-            deployment_url=settings.convex_url,
-        )
     return summary
 
 
 def default_drift(load: Callable, settings: Settings, *, dtype: str) -> dict:
     urls = DEFAULT_URLS.read_text().splitlines()
-    with PoliteClient(
-        user_agent=settings.user_agent, per_host_rps=8.0, robots=False, cache_max_bytes=0
-    ) as client:
+    with PoliteClient(user_agent=settings.user_agent, per_host_rps=8.0, robots=False) as client:
         paths = fetch_calibration_images(
             urls,
             settings.scratch_dir / "calibration",
@@ -253,8 +232,6 @@ def default_drift(load: Callable, settings: Settings, *, dtype: str) -> dict:
         urls=urls,
         reference=json.loads(DEFAULT_REFERENCE.read_text()),
         paths=paths,
-        min_mean=MIN_MEAN,
-        min_min=MIN_MIN,
     )
     out = settings.scratch_dir / "features" / "drift-check.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -266,24 +243,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the index features in SCRATCH_DIR")
     parser.add_argument("--stage", type=parse_stages, default=list(STAGES[:3]))
     parser.add_argument("--limit", type=int, help="pilot: only the first N downloadable objects")
-    push_size = parser.add_mutually_exclusive_group()
-    push_size.add_argument(
-        "--push-limit",
-        type=int,
-        default=DEFAULT_CORPUS_LIMIT,
-        help="push only N surviving objects (default: 1000)",
-    )
-    push_size.add_argument(
-        "--full-corpus",
-        dest="push_limit",
-        action="store_const",
-        const=None,
-        help="explicitly push the full corpus",
-    )
-    parser.add_argument("--keep-images", action="store_true", help="debugging a --limit pilot only")
     parser.add_argument("--shard-size", type=int, default=SHARD_SIZE)
     parser.add_argument(
-        "--rate", type=parse_rates, default=dict(SOURCE_RATES), help="met=8,wikidata=10"
+        "--rate", type=parse_rates, default=dict(SOURCE_RATES), help="met=4,wikidata=3"
     )
     parser.add_argument(
         "--streams", type=parse_streams, default=dict(SOURCE_STREAMS), help="wikidata=2"
@@ -296,20 +258,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--workers", type=int, default=WORKERS)
     args = parser.parse_args(argv)
-    if args.keep_images and args.limit is None:
-        parser.error("--keep-images is refused without --limit")
-    if args.push_limit is not None and args.push_limit < 1:
-        parser.error("--push-limit must be positive")
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         summary = run(
             args.stage,
             settings=settings,
             limit=args.limit,
-            push_limit=args.push_limit,
-            keep_images=args.keep_images,
             shard_size=args.shard_size,
             rates=args.rate,
             streams=args.streams,

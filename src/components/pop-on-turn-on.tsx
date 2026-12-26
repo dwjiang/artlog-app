@@ -47,10 +47,7 @@ function usePop(on: boolean | undefined, dipOnTurnOff = false) {
   return useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
 }
 
-/**
- * Wraps a glyph that switches between off and on, such as a heart or a checkbox, and pops it when it turns on. With
- * `dipOnTurnOff`, for a glyph still shown when off, it also shrinks back briefly when it turns off.
- */
+/** Set `dipOnTurnOff` for a glyph still shown when off. */
 export function PopOnTurnOn({
   on,
   dipOnTurnOff,
@@ -66,7 +63,6 @@ export function PopOnTurnOn({
   return <Animated.View style={[style, pop]}>{children}</Animated.View>;
 }
 
-/** A badge shown only while `on`, which pops in when it turns on and shrinks away when it turns off. */
 export function PopInBadge({
   on,
   style,

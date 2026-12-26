@@ -19,10 +19,13 @@ import { markVisitsSeen } from "@/lib/journal/visit-seen";
 import { validateVisit } from "@/shared/journal/contracts";
 
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
-import { tombstoneEncounters } from "./artwork-album";
+import { linkArtworkVisit, tombstoneEncounters } from "./artwork-album";
+import { changesRow } from "./changes-row";
+import { visitSettingKeys } from "./current-visit";
+import { dropSettings, readSetting, writeSetting } from "./settings";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
-export type VisitDraft = Omit<NewVisit, "owner" | "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
+export type VisitDraft = Omit<NewVisit, "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
 export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), artworkLocalId?: string): Promise<void> {
   validateVisit(visitInput(visit));
   db.transaction((tx) => {
@@ -56,7 +59,7 @@ export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), ar
       endedAt: visit.endedAt ?? null,
       deletedAt: null,
     };
-    if (!existing || Object.entries(fields).some(([key, value]) => existing[key as keyof Visit] !== value)) {
+    if (!existing || changesRow(existing, fields)) {
       tx.insert(visits)
         .values({ ...fields, owner })
         .onConflictDoUpdate({
@@ -69,36 +72,7 @@ export async function upsertVisit(visit: VisitDraft, owner = getLocalOwner(), ar
         })
         .run();
     }
-    if (artworkLocalId) {
-      const encounter = tx
-        .select()
-        .from(artworkEncounters)
-        .where(
-          and(
-            eq(artworkEncounters.owner, owner),
-            eq(artworkEncounters.savedLocalId, artworkLocalId),
-            eq(artworkEncounters.visitLocalId, visit.localId),
-          ),
-        )
-        .get();
-      if (!encounter || encounter.deletedAt !== null) {
-        tx.insert(artworkEncounters)
-          .values({
-            owner,
-            savedLocalId: artworkLocalId,
-            visitLocalId: visit.localId,
-          })
-          .onConflictDoUpdate({
-            target: [artworkEncounters.owner, artworkEncounters.savedLocalId, artworkEncounters.visitLocalId],
-            set: {
-              deletedAt: null,
-              syncedAt: null,
-              revision: sql`${artworkEncounters.revision} + 1`,
-            },
-          })
-          .run();
-      }
-    }
+    if (artworkLocalId) linkArtworkVisit(artworkLocalId, visit.localId, owner);
   });
   requestCollectionSync();
 }
@@ -131,7 +105,7 @@ export async function findVisitOnDay(
     .get();
 }
 /** Started visits that have neither ended nor been discarded; a visit logged by hand without times is never open. */
-export async function listOpenVisits(owner = getLocalOwner()) {
+export async function listOpenVisits(owner: string) {
   const rows = await db
     .select()
     .from(visits)
@@ -190,10 +164,12 @@ export async function moveVisit(localId: string, to: VisitDestination, owner = g
   requestCollectionSync();
 }
 /**
- * Discards a visit for good: its artworks and photos stay in the collection, unlinked from it, and its notes go. Other
- * devices learn of it through sync, and the server takes down its post.
+ * Discards a visit for good, or changes nothing if a write fails: its artworks and photos stay in the collection,
+ * unlinked from it, and its notes and pending review go. The open visit is recorded as ended, as `deactivateVisit` does.
+ * Other devices learn of it through sync, and the server takes down its post.
  */
 export function discardVisit(localId: string, owner = getLocalOwner(), at = Date.now()): void {
+  const keys = visitSettingKeys(owner);
   db.transaction((tx) => {
     const target = and(eq(visits.owner, owner), eq(visits.localId, localId), isNull(visits.deletedAt));
     if (!tx.select().from(visits).where(target).get()) throw new ConvexError({ code: "not_found" });
@@ -211,11 +187,13 @@ export function discardVisit(localId: string, owner = getLocalOwner(), at = Date
         ),
       )
       .run();
+    if (readSetting(keys.current) === localId) writeSetting(keys.ended, localId);
+    dropSettings([keys.current, keys.manual, keys.wrapUp], localId);
   });
   requestCollectionSync();
 }
 /** When the visit's latest artwork was saved, so a visit closed after its day ends where its saves stopped. */
-export async function latestVisitSaveAt(localId: string, owner = getLocalOwner()): Promise<number | undefined> {
+export async function latestVisitSaveAt(localId: string, owner: string): Promise<number | undefined> {
   const row = db
     .select({
       savedAt: sql<
@@ -321,6 +299,7 @@ export async function upsertVisitsFromRemote(rows: Doc<"visits">[], owner = getL
         syncedAt: row.updatedAt,
         syncedBy: row.updatedBy,
       };
+      if (existing && !changesRow(existing, fields)) continue;
       tx.insert(visits)
         .values(fields)
         .onConflictDoUpdate({

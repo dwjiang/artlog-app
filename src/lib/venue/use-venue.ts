@@ -23,13 +23,16 @@ import type { NewVisit, Visit } from "@/db/schema";
 import { flushJournal } from "@/lib/account/collection-sync";
 import { useIntroduction } from "@/lib/account/introduction";
 import { captureOwner, getLocalOwner, subscribeOwnerSwitch, useLocalOwner } from "@/lib/account/owner-store";
+import { appStateLabel } from "@/lib/app-state";
 import { signPayload } from "@/lib/attested-write";
 import type { VisitOutcome } from "@/lib/capture/completion";
+import type { VenueContext } from "@/lib/capture/stages";
 import { convex } from "@/lib/convex-client";
 import { prepareCaptureVisit } from "@/lib/journal/capture-visit";
 import { museumDay } from "@/lib/journal/visit-date";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
-import { clearWrapUp, markWrapUp } from "@/lib/journal/wrap-up";
+import { markWrapUp } from "@/lib/journal/wrap-up";
+import { createListeners } from "@/lib/listeners";
 import { SyncUnavailableError } from "@/lib/network-error";
 import { isOffline } from "@/lib/network-state";
 import { addBreadcrumb, reportError } from "@/lib/observability";
@@ -40,7 +43,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { getPoiSearch } from "../../../modules/poi-search/src";
 import { refreshVenueTableInBackground } from "./refresh";
-import { CHOOSE_RADIUS_M, pickVenue, type VenueRow } from "./resolve";
+import { CHOOSE_RADIUS_M, pickVenue, type VenueResolution, type VenueRow } from "./resolve";
 import {
   applyVenueMetadata,
   filterExcludedPlaces,
@@ -51,10 +54,13 @@ import {
 } from "./venue-db";
 import {
   endedToday,
+  FIX_RENEW_AGE_MS,
   initialVenueState,
   isVisitToday,
   needsFix,
   planSaveVisit,
+  renewalDue,
+  toPoiOption,
   venueContext,
   venueReducer,
   visitReady,
@@ -63,7 +69,6 @@ import {
   type MuseumDay,
   type PoiOption,
   type SeededOption,
-  type VenueContext,
   type VenueEvent,
   type VenueFailure,
   type VenueOption,
@@ -95,7 +100,6 @@ type SaveVisitOptions = StartVisitOptions & {
   past?: boolean;
 };
 
-/** The visit a save links to, and whether the plan carried out started it, joined the open one or logged a past one. */
 export type SaveVisitLink = { visit: CurrentVisit; outcome: VisitOutcome };
 
 export type VenueController = {
@@ -110,11 +114,16 @@ export type VenueController = {
    * where the phone is for a tap on My location.
    */
   resolve: () => Promise<Located>;
+  /**
+   * Renews the fix now and before it turns stale until the returned function is called, so a scan need not wait for one.
+   * Never asks for access and says nothing when it fails: the next scan then locates the phone itself.
+   */
+  keepLocated: () => () => void;
   /** The context a scan carries: a fresh resolution when it is quick, else the last known one, with the open visit when the phone is at its museum. */
   resolveForScan: (capturedAt: number) => Promise<VenueContext>;
   /**
    * A tap in the sheet resolves that museum; MapKit places are confirmed on the server first. Resolves to the museum's
-   * id, or undefined when superseded. Only the location prompt also starts a visit; elsewhere it starts with the first save.
+   * id, or undefined when superseded.
    */
   confirm: (option: VenueOption, signal?: AbortSignal) => Promise<Id<"museums"> | undefined>;
   dismiss: () => void;
@@ -124,7 +133,10 @@ export type VenueController = {
   promptChooser: () => void;
   /** Ends the open visit by hand. Closes it only while it is still `localId`; a stale end-visit review is a no-op. */
   end: (localId: string) => Promise<void>;
-  /** Discards a visit; the open one ends first, so saves at its museum start no visit by themselves for the rest of the day. */
+  /**
+   * Discards a visit, or leaves it as it was when that fails. The open one counts as ended, so saves at its museum start
+   * no visit by themselves for the rest of the day.
+   */
   discard: (localId: string) => Promise<void>;
   /** Opens today's visit without a save; a prompt may replace the named open visit. Cancellation is honored until commit. */
   startVisit: (venueId: Id<"museums">, options?: StartVisitOptions) => Promise<CurrentVisit>;
@@ -159,18 +171,21 @@ async function venueDay(venueId: Id<"museums">, at: number): Promise<MuseumDay> 
   return museumDay(coordinates, at);
 }
 
-/** A past visit spans its saves, even when it was originally logged without start and end times. */
+/**
+ * A past visit spans its saves, even when it was originally logged without start and end times. One started today that
+ * has not ended is still open, usually on the person's other phone, so its end stays unset.
+ */
 async function joinVisit(row: Visit, capturedAt: number, owner: string): Promise<CurrentVisit> {
   const startedAt = row.startedAt === null ? capturedAt : Math.min(row.startedAt, capturedAt);
-  const latest = Math.max(row.startedAt ?? capturedAt, capturedAt);
-  const endedAt = row.endedAt === null ? latest : Math.max(row.endedAt, latest);
+  const stillOpen = row.startedAt !== null && row.endedAt === null && isVisitToday(row, Date.now());
+  const endedAt = stillOpen ? null : Math.max(row.startedAt ?? capturedAt, row.endedAt ?? capturedAt, capturedAt);
   const fields = {
     ...(startedAt !== row.startedAt ? { startedAt } : {}),
     ...(endedAt !== row.endedAt ? { endedAt } : {}),
   };
   if (Object.keys(fields).length > 0) await patchVisit(row.localId, fields, owner);
   // A visit logged by hand was never open, so the end its saves give it does not make it new.
-  if (row.endedAt === null) markVisitSeen(row.localId, owner);
+  if (row.endedAt === null && !stillOpen) markVisitSeen(row.localId, owner);
   return currentVisit({ ...row, startedAt });
 }
 
@@ -185,27 +200,10 @@ export class VisitInProgressError extends Error {
 }
 
 function visitRow(visit: CurrentVisit): NewVisit & { startedAt: number } {
-  return {
-    localId: visit.localId,
-    venueId: visit.venueId,
-    venueName: visit.venueName,
-    visibility: "private",
-    startedAt: visit.startedAt,
-    remoteVisitId: visit.remoteVisitId,
-    timeZone: visit.timeZone,
-    visitedOn: visit.visitedOn,
-  };
+  return { ...visit, visibility: "private" };
 }
 
-function currentVisit(row: {
-  localId: string;
-  venueId: Id<"museums">;
-  venueName: string;
-  startedAt: number;
-  visitedOn: string;
-  timeZone: string;
-  remoteVisitId: Id<"visits"> | null;
-}): CurrentVisit {
+function currentVisit(row: Visit & { startedAt: number }): CurrentVisit {
   return {
     localId: row.localId,
     venueId: row.venueId,
@@ -221,10 +219,7 @@ function currentVisit(row: {
  * Creates the museum on the server for a MapKit place and adds it to the local table. Returns undefined once
  * `wanted` says the caller moved on; the server row still exists and is harmless.
  */
-export async function confirmPlace(
-  option: PoiOption,
-  wanted: () => boolean = () => true,
-): Promise<VenueRow | undefined> {
+export async function confirmPlace(option: PoiOption, wanted: () => boolean): Promise<VenueRow | undefined> {
   const fields = {
     city: option.city,
     country: option.country,
@@ -266,15 +261,13 @@ export async function confirmPlace(
   };
 }
 
-function resolveAppState(): "active" | "inactive" | "background" | "unknown" {
-  const status = AppState.currentState;
-  return status === "active" || status === "inactive" || status === "background" ? status : "unknown";
-}
-
 export function createVenueController(): VenueController {
   let state: VenueState = initialVenueState;
-  const listeners = new Set<() => void>();
+  const listeners = createListeners();
   let inFlight: { located: Promise<Located>; forScan: boolean } | undefined;
+  let renewalTriedAt = 0;
+  /** A renewal found another museum and nothing has settled it since, so the next scan or tap locates the phone itself. */
+  let doubted = () => false;
   let localUpdate = Promise.resolve();
   let confirmationId = 0;
   let selectionRevision = 0;
@@ -286,7 +279,7 @@ export function createVenueController(): VenueController {
     inFlight = undefined;
     // The ask count survives: VenueResolver opens the chooser on any change, so resetting it would read as an ask.
     state = { ...initialVenueState, prompt: state.prompt };
-    for (const listener of listeners) listener();
+    listeners.emit();
   });
   const pickedKey = (owner: string) => `venuePick:${owner}`;
   const notHereKey = (owner: string) => `notHere:${owner}`;
@@ -329,18 +322,20 @@ export function createVenueController(): VenueController {
     return next;
   }
 
+  const stale = () => needsFix(state, Date.now()) || doubted();
+
   function dispatch(event: VenueEvent): void {
     const next = venueReducer(state, event);
     if (next === state) return;
     state = next;
-    for (const listener of listeners) listener();
+    listeners.emit();
   }
 
   async function refreshOpenVisit(ownership: ReturnType<typeof captureOwner>): Promise<void> {
     const open = state.visit;
-    if (!ownership.isCurrent() || !open) return;
+    if (!ownership.isOwnerCurrent() || !open) return;
     const row = await getVisit(open.localId, ownership.owner, { discarded: true });
-    if (!ownership.isCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
+    if (!ownership.isOwnerCurrent() || state.visit?.localId !== open.localId || !row || row.startedAt === null) return;
     if (row.endedAt !== null || row.deletedAt !== null) {
       const at = row.endedAt ?? row.deletedAt!;
       try {
@@ -351,7 +346,7 @@ export function createVenueController(): VenueController {
       }
       dispatch({ type: "visitEnded", localId: row.localId, at });
     } else {
-      const selected = state.venue;
+      const { venue: selected, picked } = state;
       dispatch({
         type: "visitStarted",
         visit: { ...currentVisit({ ...row, startedAt: row.startedAt }), manual: open.manual },
@@ -365,8 +360,8 @@ export function createVenueController(): VenueController {
           replaces: selected,
           day,
         });
-        await saveAnswers(ownership.owner, state);
       }
+      if (state.picked !== picked) await saveAnswers(ownership.owner, state);
     }
   }
 
@@ -483,17 +478,7 @@ export function createVenueController(): VenueController {
       if (!ownership.isCurrent()) return;
       dispatch({
         type: "poiOptions",
-        options: available.map((place) => ({
-          kind: "poi",
-          name: place.name,
-          lat: place.lat,
-          lng: place.lng,
-          distanceM: place.distanceMeters,
-          category: place.category,
-          city: place.city,
-          country: place.country,
-          ...(place.website ? { website: place.website } : {}),
-        })),
+        options: available.map(toPoiOption),
       });
     } catch (error) {
       reportError(error, "venue.search.nearby", { level: "warning" });
@@ -565,15 +550,15 @@ export function createVenueController(): VenueController {
     if (!ownership.isOwnerCurrent()) return;
     if (pointed) {
       if (!isVisitToday(pointed, now)) {
-        dispatch({ type: "hydrated", at: now, ...answers });
+        dispatch({ type: "hydrated", ...answers });
         return;
       }
       const manual = (await getSetting(visitSettingKeys(owner).manual)) === pointed.localId;
       if (!ownership.isOwnerCurrent()) return;
-      dispatch({ type: "hydrated", at: now, visit: { ...currentVisit(pointed), manual }, ...answers });
+      dispatch({ type: "hydrated", visit: { ...currentVisit(pointed), manual }, ...answers });
     } else {
       if (localId) await removeSetting(visitSettingKeys(owner).current);
-      dispatch({ type: "hydrated", at: now, ended, ...answers });
+      dispatch({ type: "hydrated", ended, ...answers });
     }
   }
 
@@ -582,6 +567,15 @@ export function createVenueController(): VenueController {
   function hydrate(): Promise<void> {
     const ownership = captureOwner();
     return updateLocally(() => restoreVisit(ownership));
+  }
+
+  async function locatePhone(): Promise<Fix> {
+    const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    return { lat: coords.latitude, lng: coords.longitude, at: Date.now() };
+  }
+
+  async function museumsAt(fix: Fix): Promise<VenueResolution> {
+    return pickVenue(await nearest(await openVenueDb(), fix, CHOOSE_RADIUS_M));
   }
 
   // A scan is the only resolve that may raise the system location prompt: launch and foreground resolves keep whatever
@@ -593,18 +587,18 @@ export function createVenueController(): VenueController {
       reportError(error, "venue.visit.expire");
       console.warn("Could not close the visit from an earlier day", error);
     });
-    const recentFix = (): Located => (state.fix && !needsFix(state, Date.now()) ? { fix: state.fix } : undefined);
+    const recentFix = (): Located => (state.fix && !stale() ? { fix: state.fix } : undefined);
     // Scans keep a manual museum without waiting for GPS; other resolves can refresh Explore's location too.
     if (forScan && state.venue?.manual && isVisitToday(state.venue.manual, Date.now())) {
       return recentFix();
     }
-    if (!needsFix(state, Date.now())) return recentFix();
+    if (!stale()) return recentFix();
     const revision = selectionRevision;
     const wanted = () => revision === selectionRevision;
     dispatch({ type: "locating" });
     let fix: Fix | undefined;
     let stage: "permission" | "position" | "lookup" = "permission";
-    const appStateAtStart = resolveAppState();
+    const appStateAtStart = appStateLabel();
     try {
       const permission = await (forScan
         ? Location.requestForegroundPermissionsAsync()
@@ -615,17 +609,11 @@ export function createVenueController(): VenueController {
         return { failure: "denied" };
       }
       stage = "position";
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
+      const position = await locatePhone();
       if (!wanted()) return recentFix();
-      fix = {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        at: Date.now(),
-      };
+      fix = position;
       stage = "lookup";
-      const resolution = pickVenue(await nearest(await openVenueDb(), fix, CHOOSE_RADIUS_M));
+      const resolution = await museumsAt(fix);
       if (!wanted()) return recentFix();
       if (__DEV__) {
         console.debug(
@@ -650,7 +638,7 @@ export function createVenueController(): VenueController {
           stage,
           for_scan: forScan,
           app_state_at_start: appStateAtStart,
-          app_state_at_failure: resolveAppState(),
+          app_state_at_failure: appStateLabel(),
         },
       });
       console.warn("Venue resolution failed", error);
@@ -676,13 +664,66 @@ export function createVenueController(): VenueController {
     return startResolve(false);
   }
 
+  async function renewFix(): Promise<void> {
+    const last = state.fix;
+    const revision = selectionRevision;
+    // A museum confirmed or turned down since, a scan's own fix and a phone gone into a pocket have the last word.
+    const wanted = () => revision === selectionRevision && state.venue !== undefined && state.fix === last;
+    try {
+      const permission = await Location.getForegroundPermissionsAsync();
+      if (!permission.granted || !wanted()) return;
+      const fix = await locatePhone();
+      const event: VenueEvent = { type: "resolved", fix, resolution: await museumsAt(fix) };
+      const next = venueReducer(state, event);
+      // One reading can be streets off, so it may only confirm the museum. One that finds none is ignored.
+      if (!wanted() || next.status !== "resolved") return;
+      if (next.venue?.venueId !== state.venue?.venueId) {
+        doubted = wanted;
+        return;
+      }
+      // A request still under way has nothing left to answer, so it is superseded and the next scan must not join it.
+      selectionRevision++;
+      inFlight = undefined;
+      dispatch(event);
+      addBreadcrumb("venue.renewed");
+    } catch {
+      addBreadcrumb("venue.renewal_failed");
+    }
+  }
+
+  function keepLocated(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function check(): void {
+      const now = Date.now();
+      if (renewalDue(state, now) && now - renewalTriedAt >= FIX_RENEW_AGE_MS) {
+        renewalTriedAt = now;
+        void renewFix();
+      }
+      // A renewal that brings nothing is not tried again for as long as a good one would have lasted.
+      const age = now - Math.max(state.fix?.at ?? now, renewalTriedAt);
+      timer = setTimeout(check, age < FIX_RENEW_AGE_MS ? FIX_RENEW_AGE_MS - age : FIX_RENEW_AGE_MS);
+    }
+    check();
+    return () => clearTimeout(timer);
+  }
+
   async function resolveForScan(capturedAt: number): Promise<VenueContext> {
     const ownership = captureOwner();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>((settle) => {
       timer = setTimeout(settle, SCAN_FIX_TIMEOUT_MS);
     });
-    await Promise.race([startResolve(true), timeout]).finally(() => clearTimeout(timer));
+    let unsubscribe: (() => void) | undefined;
+    // Whichever fix lands first will do: this scan's own, or that of a renewal with a head start.
+    const landed = new Promise<void>((settle) => {
+      unsubscribe = listeners.subscribe(() => {
+        if (!stale()) settle();
+      });
+    });
+    await Promise.race([startResolve(true), landed, timeout]).finally(() => {
+      clearTimeout(timer);
+      unsubscribe?.();
+    });
     await updateLocally(() => refreshOpenVisit(ownership));
     if (!ownership.isCurrent()) throw new Error("Journal owner changed");
     return prepareCaptureVisit(venueContext(state), capturedAt);
@@ -693,7 +734,6 @@ export function createVenueController(): VenueController {
     const requestId = ++confirmationId;
     // Sync setting the server scope keeps the owner, and the answer is still that owner's; a scope check would drop the tap.
     const wanted = () => ownership.isOwnerCurrent() && requestId === confirmationId && !signal?.aborted;
-    if (!wanted()) return;
     let venue: SeededOption;
     let day: MuseumDay;
     if (option.kind === "seeded") {
@@ -707,6 +747,8 @@ export function createVenueController(): VenueController {
         kind: "seeded",
         venueId: row.id,
         name: row.name,
+        lat: row.lat,
+        lng: row.lng,
         ...(option.distanceM === undefined ? {} : { distanceM: option.distanceM }),
         ...(row.website ? { website: row.website } : {}),
         ...(option.manual ? { manual: day } : {}),
@@ -761,10 +803,11 @@ export function createVenueController(): VenueController {
   function discard(localId: string): Promise<void> {
     const ownership = captureOwner();
     return updateLocally(async () => {
-      const { visit } = state;
-      if (visit?.localId === localId && ownership.isCurrent()) closeVisit(visit, Date.now(), ownership.owner);
-      discardVisit(localId, ownership.owner);
-      await clearWrapUp(ownership.owner, localId);
+      const at = Date.now();
+      discardVisit(localId, ownership.owner, at);
+      if (state.visit?.localId !== localId) return;
+      dispatch({ type: "visitEnded", localId, at });
+      void syncRemoteVisit();
     });
   }
 
@@ -777,16 +820,12 @@ export function createVenueController(): VenueController {
   }
 
   return {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: listeners.subscribe,
     getState: () => state,
     getContext: () => venueContext(state),
     hydrate,
     resolve,
+    keepLocated,
     resolveForScan,
     confirm,
     dismiss,
@@ -833,7 +872,6 @@ export function linkVisitForSave(
   return venueController.linkVisitForSave(venueId, capturedAt, options);
 }
 
-/** The open visit's id right now, so a save into a visit it names can tell whether it joined the open one. */
 export function openVisitLocalId(): string | undefined {
   return venueController.getState().visit?.localId;
 }
@@ -844,14 +882,12 @@ export type VenueView = {
   venue?: SeededOption;
   /** The open visit, at the resolved venue or paused while the phone is away from it. */
   visit?: CurrentVisit;
-  /** Where Start visit applies while no visit is open. */
   ready?: VisitReady;
-  visitId?: VenueContext["visitId"];
   options: VenueOption[];
-  /** The last location fix, for searches that should look near the phone. */
   fix?: Fix;
   failure?: VenueFailure;
   resolve: VenueController["resolve"];
+  keepLocated: VenueController["keepLocated"];
   confirm: VenueController["confirm"];
   dismiss: VenueController["dismiss"];
   declinePrompt: VenueController["declinePrompt"];
@@ -863,18 +899,18 @@ export type VenueView = {
 };
 
 export function useVenue(controller: VenueController = venueController): VenueView {
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getState);
   return {
     hydrated: snapshot.hydrated,
     status: snapshot.status,
     venue: snapshot.venue,
     visit: snapshot.visit,
     ready: visitReady(snapshot),
-    visitId: venueContext(snapshot).visitId,
     options: snapshot.options,
     fix: snapshot.fix,
     failure: snapshot.error,
     resolve: controller.resolve,
+    keepLocated: controller.keepLocated,
     confirm: controller.confirm,
     dismiss: controller.dismiss,
     declinePrompt: controller.declinePrompt,
@@ -895,11 +931,7 @@ export function VenueResolver({ controller = venueController }: { controller?: V
   const device = useQuery(api.devices.me, deviceReady ? {} : "skip");
   const network = useNetworkState();
   const offline = isOffline(network);
-  const prompt = useSyncExternalStore(
-    controller.subscribe,
-    () => controller.getState().prompt,
-    () => controller.getState().prompt,
-  );
+  const prompt = useSyncExternalStore(controller.subscribe, () => controller.getState().prompt);
   const seenPrompt = useRef(prompt);
   const introduction = useIntroduction();
 

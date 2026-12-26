@@ -1,39 +1,33 @@
 import { Host, Switch } from "@expo/ui";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { randomUUID } from "expo-crypto";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ListenActions } from "@/components/audio/listen-actions";
-import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { selectArtworkPhotos } from "@/db/repos/artwork-album";
-import { selectSavedWork } from "@/db/repos/saved-works";
+import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
-import { useLocalOwner } from "@/lib/account/owner-store";
-import { failureDetails } from "@/lib/failure-step";
 import { captureFileUri } from "@/lib/files/photos";
-import { reportError } from "@/lib/observability";
 import { canHangArtwork } from "@/lib/wall/artwork-library";
 import { useCollectionWall } from "@/lib/wall/use-collection-wall";
 import { useWallFocusRefresh } from "@/lib/wall/use-wall-focus-refresh";
-import { nextWallLayout } from "@/lib/wall/wall-layout";
-import { isWallConflict, wallSaveError } from "@/lib/wall/wall-save-error";
+import { useWallSave } from "@/lib/wall/use-wall-save";
+import { layerByOrder, nextWallLayout } from "@/lib/wall/wall-layout";
 import { LIMITS } from "@/shared/journal/limits";
 import { savedFrame } from "@/shared/wall/starting-frame";
 
 import { ArtworkAlbum } from "./artwork-album";
 import { ArtworkEncounterList, useArtworkEncounters } from "./artwork-encounters";
 import { ArtworkEnrichment, ScanEnrichment } from "./artwork-enrichment";
-import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
+import { SavedWorkQuery } from "./saved-work-query";
 import { SavedWorkToolbar } from "./saved-work-toolbar";
+import { WallSaveStatus } from "./wall-save-status";
 
 export type SavedWorkScreenProps = {
   savedId: string;
@@ -41,96 +35,56 @@ export type SavedWorkScreenProps = {
   photoId?: string;
 };
 export function SavedWorkScreen({ savedId, visitId, photoId }: SavedWorkScreenProps) {
-  const owner = useLocalOwner();
-  const [attempt, setAttempt] = useState(0);
   return (
-    <SavedWorkQuery
-      key={`${owner}:${savedId}:${attempt}`}
-      owner={owner}
-      savedId={savedId}
-      visitId={visitId}
-      photoId={photoId}
-      onRetry={() => setAttempt((value) => value + 1)}
-    />
+    <SavedWorkQuery savedId={savedId} toolbar={<SavedWorkToolbar />}>
+      {(work, works) => (
+        <SavedArtwork
+          key={`${visitId ?? ""}:${photoId ?? ""}`}
+          work={work}
+          works={works}
+          visitId={visitId}
+          photoId={photoId}
+        />
+      )}
+    </SavedWorkQuery>
   );
 }
-function SavedWorkQuery({
-  owner,
-  savedId,
+function SavedArtwork({
+  work,
+  works,
   visitId,
   photoId,
-  onRetry,
-}: SavedWorkScreenProps & { owner: string; onRetry: () => void }) {
-  const { data, error, updatedAt } = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
-  useEffect(() => {
-    if (error) reportError(error, "collection.artwork.load");
-  }, [error]);
-  const work = data.find((row) => row.owner === owner && row.localId === savedId && row.deletedAt === null);
-  return work ? (
-    <SavedArtwork
-      key={`${owner}:${savedId}:${visitId ?? ""}:${photoId ?? ""}`}
-      work={work}
-      visitId={visitId}
-      photoId={photoId}
-    />
-  ) : (
-    <>
-      <ArtworkQueryState item="Artwork" loading={!updatedAt} error={error} onRetry={onRetry} />
-      <SavedWorkToolbar />
-    </>
-  );
-}
-function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: string; photoId?: string }) {
+}: {
+  work: SavedWork;
+  works: readonly SavedWork[];
+  visitId?: string;
+  photoId?: string;
+}) {
   const router = useRouter();
   const { scrollRef, headingRef, measureHeading, onScroll } = useScrollTitle(work.title);
-  const wall = useCollectionWall([work]);
+  // The wall needs every saved work to place a newly hung one clear of the others.
+  const wall = useCollectionWall(works);
+  const saveLayout = useWallSave(wall);
   useWallFocusRefresh(wall);
   const { encounters, loading: loadingEncounters, error: encounterError } = useArtworkEncounters(work);
   const currentEncounter = encounters.find(({ visit }) => visit.localId === visitId);
-  const { data: photos } = useLiveQuery(selectArtworkPhotos(work.localId, work.owner), [work.localId, work.owner]);
-  const wallPhoto = photos.find((photo) => photo.kind !== "label") ?? photos[0];
   const hung = wall.draft?.items.find((item) => item.saveLocalId === work.localId);
   const wallFull = !hung && (wall.draft?.items.length ?? 0) >= LIMITS.wallItems;
   const canHang = canHangArtwork(work, wall.signedIn);
-  async function saveLayout() {
-    wall.setError(undefined);
-    try {
-      await wall.repository.publishLayout();
-    } catch (cause) {
-      reportError(cause, "wall.layout.publish", { data: failureDetails(cause) });
-      wall.setError(wallSaveError(cause, "Your wall change was not saved. Tap Retry to save these changes."));
-    }
-  }
-  const discardLayout = () => {
-    wall.repository.discardDrafts();
-    wall.setError(undefined);
-  };
   function toggleWall(value: boolean) {
-    if (!wall.draft || wall.pending || (value && wallFull)) return;
-    wall.repository.setLayoutDraft(
-      value
-        ? {
-            ...wall.draft,
-            items: [
-              ...wall.draft.items,
-              {
-                placementId: randomUUID(),
-                saveLocalId: work.localId,
-                photoLocalId: wallPhoto?.localId,
-                layout: nextWallLayout(wall.pieces, savedFrame(work)),
-              },
-            ],
-          }
-        : {
-            ...wall.draft,
-            items: wall.draft.items
-              .filter((item) => item.saveLocalId !== work.localId)
-              .map((item, layer) => ({
-                ...item,
-                layout: { ...item.layout, layer },
-              })),
+    if (!wall.draft || wall.saving || (value && wallFull)) return;
+    const items = value
+      ? [
+          ...wall.draft.items,
+          {
+            placementId: randomUUID(),
+            saveLocalId: work.localId,
+            photoLocalId: firstWallPhotoId(work.localId, work.owner),
+            layout: nextWallLayout(wall.pieces, savedFrame(work)),
           },
-    );
+        ]
+      : wall.draft.items.filter((item) => item.saveLocalId !== work.localId);
+    wall.repository.setLayoutDraft({ ...wall.draft, items: layerByOrder(items) });
     void saveLayout();
   }
   return (
@@ -195,7 +149,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
               label="On your wall"
               value={!!hung}
               onValueChange={toggleWall}
-              disabled={wall.pending || !canHang || wallFull}
+              disabled={wall.saving || !canHang || wallFull}
             />
           </Host>
           {wallFull && (
@@ -232,27 +186,7 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
           )}
         </View>
       )}
-      {wall.error && (
-        <View style={styles.panel}>
-          <Text accessibilityRole="alert" style={{ color: Gallery.destructive }}>
-            {wall.error}
-          </Text>
-          <View style={styles.actions}>
-            <GalleryButton
-              label="Retry"
-              disabled={wall.pending}
-              onPress={() => {
-                if (wall.layoutDraft) void saveLayout();
-                else void wall.refresh();
-              }}
-            />
-            {wall.layoutDraft && isWallConflict(wall.error) && (
-              <GalleryButton label="Discard unsaved change" disabled={wall.pending} onPress={discardLayout} />
-            )}
-          </View>
-        </View>
-      )}
-      {wall.pending && <LoadingRing accessibilityLabel="Saving wall changes…" />}
+      <WallSaveStatus wall={wall} onSave={saveLayout} style={styles.panel} />
     </SafeAreaScrollView>
   );
 }
@@ -260,7 +194,6 @@ function SavedArtwork({ work, visitId, photoId }: { work: SavedWork; visitId?: s
 const styles = StyleSheet.create({
   panel: { ...GroupedPanel, gap: Spacing.two },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
-  actions: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.three },
   row: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: Gallery.separator,

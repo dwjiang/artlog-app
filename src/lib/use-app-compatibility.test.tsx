@@ -3,6 +3,7 @@ import Constants from "expo-constants";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { type AppPolicy, cachePolicy, fetchPolicy, readCachedPolicy } from "./app-compatibility";
+import { isFeatureOff, setFeaturesOff } from "./feature-switch";
 import { reportError } from "./observability";
 import { useAppCompatibility } from "./use-app-compatibility";
 
@@ -56,12 +57,14 @@ function pendingRequest() {
   );
 }
 
-async function push(minimum: string | null) {
+async function pushPolicy(policy: AppPolicy) {
   await act(() => {
-    mockWatched = supported(minimum);
+    mockWatched = policy;
     mockPushed();
   });
 }
+
+const push = (minimum: string | null) => pushPolicy(supported(minimum));
 
 async function backgroundThenReturn() {
   await act(() => {
@@ -82,6 +85,7 @@ beforeEach(() => {
   readCacheMock.mockResolvedValue(undefined);
   mockWatched = undefined;
   mockWatchError = undefined;
+  setFeaturesOff(undefined);
   fetchPolicyMock.mockReset().mockResolvedValue(supported());
   jest.mocked(cachePolicy).mockResolvedValue();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_type, callback) => {
@@ -95,13 +99,8 @@ afterEach(() => {
 });
 
 it("holds a launch with no saved answer until checked, then blocks an older build and caches the requirement", async () => {
-  let finish!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValue(promise);
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
   await act(() => finish(supported("11")));
@@ -156,22 +155,11 @@ it("keeps a first launch waiting when it leaves before an answer, then checks ag
   expect(result.current).toEqual({ loading: false, updateRequired: true });
 });
 
-it("allows supported builds", async () => {
-  fetchPolicyMock.mockResolvedValue(supported("10"));
-  const { result } = await renderHook(useAppCompatibility);
-  expect(result.current).toEqual({ loading: false, updateRequired: false });
-});
-
 it("waits for recognition support before opening even with a cached pass and no build minimum", async () => {
   readCacheMock.mockResolvedValue(supported());
   mockWatched = supported();
-  let finish!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValue(promise);
   const { result } = await renderHook(useAppCompatibility);
   expect(result.current).toEqual({ loading: true, updateRequired: false });
   await act(() => finish(retiredModel));
@@ -248,13 +236,8 @@ it("checks after reconnecting and periodically while active", async () => {
 });
 
 it("discards a stale response after backgrounding and a newer check", async () => {
-  let finishOld!: (policy: AppPolicy) => void;
-  fetchPolicyMock.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishOld = resolve;
-      }),
-  );
+  const { promise, resolve: finishOld } = Promise.withResolvers<AppPolicy>();
+  fetchPolicyMock.mockReturnValueOnce(promise);
   fetchPolicyMock.mockResolvedValue(supported("11"));
   const { result } = await renderHook(useAppCompatibility);
   await backgroundThenReturn();
@@ -304,18 +287,14 @@ it("lets a pushed answer replace a check still in flight", async () => {
 });
 
 it("keeps a pushed answer over a saved one that loads later", async () => {
-  let loadCache!: (policy: AppPolicy) => void;
-  readCacheMock.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        loadCache = resolve;
-      }),
-  );
+  const { promise, resolve: loadCache } = Promise.withResolvers<AppPolicy>();
+  readCacheMock.mockReturnValue(promise);
   fetchPolicyMock.mockImplementation(pendingRequest());
   const { result } = await renderHook(useAppCompatibility);
-  await push("11");
-  await act(() => loadCache(supported()));
+  await pushPolicy({ ...supported("11"), off: ["guideStreaming"] });
+  await act(() => loadCache({ ...supported(), off: [] }));
   expect(result.current.updateRequired).toBe(true);
+  expect(isFeatureOff("guideStreaming")).toBe(true);
 });
 
 it("reports a failed subscription and keeps the last answer", async () => {
@@ -325,4 +304,47 @@ it("reports a failed subscription and keeps the last answer", async () => {
   await act(() => mockPushed());
   expect(reportError).toHaveBeenCalledWith(mockWatchError, "app-update.watch");
   expect(result.current).toEqual({ loading: false, updateRequired: true });
+});
+
+it("knows which features are off by the time the app opens, and follows a pushed change", async () => {
+  fetchPolicyMock.mockResolvedValue({ ...supported(), off: ["guideStreaming", "someLaterFeature"] });
+  const seenOpen: boolean[][] = [];
+  const { result } = await renderHook(() => {
+    const compatibility = useAppCompatibility();
+    if (!compatibility.loading) seenOpen.push([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]);
+    return compatibility;
+  });
+  expect(seenOpen[0]).toEqual([true, false]);
+
+  await pushPolicy({ ...supported(), off: ["modelLoadAhead"] });
+  expect([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]).toEqual([false, true]);
+  await pushPolicy({ ...supported(), off: [] });
+  expect([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]).toEqual([false, false]);
+  expect(cachePolicy).toHaveBeenLastCalledWith({ ...supported(), off: [] });
+  expect(result.current).toEqual({ loading: false, updateRequired: false });
+});
+
+it.each([undefined, null, "modelLoadAhead", { guideStreaming: true }])(
+  "opens the app with every switched feature off when the server's list is %p",
+  async (off) => {
+    setFeaturesOff([]);
+    fetchPolicyMock.mockResolvedValue({ ...supported(), off });
+    const { result } = await renderHook(useAppCompatibility);
+    expect(result.current).toEqual({ loading: false, updateRequired: false });
+    expect([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]).toEqual([true, true]);
+    expect(reportError).not.toHaveBeenCalled();
+  },
+);
+
+it("uses the saved list offline, and keeps every feature off when no list was saved", async () => {
+  fetchPolicyMock.mockRejectedValue(new Error("Network request failed"));
+  readCacheMock.mockResolvedValue(supported());
+  const first = await renderHook(useAppCompatibility);
+  expect(first.result.current).toEqual({ loading: false, updateRequired: false });
+  expect([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]).toEqual([true, true]);
+  await first.unmount();
+
+  readCacheMock.mockResolvedValue({ ...supported(), off: ["guideStreaming"] });
+  await renderHook(useAppCompatibility);
+  expect([isFeatureOff("guideStreaming"), isFeatureOff("modelLoadAhead")]).toEqual([true, false]);
 });

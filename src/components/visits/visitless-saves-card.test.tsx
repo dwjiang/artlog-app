@@ -12,7 +12,7 @@ import { showToast } from "@/lib/ui/toast";
 
 import { VisitlessSavesCard } from "./visitless-saves-card";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 const mockPush = jest.fn();
@@ -61,7 +61,9 @@ it("shows the account’s saves after a guest read failed", async () => {
   await savedWorksRepo.insertSavedWork({ localId: "a", title: "A", artist: "Artist", savedAt: now }, owner);
   const guestQuery = savedWorksRepo.listSavedWorks();
   const failure = new Error("Local read failed");
-  jest.spyOn(guestQuery, "execute").mockRejectedValueOnce(failure);
+  jest.spyOn(guestQuery, "prepare").mockImplementationOnce(() => {
+    throw failure;
+  });
   jest.spyOn(savedWorksRepo, "listSavedWorks").mockReturnValueOnce(guestQuery);
   await render(<VisitlessSavesCard />);
   expect(reportError).toHaveBeenCalledWith(failure, "journal.visitless-saves.load", { level: "warning" });

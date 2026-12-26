@@ -10,16 +10,6 @@ jest.mock("@/lib/observability", () => ({
 }));
 let mockCompatibility = { loading: false, updateRequired: false };
 jest.mock("@/lib/use-app-compatibility", () => ({ useAppCompatibility: () => mockCompatibility }));
-jest.mock("@/components/collection/gallery-button", () => {
-  const { Pressable, Text } = jest.requireActual("react-native");
-  return {
-    GalleryButton: ({ label, onPress }: { label: string; onPress: () => void }) => (
-      <Pressable accessibilityRole="button" onPress={onPress}>
-        <Text>{label}</Text>
-      </Pressable>
-    ),
-  };
-});
 
 beforeEach(() => {
   jest.clearAllMocks();

@@ -33,12 +33,8 @@ jest.mock("@/lib/ui/toast", () => ({
   ...jest.requireActual("@/lib/ui/toast"),
   showErrorToast: jest.fn(),
 }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/db/client");
+jest.mock("@/lib/files/photos");
 // The page's own Stack.Toolbar renders inline; the test layout keeps the real stack from expo-router/stack.
 jest.mock("expo-router", () => ({
   ...jest.requireActual("expo-router"),
@@ -178,6 +174,30 @@ it("scrolls a caption dragged behind the keyboard back above it as the person ty
   await fireEvent(field, "change", { nativeEvent: { text: "Sunlit room", selection: { start: 11, end: 11 } } });
   expect(scrollTo).toHaveBeenCalledWith({ y: 52, animated: true });
   await act(() => DeviceEventEmitter.emit("keyboardDidHide", { endCoordinates: keyboard }));
+});
+
+it("applies a retried change without closing the screen the person went on to", async () => {
+  await insertSavedWork({
+    localId: "haystacks",
+    savedAt: 3,
+    title: "Haystacks",
+    artist: "Claude Monet",
+    photoPath: "photos/haystacks.jpg",
+  });
+  jest.mocked(showErrorToast).mockClear();
+  jest.mocked(editArtworkPhoto).mockImplementationOnce(() => {
+    throw new Error("Error code 14: unable to open database file");
+  });
+  const view = await open("haystacks");
+  await fireEvent.press(screen.getByRole("button", { name: "Delete Photo…" }));
+  const confirm = (alert.mock.calls[0][2] as AlertButton[]).find((button) => button.text === "Delete Photo");
+  await act(() => confirm?.onPress?.());
+  await act(() => router.back());
+  await act(() => router.push("/adjust-crop"));
+  const retry = jest.mocked(showErrorToast).mock.calls[0]?.[1];
+  await act(() => retry?.());
+  expect(selectArtworkPhotos("haystacks").all()).toEqual([]);
+  expect(view.getPathname()).toBe("/adjust-crop");
 });
 
 it.each(["save", "delete"] as const)(

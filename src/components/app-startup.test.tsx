@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react-native";
+import { act, screen } from "@testing-library/react-native";
+import { router } from "expo-router";
 import { cleanup, renderRouter } from "expo-router/testing-library";
 import type { PropsWithChildren } from "react";
 import { Text } from "react-native";
@@ -6,16 +7,13 @@ import { Text } from "react-native";
 import RootLayout, { unstable_settings } from "@/app/_layout";
 import { embedder } from "@/lib/embed/embedder";
 
-const mockWarmUp = jest.fn().mockResolvedValue({ loadMs: 4000, predictMs: 60, alreadyLoaded: false });
+const mockWarmUp = jest.fn().mockResolvedValue({ loadMs: 4000, predictMs: 60 });
 const mockEmbed = jest.fn();
 
 jest.mock("@/lib/audio/listening-provider", () => ({
   ListeningProvider: ({ children }: { children: import("react").ReactNode }) => children,
 }));
-jest.mock("@/lib/audio/use-listening", () => ({
-  ...jest.requireActual("@/lib/audio/use-listening"),
-  useHasListeningTrack: () => false,
-}));
+jest.mock("@/lib/audio/use-listening");
 jest.mock("@/components/audio/docked-player", () => ({
   DockedPlayerLayout: ({ children }: PropsWithChildren) => children,
 }));
@@ -47,9 +45,6 @@ jest.mock("../../modules/coreml-embed/src", () => ({
   }),
 }));
 jest.mock("@/lib/queue/use-queue", () => ({ QueueFlusher: () => null }));
-jest.mock("@/lib/museum-downloads/use-museum-downloads", () => ({
-  MuseumDownloadLifecycle: () => null,
-}));
 jest.mock("@/lib/venue/use-venue", () => ({ VenueResolver: () => null }));
 jest.mock("@/lib/widgets/visit-activity-sync", () => ({ VisitActivitySync: () => null }));
 jest.mock("@/lib/notifications/visit-reminder-sync", () => ({ VisitReminderSync: () => null }));
@@ -97,4 +92,19 @@ it.each([
   expect(embedder.warmUp).not.toHaveBeenCalled();
   expect(mockWarmUp).not.toHaveBeenCalled();
   expect(mockEmbed).not.toHaveBeenCalled();
+});
+
+it("returns to Home after dismissing a museum picker opened by both a tap and a later venue prompt", async () => {
+  const navigation = await renderRouter({ ...routes, "venue-picker": () => <Text>Museum picker</Text> });
+
+  await act(() => router.push("/venue-picker"));
+  expect(navigation.getPathname()).toBe("/venue-picker");
+  await act(() => router.push("/venue-picker"));
+  await act(() => router.back());
+  expect(navigation.getPathname()).toBe("/");
+
+  await act(() => router.push("/venue-picker"));
+  expect(navigation.getPathname()).toBe("/venue-picker");
+  await act(() => router.back());
+  expect(navigation.getPathname()).toBe("/");
 });

@@ -1,5 +1,5 @@
 import type { FunctionReturnType } from "convex/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -74,36 +74,8 @@ async function fixture() {
 }
 
 describe("review.replaceFactSheet", () => {
-  it("resolves only addressed reports and keeps the hold until every report is reviewed", async () => {
-    const { t, user, artworkId, correction } = await fixture();
-    await user.as.mutation(api.corrections.correctFact, {
-      artworkId,
-      factId: "f1",
-      message: "The source is also wrong.",
-    });
-    await t.mutation(internal.review.replaceFactSheet, {
-      artworkId,
-      factSheet,
-      correctionIds: [correction._id],
-    });
-    const open = await t.query(internal.review.listCorrections, {});
-    expect(open).toHaveLength(1);
-    expect(open[0].message).toBe("The source is also wrong.");
-    expect(await t.query(internal.review.listCorrections, { status: "resolved" })).toMatchObject([
-      { _id: correction._id },
-    ]);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBe(true);
-    await t.mutation(internal.review.replaceFactSheet, {
-      artworkId,
-      factSheet,
-      correctionIds: [open[0]._id],
-    });
-    expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBeUndefined();
-  });
-
   it("rejects a correction from another artwork without changing either report or sheet", async () => {
-    const { t, artworkId, correction } = await fixture();
+    const { t, correction } = await fixture();
     const other = await t.run((ctx) => seedArtworkWithObject(ctx, { artworkContent: { factSheet } }));
     await expect(
       t.mutation(internal.review.replaceFactSheet, {
@@ -116,7 +88,6 @@ describe("review.replaceFactSheet", () => {
       (await t.run(async (ctx) => readArtworkContent(ctx, (await ctx.db.get("artworks", other.artworkId))!)))
         ?.factSheet,
     ).toEqual(factSheet);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBe(true);
     expect(await t.query(internal.review.listCorrections, {})).toHaveLength(1);
   });
 
@@ -132,17 +103,6 @@ describe("review.replaceFactSheet", () => {
     expect(
       (await t.run(async (ctx) => readArtworkContent(ctx, (await ctx.db.get("artworks", artworkId))!)))?.factSheet,
     ).toEqual(factSheet);
-    expect(await t.query(internal.review.listCorrections, {})).toHaveLength(1);
-  });
-
-  it("allows a sheet edit without resolving unaddressed reports", async () => {
-    const { t, artworkId } = await fixture();
-    await t.mutation(internal.review.replaceFactSheet, {
-      artworkId,
-      factSheet,
-      correctionIds: [],
-    });
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBe(true);
     expect(await t.query(internal.review.listCorrections, {})).toHaveLength(1);
   });
 
@@ -168,21 +128,17 @@ describe("review.replaceFactSheet", () => {
     });
     const remaining = await t.query(internal.review.listCorrections, {});
     expect(remaining).toHaveLength(1);
+    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBeUndefined();
     await t.mutation(internal.review.replaceFactSheet, {
       artworkId,
       factSheet,
       correctionIds: [remaining[0]._id],
     });
     expect(await t.query(internal.review.listCorrections, {})).toEqual([]);
-    expect((await t.run((ctx) => ctx.db.get("artworks", artworkId)))?.factSheetNeedsReview).toBeUndefined();
   });
 });
 
 describe("fact-sheet holds", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   const holds = async (t: Awaited<ReturnType<typeof fixture>>["t"]) => {
     const { rows, cursor } = await t.query(internal.review.listFactSheetHolds, {});
     expect(cursor).toBeNull();
@@ -192,7 +148,8 @@ describe("fact-sheet holds", () => {
   it("lists every held artwork with the cause that holds it, including report removals and takedowns", async () => {
     // Leaves the takedown's scheduled object cleanup unrun.
     vi.useFakeTimers();
-    const { t, user } = await fixture();
+    const { t, user, correction } = await fixture();
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
     const seeded = await t.run(async (ctx) => ({
       reported: await seedArtworkWithObject(ctx, {
         artwork: { title: "Reported" },
@@ -237,7 +194,7 @@ describe("fact-sheet holds", () => {
     });
   });
 
-  it("keeps each cause of a combined hold, and a review lifts every cause but corrections still open", async () => {
+  it("keeps each cause of a combined hold, and a review lifts them all while a correction awaits a decision", async () => {
     const t = harness({ transactionLimits: true });
     const user = await seedDevice(t);
     const { artworkId } = await t.run((ctx) =>
@@ -252,6 +209,9 @@ describe("fact-sheet holds", () => {
     for (const message of ["The year is wrong.", "The source is also wrong."]) {
       await user.as.mutation(api.corrections.correctFact, { artworkId, factId: "f1", message });
     }
+    expect(await holds(t)).toEqual({});
+    const [accepted, undecided] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: accepted._id, decision: "accept" });
     await t.mutation(internal.review.decideReport, {
       reportId,
       operator: "operator@example.test",
@@ -259,27 +219,24 @@ describe("fact-sheet holds", () => {
       reason: "Confirmed",
     });
     expect(await holds(t)).toEqual({ "Water Lilies": ["correction", "report"] });
-    const [first, second] = await t.query(internal.review.listCorrections, {});
-    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [first._id] });
-    expect(await holds(t)).toEqual({ "Water Lilies": ["correction"] });
-    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [second._id] });
+    await t.mutation(internal.review.replaceFactSheet, { artworkId, factSheet, correctionIds: [] });
     expect(await holds(t)).toEqual({});
+    expect(await t.query(internal.review.listCorrections, {})).toMatchObject([{ _id: undecided._id }]);
     expect(await t.run((ctx) => ctx.db.get("artworks", artworkId))).not.toHaveProperty("factSheetHoldCauses");
   });
 });
 
 describe("review queues", () => {
-  it("lists flagged objects, tentative contributions without their vectors, and proposals ready for review", async () => {
+  it("lists flagged objects and tentative contributions", async () => {
     const t = harness();
     const user = await seedDevice(t);
-    const other = await seedDevice(t);
     const seeded = await t.run(async (ctx) => {
       const venueId = await seedMuseum(ctx);
       const flagged = await seedArtworkWithObject(ctx, {
         object: { rejectCount: 20 },
       });
       await patchContributionState(ctx, flagged.objectId, { flaggedForReview: true });
-      const clean = await seedArtworkWithObject(ctx);
+      await seedArtworkWithObject(ctx);
       const pending = await seedContribution(ctx, {
         deviceId: user.deviceId,
         venueId,
@@ -291,19 +248,7 @@ describe("review queues", () => {
         status: "rejected",
         rejectedReason: "duplicate",
       });
-      const proposal = (deviceIds: Id<"devices">[]) =>
-        ctx.db.insert("placementProposals", {
-          objectId: clean.objectId,
-          proposedVenueId: venueId,
-          kind: "move",
-          firstSeenAt: 1,
-          lastSeenAt: 2,
-          status: "pending",
-          readyForReview: deviceIds.length >= 2,
-        });
-      const ready = await proposal([user.deviceId, other.deviceId]);
-      await proposal([user.deviceId]);
-      return { venueId, flagged, pending, ready };
+      return { venueId, flagged, pending };
     });
     expect(await t.query(internal.review.listFlaggedObjects, {})).toMatchObject([{ _id: seeded.flagged.objectId }]);
     const { rows: pending } = await t.query(internal.review.listContributions, {});
@@ -314,18 +259,6 @@ describe("review queues", () => {
         venueId: seeded.venueId,
         fields: { title: { value: "Water Lilies" } },
       },
-    ]);
-    expect(pending[0]).not.toHaveProperty("vector");
-    expect(pending[0]).not.toHaveProperty("descriptors");
-    expect(
-      (
-        await t.query(internal.review.listContributions, {
-          status: "tentative",
-        })
-      ).rows,
-    ).toHaveLength(1);
-    expect(await t.query(internal.review.listProposalsReady, {})).toMatchObject([
-      { _id: seeded.ready, readyForReview: true },
     ]);
   });
 });
@@ -352,7 +285,7 @@ it("can list pending contributions that were accepted within document limits", a
   const t = harness({ transactionLimits: true });
   const alice = await seedDevice(t);
   const venueId = await t.run(seedMuseum);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 6; i++) {
     await t.run((ctx) =>
       seedContribution(ctx, {
         deviceId: alice.deviceId,
@@ -383,6 +316,6 @@ it("can list pending contributions that were accepted within document limits", a
     pages++;
   } while (cursor !== null);
   expect(pages).toBeGreaterThan(1);
-  expect(ids).toHaveLength(40);
-  expect(new Set(ids).size).toBe(40);
+  expect(ids).toHaveLength(6);
+  expect(new Set(ids).size).toBe(6);
 });

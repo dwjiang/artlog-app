@@ -1,13 +1,13 @@
-import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
-import { AppState } from "react-native";
+import { getNetworkStateAsync } from "expo-network";
 
 import { findCapturePhoto } from "@/db/repos/artwork-album";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork } from "@/db/repos/saved-works";
 import { listSettings, removeSetting, setSetting } from "@/db/repos/settings";
 import { captureOwner } from "@/lib/account/owner-store";
-import { isTransientError } from "@/lib/network-error";
-import { hasInternetSignal, isOffline } from "@/lib/network-state";
+import { onForegroundOrReconnect } from "@/lib/foreground";
+import { errorMessage, isTransientError } from "@/lib/network-error";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
 
 import {
@@ -28,8 +28,10 @@ type PendingShare = {
 };
 const key = (owner: string, scanId: string) => `pendingShare:${owner}:${scanId}`;
 const inFlight = new Map<string, Promise<ContributionAttempt>>();
+// The crop's storage or the shared index was only briefly unavailable, so the same share can go through later.
+const SERVER_BUSY = /^(?:Crop upload failed with HTTP (?:429|5\d\d)|contribution_busy)$/;
 
-/** Shares a saved work; a transport failure leaves the share queued for the next flush, other failures wait for the person. */
+/** Shares a saved work; a transport failure or a busy server leaves the share queued for the next flush, other failures wait for the person. */
 export function shareSavedLabel(input: ContributeInput, savedLocalId: string): Promise<ContributionAttempt> {
   const id = key(input.capture.owner, input.scanId);
   const running = inFlight.get(id);
@@ -48,7 +50,7 @@ export function shareSavedLabel(input: ContributeInput, savedLocalId: string): P
       return { result };
     } catch (error) {
       reportError(error, "label.share");
-      if (!isTransientError(error)) await removeSetting(id);
+      if (!isTransientError(error) && !SERVER_BUSY.test(errorMessage(error))) await removeSetting(id);
       return { error: contributionErrorMessage(error) };
     }
   })().finally(() => inFlight.delete(id));
@@ -121,19 +123,7 @@ async function isSaved(share: PendingShare, captureLocalId: string, owner: strin
   return false;
 }
 
-/** Flushes now, on reconnect and on foreground. */
 export function startPendingShareFlusher(): () => void {
   void flushPendingShares();
-  const network = addNetworkStateListener((state) => {
-    if (hasInternetSignal(state)) {
-      void flushPendingShares();
-    }
-  });
-  const appState = AppState.addEventListener("change", (state) => {
-    if (state === "active") void flushPendingShares();
-  });
-  return () => {
-    network.remove();
-    appState.remove();
-  };
+  return onForegroundOrReconnect(() => void flushPendingShares());
 }

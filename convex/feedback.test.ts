@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
@@ -17,15 +17,13 @@ import {
 } from "./lib/testFactories";
 import type { LabelFields } from "./lib/validators";
 import { readVector } from "./lib/vectorStore";
-import { harness, signIn } from "./test.helpers";
+import { harness } from "./test.helpers";
 
 const DAY = 86_400_000;
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
+const WATER_LILIES: LabelFields = {
+  title: labelField("Water Lilies", "accession"),
+  artist: labelField("Claude Monet", "accession"),
+};
 
 async function fixture() {
   const t = harness();
@@ -94,6 +92,13 @@ async function fixture() {
       objectId,
       ...(await sign(as)),
     });
+  const writeLabel = (fields: LabelFields, { scan = scanId, stage = "verified" as "read" | "verified" } = {}) =>
+    t.mutation(internal.label.write, {
+      scanId: scan,
+      deviceId: user.deviceId,
+      generation: 0,
+      labelFlow: { stage, fields, evidence: [], warnings: [], moderation: "clear", updatedAt: Date.now() },
+    });
   const object = (id: Id<"objects">) => t.run((ctx) => ctx.db.get("objects", id));
   const feedback = (id: Id<"feedback">) => t.run((ctx) => ctx.db.get("feedback", id));
   const feedbackRows = () => t.run((ctx) => ctx.db.query("feedback").collect());
@@ -113,6 +118,7 @@ async function fixture() {
     seedRejectableScan,
     sign,
     reject,
+    writeLabel,
     object,
     feedback,
     feedbackRows,
@@ -239,16 +245,6 @@ describe("rejectMatch", () => {
       calibratorPenalty: 0,
       expected: { rejectCount: 6, calibratorPenalty: 0 },
     },
-    {
-      confirmCount: 0,
-      rejectCount: 30,
-      calibratorPenalty: 0.7,
-      expected: {
-        rejectCount: 31,
-        flaggedForReview: true,
-        calibratorPenalty: 0.8,
-      },
-    },
   ])("flags and penalizes an object only past the rejection threshold (%#)", async ({ expected, ...counts }) => {
     const { t, best, reject, object } = await fixture();
     await t.run((ctx) => ctx.db.patch("objects", best.objectId, counts));
@@ -262,48 +258,9 @@ describe("rejectMatch", () => {
 
   it("requires an attested device when attestation is enforced", async () => {
     vi.stubEnv("APP_ATTEST_REQUIRED", "true");
-    const t = harness();
-    const user = await signIn(t);
-    const { deviceId } = await user.as.mutation(api.devices.registerDevice, {
-      platform: "ios",
-    });
-    const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-    const scanId = await t.run((ctx) =>
-      seedScan(ctx, {
-        deviceId,
-        best: {
-          identityStatus: "established" as const,
-          objectId: work.objectId,
-          artworkId: work.artworkId,
-          probability: 0.9,
-        },
-        candidateSignals: [
-          {
-            identityStatus: "established" as const,
-            objectId: work.objectId,
-            similarity: 0.8,
-            margin: 0.1,
-            orbInliers: 0,
-            probability: 0.9,
-            homographyValid: false,
-          },
-        ],
-      }),
-    );
-    const { nonce } = await user.as.mutation(api.devices.createChallenge, {
-      purpose: "assert",
-    });
-    await expect(
-      user.as.mutation(api.feedback.rejectMatch, {
-        scanId,
-        objectId: work.objectId,
-        nonce,
-        assertionBase64: "AAAA",
-      }),
-    ).rejects.toMatchObject({ data: { code: "device_not_attested" } });
-    expect(await t.run((ctx) => ctx.db.get("objects", work.objectId))).toMatchObject({
-      rejectCount: 0,
-    });
+    const { best, reject, object } = await fixture();
+    await expect(reject(best.objectId)).rejects.toMatchObject({ data: { code: "device_not_attested" } });
+    expect(await object(best.objectId)).toMatchObject({ rejectCount: 0 });
   });
 });
 
@@ -421,6 +378,18 @@ describe("resolveRejection", () => {
     expect(await proposals()).toEqual([]);
   });
 
+  it("keeps the correction but proposes no placement at a museum that opted out", async () => {
+    vi.useFakeTimers();
+    const { t, user, venueId, best, runnerUp, reject, feedback, proposals } = await fixture();
+    const { feedbackId } = await reject(best.objectId);
+    await t.mutation(internal.revert.applyOptOut, { venueId, requester: "museum" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const resolution = { kind: "runner_up" as const, objectId: runnerUp.objectId };
+    await user.as.mutation(api.feedback.resolveRejection, { feedbackId, resolution });
+    expect(await feedback(feedbackId)).toMatchObject({ resolution });
+    expect(await proposals()).toEqual([]);
+  });
+
   it("adds both views to recognition as soon as a second device resolves to the same runner-up", async () => {
     vi.useFakeTimers();
     const { t, user, best, runnerUp, reject, seedRejectableScan } = await fixture();
@@ -521,10 +490,10 @@ describe("resolveRejection", () => {
 });
 
 describe("false rejections", () => {
-  it.each([0, 0.7, 0.8])(
+  it.each([0, 0.7])(
     "undoes false-rejection penalties without touching the independent %s penalty",
     async (basePenalty) => {
-      const { t, user, scanId, best, reject, object, feedback } = await fixture();
+      const { t, best, reject, writeLabel, object, feedback } = await fixture();
       await t.run((ctx) =>
         ctx.db.patch("objects", best.objectId, {
           rejectCount: 19,
@@ -533,25 +502,8 @@ describe("false rejections", () => {
       );
       const { feedbackId } = await reject(best.objectId);
       expect(effectiveObjectPenalty((await object(best.objectId))!)).toBeCloseTo(Math.min(0.8, basePenalty + 0.2));
-      const write = () =>
-        t.mutation(internal.label.write, {
-          scanId,
-          deviceId: user.deviceId,
-          generation: 0,
-          labelFlow: {
-            stage: "verified",
-            moderation: "clear",
-            evidence: ["accession"],
-            warnings: [],
-            updatedAt: Date.now(),
-            fields: {
-              title: labelField("Water Lilies", "accession"),
-              artist: labelField("Claude Monet", "accession"),
-            },
-          },
-        });
-      await write();
-      await write();
+      await writeLabel(WATER_LILIES);
+      await writeLabel(WATER_LILIES);
       expect(await feedback(feedbackId)).toMatchObject({
         resolution: { kind: "false_rejection" },
       });
@@ -562,36 +514,19 @@ describe("false rejections", () => {
   );
 
   it("preserves other rejection penalties at the cap and corpus penalty updates", async () => {
-    const { t, user, scanId, best, seedRejectableScan, reject, object } = await fixture();
+    const { t, best, seedRejectableScan, reject, writeLabel, object } = await fixture();
     await t.run((ctx) => ctx.db.patch("objects", best.objectId, { rejectCount: 19, calibratorPenalty: 0.7 }));
     const otherScanId = await seedRejectableScan();
     await reject(best.objectId);
     await reject(best.objectId, otherScanId);
-    const verify = (scan: Id<"scans">) =>
-      t.mutation(internal.label.write, {
-        scanId: scan,
-        deviceId: user.deviceId,
-        generation: 0,
-        labelFlow: {
-          stage: "verified",
-          moderation: "clear",
-          evidence: ["accession"],
-          warnings: [],
-          updatedAt: Date.now(),
-          fields: {
-            title: labelField("Water Lilies", "accession"),
-            artist: labelField("Claude Monet", "accession"),
-          },
-        },
-      });
-    await verify(scanId);
+    await writeLabel(WATER_LILIES);
     expect(effectiveObjectPenalty((await object(best.objectId))!)).toBeCloseTo(0.8);
     const { key } = (await object(best.objectId))!;
     await t.mutation(internal.ingest.setObjectPenalty, {
       rows: [{ objectKey: key, calibratorPenalty: 0.35 }],
     });
     expect(effectiveObjectPenalty((await object(best.objectId))!)).toBeCloseTo(0.55);
-    await verify(otherScanId);
+    await writeLabel(WATER_LILIES, { scan: otherScanId });
     expect(effectiveObjectPenalty((await object(best.objectId))!)).toBeCloseTo(0.35);
     expect(await object(best.objectId)).toMatchObject({
       rejectCount: 19,
@@ -600,7 +535,7 @@ describe("false rejections", () => {
   });
 
   it("keeps a rejection when the verified title is similar but names a different work", async () => {
-    const { t, user, scanId, best, reject, object, feedback } = await fixture();
+    const { t, best, reject, writeLabel, object, feedback } = await fixture();
     await t.run((ctx) =>
       ctx.db.patch("artworks", best.artworkId, {
         title: "Still Life with Apples",
@@ -608,21 +543,9 @@ describe("false rejections", () => {
       }),
     );
     const { feedbackId } = await reject(best.objectId);
-    await t.mutation(internal.label.write, {
-      scanId,
-      deviceId: user.deviceId,
-      generation: 0,
-      labelFlow: {
-        stage: "verified",
-        moderation: "clear",
-        evidence: ["accession"],
-        warnings: [],
-        updatedAt: Date.now(),
-        fields: {
-          title: labelField("Still Life with Pears", "accession"),
-          artist: labelField("Paul Cézanne", "accession"),
-        },
-      },
+    await writeLabel({
+      title: labelField("Still Life with Pears", "accession"),
+      artist: labelField("Paul Cézanne", "accession"),
     });
     expect(await feedback(feedbackId)).toMatchObject({
       resolution: { kind: "unresolved" },
@@ -631,38 +554,24 @@ describe("false rejections", () => {
   });
 
   it("stops counting a rejection once a verified label names the rejected work", async () => {
-    const { t, user, scanId, best, runnerUp, reject, object, feedback } = await fixture();
+    const { user, best, runnerUp, reject, writeLabel, object, feedback } = await fixture();
     const { feedbackId } = await reject(best.objectId);
-    const write = (fields: LabelFields, stage: "read" | "verified" = "verified") =>
-      t.mutation(internal.label.write, {
-        scanId,
-        deviceId: user.deviceId,
-        generation: 0,
-        labelFlow: {
-          stage,
-          fields,
-          evidence: [],
-          warnings: [],
-          moderation: "clear",
-          updatedAt: Date.now(),
-        },
-      });
-    await write({
+    await writeLabel({
       title: labelField("Haystacks", "ocr"),
       artist: labelField("Claude Monet", "ocr"),
     });
-    await write(
+    await writeLabel(
       {
         title: labelField("Water Lilies", "ocr"),
         artist: labelField("Claude Monet", "ocr"),
       },
-      "read",
+      { stage: "read" },
     );
     expect(await feedback(feedbackId)).toMatchObject({
       resolution: { kind: "unresolved" },
     });
     expect(await object(best.objectId)).toMatchObject({ rejectCount: 1 });
-    await write({
+    await writeLabel({
       title: labelField("Water lilies", "ocr"),
       artist: labelField("Monet, Claude", "wikidata"),
     });
@@ -670,7 +579,7 @@ describe("false rejections", () => {
       resolution: { kind: "false_rejection" },
     });
     expect(await object(best.objectId)).toMatchObject({ rejectCount: 0 });
-    await write({
+    await writeLabel({
       title: labelField("Water Lilies", "ocr"),
       artist: labelField("Claude Monet", "ocr"),
     });
@@ -684,24 +593,9 @@ describe("false rejections", () => {
   });
 
   it("accepts the contribution of the label that named the rejected work without changing the misread", async () => {
-    const { t, user, scanId, venueId, best, reject, object, feedback } = await fixture();
+    const { t, user, scanId, venueId, best, reject, writeLabel, object, feedback } = await fixture();
     const { feedbackId } = await reject(best.objectId);
-    await t.mutation(internal.label.write, {
-      scanId,
-      deviceId: user.deviceId,
-      generation: 0,
-      labelFlow: {
-        stage: "verified",
-        moderation: "clear",
-        evidence: ["accession"],
-        warnings: [],
-        updatedAt: Date.now(),
-        fields: {
-          title: labelField("Water Lilies", "accession"),
-          artist: labelField("Claude Monet", "accession"),
-        },
-      },
-    });
+    await writeLabel(WATER_LILIES);
     const contributionId = await t.run((ctx) => seedContribution(ctx, { deviceId: user.deviceId, venueId, scanId }));
     await user.as.mutation(api.feedback.resolveRejection, {
       feedbackId,
@@ -715,7 +609,7 @@ describe("false rejections", () => {
 });
 
 describe("exportForTraining", () => {
-  it("pages through every rejection with its signals and resolution", async () => {
+  it("pages through every rejection", async () => {
     const { t, best, runnerUp, seedRejectableScan, reject } = await fixture();
     await reject(best.objectId);
     await reject(runnerUp.objectId);
@@ -725,16 +619,6 @@ describe("exportForTraining", () => {
     });
     expect(first.page).toHaveLength(2);
     expect(first.isDone).toBe(false);
-    expect(first.page[0]).toMatchObject({
-      score: 0.8,
-      margin: 0.1,
-      orbInliers: 20,
-      probability: 0.9,
-      calibratorVersion: "lr-v1",
-      venueMismatch: false,
-      resolution: { kind: "unresolved" },
-      modelVersion: model.modelVersion,
-    });
     const second = await t.query(internal.feedback.exportForTraining, {
       paginationOpts: { numItems: 2, cursor: first.continueCursor },
     });

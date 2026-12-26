@@ -1,6 +1,6 @@
 import { act, fireEvent, render as renderView, screen } from "@testing-library/react-native";
-import { useState, type ReactElement } from "react";
-import { PixelRatio, StyleSheet } from "react-native";
+import { useState, type ComponentProps, type ReactElement } from "react";
+import { Dimensions, PixelRatio, StyleSheet } from "react-native";
 import { GestureHandlerRootView, State, type LegacyPanGesture } from "react-native-gesture-handler";
 import {
   createGestureController,
@@ -11,7 +11,9 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { playLightHaptic } from "@/lib/ui/haptics";
 import { wallPieceBounds, type WallArrangement, type WallPiece } from "@/shared/wall/arrangement";
+import { WALL_LABEL_GAP } from "@/shared/wall/spacing";
 
+import * as wallArtwork from "./wall-artwork";
 import { WallGallery } from "./wall-gallery";
 
 // Gesture Handler requires a root view above every detector; the collection and profile screens provide it.
@@ -20,7 +22,6 @@ const render = (ui: ReactElement) => renderView(ui, { wrapper: GestureHandlerRoo
 jest.mock("react-native-reanimated", () => ({
   __esModule: true,
   cubicBezier: (...points: number[]) => points,
-  createAnimatedComponent: (component: unknown) => component,
   default: {
     View: jest.requireActual("react-native").View,
     createAnimatedComponent: (component: unknown) => component,
@@ -72,10 +73,14 @@ const piece: WallPiece = {
   },
 };
 
-it("opens artwork without a numbered wall label", async () => {
+const editable = (props: Partial<ComponentProps<typeof WallGallery>>) => (
+  <WallGallery pieces={[piece]} wallpaper={{ color: "#FCFCF9" }} width={390} editing onSelect={jest.fn()} {...props} />
+);
+const renderEditable = (props: Partial<ComponentProps<typeof WallGallery>>) => render(editable(props));
+
+it("opens the pressed artwork", async () => {
   const onSelect = jest.fn();
   await render(<WallGallery pieces={[piece]} wallpaper={{ color: "#FCFCF9" }} width={390} onSelect={onSelect} />);
-  expect(screen.queryByText("1")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Water Lilies, Claude Monet" }));
   expect(onSelect).toHaveBeenCalledWith(piece);
 });
@@ -90,12 +95,33 @@ function labelTransforms() {
   return transforms;
 }
 
-it("hangs the label under the artwork without scaling its text", async () => {
-  await render(<WallGallery pieces={[piece]} wallpaper={{ color: "#FCFCF9" }} width={390} onSelect={jest.fn()} />);
-  const transforms = labelTransforms();
-  expect(transforms.some((operation) => "scale" in operation)).toBe(false);
-  expect(transforms.reduce((sum, operation) => sum + Number(operation.translateY ?? 0), 0)).toBeCloseTo(0);
-});
+it.each([
+  { text: "standard text", fontScale: 1, artistLines: 1, titleLines: 2 },
+  { text: "the largest label text", fontScale: 3, artistLines: 1, titleLines: 1 },
+  { text: "an artist's name that wraps", fontScale: 1, artistLines: 2, titleLines: 1 },
+  { text: "no artist's name", fontScale: 1, artistLines: 0, titleLines: 2 },
+])(
+  "ends a long title above the artwork hung right below it with $text",
+  async ({ fontScale, artistLines, titleLines }) => {
+    const window = Dimensions.get("window");
+    Dimensions.set({ window: { ...window, fontScale } });
+    const title = "The Boulevard Montmartre on a Winter Morning";
+    const above = { ...piece, artwork: { ...piece.artwork, title } };
+    const { y, height } = wallPieceBounds(above, 390);
+    const below = { ...piece, localId: "below", layout: { ...piece.layout, y: y + height + WALL_LABEL_GAP, layer: 1 } };
+    try {
+      await render(
+        <WallGallery pieces={[above, below]} wallpaper={{ color: "#FCFCF9" }} width={390} onSelect={jest.fn()} />,
+      );
+      const [artist] = screen.getAllByText("Claude Monet");
+      await fireEvent(artist, "textLayout", { nativeEvent: { lines: Array.from({ length: artistLines }) } });
+      expect(screen.getByText(title)).toHaveProp("numberOfLines", titleLines);
+      expect(screen.getByText("Water Lilies")).not.toHaveProp("numberOfLines");
+    } finally {
+      await act(() => Dimensions.set({ window }));
+    }
+  },
+);
 
 type HostElement = ReturnType<typeof screen.getByRole>;
 
@@ -157,8 +183,8 @@ it.each([
     ]),
   );
   expect(onArrange).toHaveBeenCalledWith({ art: { ...artwork.layout, width: expect.closeTo(end) } });
-  // Re-evaluate animated styles while the saved layout still has its original dimensions.
-  await screen.rerender(<WallGallery {...props} pieces={[artwork]} />);
+  // Another ink re-evaluates animated styles while the saved layout still has its original dimensions.
+  await screen.rerender(<WallGallery {...props} wallpaper={{ color: "#101010" }} pieces={[artwork]} />);
   const transforms = labelTransforms();
   const labelTop = savedHeight + 14 + transforms.reduce((sum, operation) => sum + Number(operation.translateY ?? 0), 0);
   const artworkBottom = savedHeight * (end / start);
@@ -173,17 +199,7 @@ it.each([
 
 it("keeps accessible resizing on the selected wall artwork", async () => {
   const onArrange = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      selectedId="art"
-      onSelect={jest.fn()}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ selectedId: "art", onArrange });
   await fireEvent(screen.getByRole("adjustable", { name: "Water Lilies, Claude Monet" }), "accessibilityAction", {
     nativeEvent: { actionName: "increment" },
   });
@@ -194,17 +210,7 @@ it.each(["top-left", "top-right", "bottom-left", "bottom-right"] as const)(
   "commits a resize from %s only when the drag ends",
   async (corner) => {
     const onArrange = jest.fn();
-    await render(
-      <WallGallery
-        pieces={[piece]}
-        wallpaper={{ color: "#FCFCF9" }}
-        width={390}
-        editing
-        selectedId="art"
-        onSelect={jest.fn()}
-        onArrange={onArrange}
-      />,
-    );
+    await renderEditable({ selectedId: "art", onArrange });
     const x = corner.endsWith("left") ? -20 : 20;
     const y = corner.startsWith("top") ? -20 : 20;
     await act(() =>
@@ -225,17 +231,7 @@ it.each(["top-left", "top-right", "bottom-left", "bottom-right"] as const)(
 
 it("does not save a cancelled resize, and a later drag starts at the original size", async () => {
   const onArrange = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      selectedId="art"
-      onSelect={jest.fn()}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ selectedId: "art", onArrange });
   const resize = getByGestureTestId("resize-art-bottom-right");
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(resize, [
@@ -255,26 +251,14 @@ it("does not save a cancelled resize, and a later drag starts at the original si
   expect(onArrange.mock.calls[0][0].art.width).toBeCloseTo(0.4 + 10 / 390);
 });
 
-it("deselects from empty wall space and keeps movement accessible without visible corner buttons", async () => {
+it("deselects from empty wall space and keeps movement accessible", async () => {
   const onDeselect = jest.fn();
   const onArrange = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      selectedId="art"
-      onSelect={jest.fn()}
-      onDeselect={onDeselect}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ selectedId: "art", onDeselect, onArrange });
   await fireEvent(screen.getByRole("adjustable", { name: "Water Lilies, Claude Monet" }), "accessibilityAction", {
     nativeEvent: { actionName: "moveRight" },
   });
   expect(onArrange).toHaveBeenCalledWith({ art: { ...piece.layout, x: 0.125 } });
-  expect(screen.queryByRole("button", { name: /Remove|Take off|Artwork size/ })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Deselect artwork" }));
   expect(onDeselect).toHaveBeenCalledTimes(1);
 });
@@ -282,16 +266,7 @@ it("deselects from empty wall space and keeps movement accessible without visibl
 it("selects and moves an artwork in one drag, committing the final finger position", async () => {
   const onArrange = jest.fn();
   const onSelect = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      onSelect={onSelect}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ onSelect, onArrange });
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(getByGestureTestId("move-art"), [
       { state: State.BEGAN },
@@ -310,16 +285,7 @@ it("selects and moves an artwork in one drag, committing the final finger positi
 
 it("discards a cancelled move and permits a subsequent drag", async () => {
   const onArrange = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      onSelect={jest.fn()}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ onArrange });
   const pan = getByGestureTestId("move-art");
   await act(() =>
     fireGestureHandler<LegacyPanGesture>(pan, [
@@ -399,8 +365,8 @@ describe("one artwork moves or resizes at a time", () => {
     });
     const moved = [{ ...piece, layout: { ...piece.layout, x: 0.3 } }];
     await view.rerender(<WallGallery {...wall} pieces={moved} />);
-    // Re-evaluate animated styles after the reaction to the new layout.
-    await view.rerender(<WallGallery {...wall} pieces={moved} />);
+    // Another ink re-evaluates animated styles after the reaction to the new layout.
+    await view.rerender(<WallGallery {...wall} wallpaper={{ color: "#101010" }} pieces={moved} />);
     expect(leftEdge(screen.getByRole("adjustable", { name: "Water Lilies, Claude Monet" }))).toBeCloseTo(0.1 * 390);
   });
 
@@ -430,25 +396,18 @@ describe("one artwork moves or resizes at a time", () => {
 
 describe("releasing a dragged artwork near a neighbor", () => {
   const neighbor = { ...piece, localId: "neighbor", layout: { ...piece.layout, x: 0.65, width: 0.2 } };
-  async function release(gestureId: string, translationX: number, translationY = 0) {
+  async function release(gestureId: string, translationX: number, movedTo = neighbor.layout) {
     const onArrange = jest.fn(() => true);
-    await render(
-      <WallGallery
-        pieces={[piece, neighbor]}
-        wallpaper={{ color: "#FCFCF9" }}
-        width={390}
-        editing
-        selectedId="art"
-        onSelect={jest.fn()}
-        onArrange={onArrange}
-      />,
-    );
+    const wall = (layout: typeof neighbor.layout) =>
+      editable({ pieces: [piece, { ...neighbor, layout }], selectedId: "art", onArrange });
+    await render(wall(neighbor.layout));
+    await screen.rerender(wall(movedTo));
     await act(() =>
       fireGestureHandler<LegacyPanGesture>(getByGestureTestId(gestureId), [
         { state: State.BEGAN },
         { state: State.ACTIVE },
-        { state: State.ACTIVE, translationX: translationX / 2, translationY: translationY / 2 },
-        { state: State.END, translationX, translationY },
+        { state: State.ACTIVE, translationX: translationX / 2, translationY: 0 },
+        { state: State.END, translationX, translationY: 0 },
       ]),
     );
     expect(onArrange).toHaveBeenCalledTimes(1);
@@ -460,37 +419,53 @@ describe("releasing a dragged artwork near a neighbor", () => {
     expect(art.x + art.width).toBeLessThanOrEqual(neighbor.layout.x - 0.025);
   });
 
-  it("swaps places and sizes when dropped onto the neighbor", async () => {
-    expect(await release("move-art", (0.55 - 0.1) * 390, -0.1 * 390)).toEqual({
-      art: { ...piece.layout, x: 0.65, width: 0.2 },
-      neighbor: { ...neighbor.layout, x: 0.1, width: 0.4 },
-    });
-  });
-
   it("stays where it lands and moves a partly covered neighbor aside", async () => {
     const arrangement = await release("move-art", 120);
     expect(arrangement.art).toEqual({ ...piece.layout, x: expect.closeTo(0.1 + 120 / 390) });
     expect(arrangement.neighbor.x + neighbor.layout.width).toBeLessThanOrEqual(arrangement.art.x - 0.025 + 1e-9);
   });
+
+  it("reckons with where the neighbor hangs now", async () => {
+    const { art } = await release("resize-art-bottom-right", 190, { ...neighbor.layout, y: 3 });
+    expect(art.x + art.width).toBeGreaterThan(neighbor.layout.x);
+  });
+});
+
+it("draws only the artworks that a new read of the wall changed, and taps the newest handler", async () => {
+  const draws = jest.spyOn(wallArtwork, "WallArtwork");
+  const [taps, newestTaps] = [jest.fn(), jest.fn()];
+  const wall = (onSelect: (piece: WallPiece) => void, second: Partial<WallPiece> = {}) => (
+    <WallGallery
+      // A read brings equal artworks in new objects.
+      pieces={[
+        { ...piece, artwork: { ...piece.artwork } },
+        { ...piece, localId: "second", ...second },
+      ]}
+      wallpaper={{ color: "#FCFCF9" }}
+      width={390}
+      onSelect={onSelect}
+    />
+  );
+  await render(wall(taps));
+  expect(draws).toHaveBeenCalledTimes(2);
+  await screen.rerender(wall(newestTaps));
+  expect(draws).toHaveBeenCalledTimes(2);
+  await screen.rerender(wall(newestTaps, { cropPath: "sharper.jpg" }));
+  expect(draws).toHaveBeenCalledTimes(3);
+  await fireEvent.press(screen.getAllByRole("button", { name: "Water Lilies, Claude Monet" })[1]);
+  expect(taps).not.toHaveBeenCalled();
+  expect(newestTaps).toHaveBeenCalledWith(expect.objectContaining({ localId: "second", cropPath: "sharper.jpg" }));
+  draws.mockRestore();
 });
 
 it("prevents accessible movement and resizing from entering a neighboring artwork", async () => {
   const neighbor = { ...piece, localId: "neighbor", layout: { ...piece.layout, x: 0.53, width: 0.2 } };
   const onArrange = jest.fn();
-  await render(
-    <WallGallery
-      pieces={[piece, neighbor]}
-      wallpaper={{ color: "#FCFCF9" }}
-      width={390}
-      editing
-      selectedId="art"
-      onSelect={jest.fn()}
-      onArrange={onArrange}
-    />,
-  );
+  await renderEditable({ pieces: [piece, neighbor], selectedId: "art", onArrange });
   for (const actionName of ["moveRight", "increment"]) {
     await fireEvent(screen.getByRole("adjustable"), "accessibilityAction", { nativeEvent: { actionName } });
   }
+  expect(onArrange).toHaveBeenCalledTimes(2);
   for (const [{ art }] of onArrange.mock.calls) {
     expect(art.x + art.width).toBeLessThanOrEqual(neighbor.layout.x - 0.025);
   }

@@ -1,31 +1,18 @@
-import { Switch, Text } from "@expo/ui";
-import { font } from "@expo/ui/swift-ui/modifiers";
+import { Switch } from "@expo/ui";
 import { useMutation } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 
-import { ActionRow, GroupedSection, ValueRow } from "@/components/grouped-list";
-import { Gallery } from "@/constants/theme";
+import { ActionRow, GroupedFooter, GroupedSection, ValueRow } from "@/components/grouped-list";
 import { getAppAttest } from "@/lib/app-attest";
 import { signPayload } from "@/lib/attested-write";
 import { embedder } from "@/lib/embed/embedder";
 import { runCalibrationExport } from "@/lib/embed/run-calibration-export";
+import { errorMessage } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { runOrbParityCheck } from "@/lib/orb/run-parity-check";
 import { useDevTimings } from "@/lib/settings/use-dev-timings";
 
 import { api } from "../../../convex/_generated/api";
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function Status({ children }: { children: string }) {
-  return (
-    <Text textStyle={{ color: Gallery.muted }} modifiers={[font({ textStyle: "footnote" })]}>
-      {children}
-    </Text>
-  );
-}
 
 type Diagnostic = { status: "idle" } | { status: "running"; progress?: string } | { status: "done"; text: string };
 
@@ -39,7 +26,7 @@ function useDiagnostic(operation: string) {
     void task((progress) => setState({ status: "running", progress }))
       .catch((error: unknown) => {
         reportError(error, operation);
-        return message(error);
+        return errorMessage(error);
       })
       .then((text) => {
         inFlight.current = false;
@@ -50,8 +37,8 @@ function useDiagnostic(operation: string) {
 }
 
 function DiagnosticStatus({ state }: { state: Diagnostic }) {
-  if (state.status === "done") return <Status>{state.text}</Status>;
-  return state.status === "running" && state.progress ? <Status>{state.progress}</Status> : null;
+  if (state.status === "done") return <GroupedFooter>{state.text}</GroupedFooter>;
+  return state.status === "running" && state.progress ? <GroupedFooter>{state.progress}</GroupedFooter> : null;
 }
 
 export function DevTools({ attested }: { attested: boolean }) {
@@ -76,7 +63,7 @@ export function DevTools({ attested }: { attested: boolean }) {
       },
       (error: unknown) => {
         reportError(error, "diagnostics.model.warm-up");
-        if (active) setModelStatus(`Embedding model: ${message(error)}`);
+        if (active) setModelStatus(`Embedding model: ${errorMessage(error)}`);
       },
     );
     return () => {
@@ -129,33 +116,27 @@ export function DevTools({ attested }: { attested: boolean }) {
             }}
           />
         )}
-        {timingsStatus ? <Status>{timingsStatus}</Status> : null}
+        {timingsStatus ? <GroupedFooter>{timingsStatus}</GroupedFooter> : null}
       </GroupedSection>
       <GroupedSection title="App Attest">
-        <Status>{supported ? "App Attest: supported" : "App Attest: unsupported on this device"}</Status>
+        <GroupedFooter>{supported ? "App Attest: supported" : "App Attest: unsupported on this device"}</GroupedFooter>
         <ActionRow
           label="Check App Attest"
           busy={attestation.state.status === "running"}
-          disabled={!supported || !attested || attestation.state.status === "running"}
+          disabled={!supported || !attested}
           onPress={checkAssertion}
         />
         <DiagnosticStatus state={attestation.state} />
       </GroupedSection>
       <GroupedSection title="Embedding">
-        {modelStatus ? <Status>{modelStatus}</Status> : <ValueRow label="Embedding model" loading />}
+        {modelStatus ? <GroupedFooter>{modelStatus}</GroupedFooter> : <ValueRow label="Embedding model" loading />}
         <ActionRow
           label="Export calibration embeddings"
           busy={calibration.state.status === "running"}
-          disabled={calibration.state.status === "running"}
           onPress={exportCalibration}
         />
         <DiagnosticStatus state={calibration.state} />
-        <ActionRow
-          label="Check ORB parity"
-          busy={orbParity.state.status === "running"}
-          disabled={orbParity.state.status === "running"}
-          onPress={checkOrbParity}
-        />
+        <ActionRow label="Check ORB parity" busy={orbParity.state.status === "running"} onPress={checkOrbParity} />
         <DiagnosticStatus state={orbParity.state} />
       </GroupedSection>
     </>

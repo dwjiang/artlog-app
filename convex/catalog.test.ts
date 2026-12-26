@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { api } from "./_generated/api";
 import { newObjectCounters } from "./lib/objectCounters";
-import { seedArtworkWithObject, seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 it("finds matching artists and works in one search", async () => {
@@ -30,35 +30,12 @@ it("finds matching artists and works in one search", async () => {
   });
 });
 
-it("rejects callers without a registered device", async () => {
-  const t = harness();
-  await expect(t.query(api.catalog.search, { query: "monet" })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-});
-
 it("keeps artists and artworks searchable when uncached covers exhaust the read budget", async () => {
   const t = harness({ transactionLimits: true });
   const devices: Awaited<ReturnType<typeof seedDevice>>[] = [];
   for (let i = 0; i < 5; i++) devices.push(await seedDevice(t));
   const venueId = await t.run((ctx) => seedMuseum(ctx));
-  const scans = await t.run(async (ctx) => {
-    const rows = [];
-    for (const { deviceId } of devices) {
-      rows.push(
-        await ctx.db.insert("scans", {
-          deviceId,
-          localId: crypto.randomUUID(),
-          generation: 0,
-          modelVersion: "test",
-          capturedAt: 1,
-          status: "identified",
-          updatedAt: 1,
-        }),
-      );
-    }
-    return rows;
-  });
+  const scans = await t.run((ctx) => Promise.all(devices.map(({ deviceId }) => seedScan(ctx, { deviceId }))));
   for (let artist = 0; artist < 3; artist++) {
     for (let work = 0; work < 12; work++) {
       await t.run(async (ctx) => {

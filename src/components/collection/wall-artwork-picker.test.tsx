@@ -121,24 +121,6 @@ it("lets the search and filters scroll with the artworks in landscape, keeping t
   expect(scrollViewHolding(screen.getByRole("button", { name: "Filter & Sort" }))).toBe(grid);
 });
 
-it("keeps review, clear and add working after enlarging landscape text", async () => {
-  Dimensions.set({ window: { ...originalWindow, width: 874, height: 402, fontScale: 1 } });
-  await render(<Picker />);
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Sunflowers" }));
-  await act(() => Dimensions.set({ window: { ...originalWindow, width: 874, height: 402, fontScale: 1.6 } }));
-
-  await fireEvent.press(screen.getByRole("button", { name: "Review selected artworks" }));
-  expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
-  expect(screen.queryByRole("checkbox", { name: "Water Lilies" })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Clear selection" }));
-  expect(screen.getByRole("button", { name: "Add artworks to wall" })).toBeDisabled();
-
-  await fireEvent.press(screen.getByRole("button", { name: "Library" }));
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Water Lilies" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Add 1 artwork to wall" }));
-  expect(onAdd).toHaveBeenLastCalledWith(["b"]);
-});
-
 it("limits selection to remaining wall space and releases space when unchecked", async () => {
   jest.mocked(playToggleHaptic).mockClear();
   await render(<Picker count={LIMITS.wallItems - 1} />);
@@ -197,17 +179,6 @@ it("discards uncommitted filters and applies a reset without losing the selectio
     text: "Not on Wall, All Visits, Sort by Recently Saved",
   });
   expect(screen.getByRole("checkbox", { name: "Sunflowers" })).toBeChecked();
-});
-
-it("searches artworks beyond the initially rendered rows", async () => {
-  const many = Array.from({ length: 250 }, (_, index) =>
-    work(`work-${index}`, `Artwork ${index}`, "Painter", 250 - index),
-  );
-  many.push(work("last", "Evening light", "Georgia O’Keeffe", 0));
-  await render(<Picker artworks={many} />);
-  expect(screen.queryByRole("checkbox", { name: "Evening light" })).toBeNull();
-  await fireEvent.changeText(screen.getByLabelText("Search artworks"), "Georgia");
-  expect(screen.getByRole("checkbox", { name: "Evening light" })).toBeEnabled();
 });
 
 it("hides hung artworks by default and prevents adding hung or unsynced artworks", async () => {

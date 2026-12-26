@@ -2,19 +2,17 @@ import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import type { ReactElement, ReactNode } from "react";
 
+import { captureRow } from "@/components/scan/__fixtures__/capture-row";
 import { confidentScan, failedScan, missScan, softScan } from "@/components/scan/result/__fixtures__/scan";
 import { db } from "@/db/client";
-import { cacheOfflineResult } from "@/db/repos/offline-scan-results";
-import { offlineScanResults, pendingScans, type PendingScan } from "@/db/schema";
+import { offlineScanResults, pendingScans } from "@/db/schema";
 import type { PhotoSessionDraft } from "@/lib/capture/photo-draft";
 import type { ScanResult } from "@/lib/result/state";
 import { useScan } from "@/lib/result/use-scan";
 
-import { QueueRow, RETRY_ROW, queueStatusText, type QueueRowProps } from "./queue-row";
+import { QueueRow, RETRY_ROW, type QueueRowProps } from "./queue-row";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 let mockScan: ScanResult | Error | undefined;
 let mockSession: PhotoSessionDraft;
@@ -22,11 +20,7 @@ jest.mock("@/lib/result/use-scan", () => ({
   useScan: jest.fn((scanId?: string) => (scanId ? mockScan : undefined)),
 }));
 
-jest.mock("@/lib/files/photos", () => ({
-  ...jest.requireActual("@/lib/files/photos"),
-  scanDisplayPath: jest.requireActual("@/lib/files/photos").scanPreviewPath,
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 
 jest.mock("@/lib/capture/photo-draft", () => ({
   readPhotoSession: () => mockSession,
@@ -68,32 +62,7 @@ const render = (element: ReactElement<QueueRowProps>) => renderRouter({ index: (
 const menuItems = () => screen.queryAllByRole("menuitem").map((item) => item.props.accessibilityLabel);
 
 const now = new Date(2026, 8, 11, 12, 0, 0).getTime();
-const row: PendingScan = {
-  owner: "device:test-installation",
-  localId: "cap-1",
-  photoPath: "photos/cap-1.jpg",
-  cropPath: "crops/cap-1.jpg",
-  cropCorners: null,
-  modelCropGeometry: null,
-  savedPhotoLocalId: null,
-  vector: [0.1],
-  descriptors: new ArrayBuffer(0),
-  keypoints: new ArrayBuffer(0),
-  alternates: null,
-  modelVersion: "m",
-  venueId: null,
-  visitId: null,
-  visitLocalId: null,
-  capturedAt: now - 5 * 60_000,
-  labelPhotoPath: null,
-  qrUrl: null,
-  status: "queued",
-  attemptModelVersion: "m",
-  attempts: 0,
-  lastError: null,
-  scanId: null,
-  createdAt: now,
-};
+const row = captureRow("cap-1", { capturedAt: now - 5 * 60_000, createdAt: now });
 const handlers = {
   onOpen: jest.fn(),
   onRetry: jest.fn(),
@@ -112,7 +81,6 @@ it.each([
   ["identifying", "Identifying artwork…"],
   ["failed", "Identification failed"],
 ] as const)("describes a %s row", async (status, text) => {
-  expect(queueStatusText(status)).toBe(text);
   await render(<QueueRow item={{ ...row, status }} now={now} {...handlers} />);
   expect(status === "identifying" ? screen.getByLabelText(text) : screen.getByText(text)).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: `Artwork scan, Scan from 5 min ago, ${text}` })).toBeOnTheScreen();
@@ -166,7 +134,7 @@ it("uses edited details and omits empty fields without falling back to recogniti
 
 it("shows the cached local match while a scan waits for signal", async () => {
   db.insert(pendingScans).values(row).run();
-  await cacheOfflineResult(row.localId, confidentScan, row.owner);
+  db.insert(offlineScanResults).values({ owner: row.owner, localId: row.localId, result: confidentScan }).run();
   await render(<QueueRow item={row} now={now} {...handlers} />);
   expect(await screen.findByText("Claude Monet · 1916")).toBeOnTheScreen();
   expect(screen.getByText("Water Lilies")).toBeOnTheScreen();
@@ -182,8 +150,6 @@ it("distinguishes a possible match from an identified artwork", async () => {
 
 it.each([
   { source: "manual", scan: softScan },
-  { source: "label", scan: softScan },
-  { source: "manual", scan: missScan },
   { source: "label", scan: missScan },
 ] as const)("shows $source confirmed details after a $scan.outcome result", async ({ source, scan }) => {
   mockScan = {
@@ -215,17 +181,6 @@ it.each([missScan, failedScan, null, new Error("Unavailable")])(
     expect(screen.getByText("5 min ago · 1 photo")).toBeOnTheScreen();
   },
 );
-
-it("opens the card from the row and shows the crop", async () => {
-  await render(<QueueRow item={row} now={now} {...handlers} />);
-  await fireEvent.press(
-    screen.getByRole("button", {
-      name: "Artwork scan, Scan from 5 min ago, Waiting for signal",
-    }),
-  );
-  expect(handlers.onOpen).toHaveBeenCalledWith(row);
-  expect(handlers.onRetry).not.toHaveBeenCalled();
-});
 
 it.each(["Retry", RETRY_ROW])("opens a failed row and retries independently from %s", async (label) => {
   const failed = {

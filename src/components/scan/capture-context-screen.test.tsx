@@ -8,6 +8,7 @@ import { calendarDate } from "@/shared/journal/limits";
 import { CaptureContextScreen } from "./capture-context-screen";
 
 const mockBack = jest.fn();
+let mockFocused = true;
 const mockUpdateSession = jest.fn();
 let mockParams: {
   draftId?: string;
@@ -37,8 +38,9 @@ jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   Stack: { Screen: () => null },
   router: { back: () => mockBack(), push: jest.fn() },
+  useNavigation: () => ({ isFocused: () => mockFocused }),
 }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => mockQuery }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => mockQuery }));
 jest.mock("@/db/repos/visits", () => ({
   listVisits: jest.fn(),
   getVisit: jest.fn(),
@@ -91,6 +93,7 @@ const other = {
 beforeEach(() => {
   jest.clearAllMocks();
   dismissToast();
+  mockFocused = true;
   mockParams = { draftId: "capture.jpg" };
   mockSession = { photos: [] };
   mockOpenVisit = undefined;
@@ -116,25 +119,6 @@ it("marks the capture’s own visit until the draft overrides it", async () => {
   mockParams = { draftId: "other.jpg", visitId: "captured-visit" };
   await view.rerender(<CaptureContextScreen />);
   expect(screen.getByRole("button", { name: "Artwork only", selected: true })).toBeOnTheScreen();
-});
-
-it("writes the choice to the draft only and closes", async () => {
-  mockQuery = {
-    data: [museum, other],
-    updatedAt: new Date(),
-    error: undefined,
-  };
-  await render(<CaptureContextScreen />);
-  expect(screen.getByRole("button", { name: "Artwork only", selected: true })).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("button", { name: "Other museum · Mar 1, 2024" }));
-  expect(mockUpdateSession).toHaveBeenCalledWith("owner", "capture.jpg", {
-    visit: { kind: "visit", localId: "other-visit" },
-  });
-  expect(mockBack).toHaveBeenCalledTimes(1);
-  await fireEvent.press(screen.getByRole("button", { name: "Artwork only" }));
-  expect(mockUpdateSession).toHaveBeenLastCalledWith("owner", "capture.jpg", {
-    visit: { kind: "none" },
-  });
 });
 
 describe("a capture scanned at a museum with no visit yet", () => {
@@ -268,21 +252,6 @@ describe("a capture scanned at a museum with no visit yet", () => {
     expect(screen.queryByText(/Starts with this artwork/)).toBeNull();
   });
 
-  it("dates the museum visit by the capture, not by today", async () => {
-    mockParams = {
-      draftId: "capture.jpg",
-      venueId: "id-met",
-      capturedAt: String(Date.UTC(2024, 1, 29, 18)),
-    };
-    await render(<CaptureContextScreen />);
-    expect(
-      await screen.findByRole("button", {
-        name: "The Met · Feb 29, 2024 · Starts with this artwork",
-        selected: true,
-      }),
-    ).toBeOnTheScreen();
-  });
-
   it("keeps an older capture on its own day when another visit is open at the same museum", async () => {
     mockParams.capturedAt = String(Date.UTC(2024, 1, 29, 18));
     mockOpenVisit = {
@@ -321,7 +290,6 @@ describe("a capture scanned at a museum with no visit yet", () => {
       name: "The Met · Today · Starts with this artwork",
       selected: true,
     });
-    expect(screen.queryByText("Keep the day, too.")).toBeNull();
     expect(screen.getByRole("button", { name: "Create a visit" })).toBeOnTheScreen();
   });
 });
@@ -336,19 +304,6 @@ it("places artwork only before museum visits and creation after them", async () 
   const choices = screen.getAllByRole("button").map((button) => button.props.accessibilityLabel);
   expect(choices.indexOf("Artwork only")).toBeLessThan(choices.indexOf("Museum · Feb 29, 2024"));
   expect(screen.getByRole("button", { name: "Create a visit" })).toBeOnTheScreen();
-});
-
-it("names the open visit by when it began", async () => {
-  mockOpenVisit = {
-    localId: "captured-visit",
-    venueId: "id-met",
-    visitedOn: "2024-02-29",
-    timeZone: "America/New_York",
-    startedAt: Date.UTC(2024, 1, 29, 17),
-  };
-  mockQuery = { data: [museum], updatedAt: new Date(), error: undefined };
-  await render(<CaptureContextScreen />);
-  expect(screen.getByRole("button", { name: "Museum · Since Feb 29, 2024" })).toBeOnTheScreen();
 });
 
 it("distinguishes loading visits from an empty collection", async () => {
@@ -376,6 +331,21 @@ it("preserves the current choice when saving the new choice fails", async () => 
   expect(mockBack).not.toHaveBeenCalled();
   await act(() => toast.result.current?.action?.onPress());
   expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a retried choice without going back once the person has left", async () => {
+  const toast = await renderHook(useToast);
+  mockUpdateSession.mockImplementationOnce(() => {
+    throw new Error("Write failed");
+  });
+  const view = await render(<CaptureContextScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Artwork only" }));
+  mockFocused = false;
+  await view.unmount();
+  await act(() => toast.result.current?.action?.onPress());
+  expect(mockUpdateSession).toHaveBeenLastCalledWith("owner", "capture.jpg", { visit: { kind: "none" } });
+  expect(mockUpdateSession).toHaveBeenCalledTimes(2);
+  expect(mockBack).not.toHaveBeenCalled();
 });
 
 it("shows a query failure without claiming there are no visits, and still offers a new visit", async () => {

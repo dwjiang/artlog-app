@@ -14,7 +14,6 @@ Notifications.setNotificationHandler({
 
 /** The in-app path a notification opens, from the `url` its sender put in the payload. */
 export function notificationPath(response: Notifications.NotificationResponse): Href | undefined {
-  if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
   const url: unknown = response.notification.request.content.data?.url;
   return typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? (url as Href) : undefined;
 }

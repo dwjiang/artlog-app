@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { AppState } from "react-native";
 
 import { db } from "@/db/client";
@@ -10,14 +11,12 @@ import { switchOwner } from "@/lib/account/owner-store";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { contributeLabel } from "./contribute";
-import { formStateFromFlow } from "./fields";
+import { formStateFromValues } from "./fields";
 import { flushPendingShares, shareSavedLabel, startPendingShareFlusher } from "./share-saved-label";
 
 const mockNetworkState = jest.fn();
 const mockNetworkListener = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("./contribute", () => ({
   contributeLabel: jest.fn(),
   contributionErrorMessage: (error: Error) => error.message,
@@ -32,17 +31,7 @@ const otherOwner = "account:other";
 const scanId = "scan-1" as Id<"scans">;
 const descriptors = new Uint8Array([1, 2, 3]).buffer;
 const keypoints = new Uint8Array([4, 5]).buffer;
-const state = formStateFromFlow({
-  stage: "verified",
-  moderation: "clear",
-  evidence: ["ocr"],
-  warnings: [],
-  updatedAt: 1,
-  fields: {
-    title: { value: "Water Lilies", evidence: "ocr", locked: false },
-    artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-  },
-});
+const state = formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" });
 const capture = {
   localId: "capture",
   owner,
@@ -116,7 +105,7 @@ it("clears the queued share once the contribution succeeds", async () => {
   expect(await queued()).toEqual([]);
 });
 
-it("keeps a share queued after a transport failure and drops it after a failure the person must fix", async () => {
+it("keeps a share queued after a transport failure and drops it after a failure a retry would repeat", async () => {
   jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
   expect(await shareSavedLabel(input, "saved-1")).toEqual({
     error: "Network request failed",
@@ -129,20 +118,47 @@ it("keeps a share queued after a transport failure and drops it after a failure 
       state,
     },
   ]);
-  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("label_unverified"));
-  expect(await shareSavedLabel(input, "saved-1")).toEqual({
-    error: "label_unverified",
-  });
+  for (const error of ["label_unverified", "Crop upload failed with HTTP 413"]) {
+    jest.mocked(contributeLabel).mockRejectedValueOnce(new Error(error));
+    expect(await shareSavedLabel(input, "saved-1")).toEqual({ error });
+    expect(await queued()).toEqual([]);
+  }
+});
+
+it("keeps a share queued when the crop's upload loses its connection on a phone in another language", async () => {
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  const lost = "Unable to upload a file: Aufgrund eines TLS-Fehlers ist die sichere Verbindung fehlgeschlagen.";
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error(lost));
+  await shareSavedLabel(input, "saved-1");
+  expect(await queued()).toHaveLength(1);
+  jest.mocked(contributeLabel).mockResolvedValueOnce(outcome);
+  await flushPendingShares();
+  expect(contributeLabel).toHaveBeenCalledTimes(2);
+  expect(await queued()).toEqual([]);
+});
+
+it.each([
+  new Error("Crop upload failed with HTTP 429"),
+  new Error("Crop upload failed with HTTP 503"),
+  new ConvexError({ code: "contribution_busy" }),
+])("keeps a queued share for the next flush when a retry meets a temporary server failure: %s", async (failure) => {
+  await enqueuePendingScan(pendingScan, owner);
+  saveCapture();
+  jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("Network request failed"));
+  await shareSavedLabel(input, "saved-1");
+  jest.mocked(contributeLabel).mockRejectedValueOnce(failure);
+  await flushPendingShares();
+  expect(await queued()).toHaveLength(1);
+  jest.mocked(contributeLabel).mockResolvedValueOnce(outcome);
+  await flushPendingShares();
+  expect(contributeLabel).toHaveBeenCalledTimes(3);
   expect(await queued()).toEqual([]);
 });
 
 it("reuses an in-flight attempt for the same scan instead of contributing twice", async () => {
-  let finish!: (value: typeof outcome) => void;
-  jest.mocked(contributeLabel).mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<typeof outcome>();
+  jest.mocked(contributeLabel).mockReturnValue(promise);
   const first = shareSavedLabel(input, "saved-1");
   const second = shareSavedLabel(input, "saved-1");
   await Promise.resolve();
@@ -301,16 +317,11 @@ it("flushes the new owner's queue when the owner changes during a flush", async 
   await shareSavedLabel({ ...input, scanId: otherScanId, capture: { ...capture, owner: otherOwner } }, "saved-1");
   await enqueuePendingScan({ ...pendingScan, scanId: otherScanId }, otherOwner);
   saveCapture(otherOwner);
-  let reached!: () => void;
-  const contributing = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  let finish!: (value: typeof outcome) => void;
+  const { promise: contributing, resolve: reached } = Promise.withResolvers<void>();
+  const { promise, resolve: finish } = Promise.withResolvers<typeof outcome>();
   jest.mocked(contributeLabel).mockImplementationOnce(() => {
     reached();
-    return new Promise((resolve) => {
-      finish = resolve;
-    });
+    return promise;
   });
   jest.mocked(contributeLabel).mockResolvedValue(outcome);
   const first = flushPendingShares();

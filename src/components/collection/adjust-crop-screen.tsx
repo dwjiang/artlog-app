@@ -1,15 +1,15 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { CropEditor } from "@/components/scan/crop-editor";
 import { ThemedText } from "@/components/themed-text";
 import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { selectSavedWork } from "@/db/repos/saved-works";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { saveEditedArtworkCrop } from "@/lib/capture/edit-crop";
-import { reportError } from "@/lib/observability";
 
 import { ArtworkQueryState } from "./artwork-query-state";
 import { GalleryButton } from "./gallery-button";
@@ -34,12 +34,10 @@ function AdjustCrop({ owner, savedId, photoId, onRetry }: AdjustCropProps & { ow
   const works = useLiveQuery(selectSavedWork(savedId, owner), [savedId, owner]);
   const photos = useLiveQuery(selectArtworkPhotos(savedId, owner), [savedId, owner]);
   const queryError = works.error ?? photos.error;
-  useEffect(() => {
-    if (queryError) reportError(queryError, "collection.crop-source.load");
-  }, [queryError]);
+  useReportError(queryError, "collection.crop-source.load");
   const work = works.data.find((row) => row.owner === owner && row.deletedAt === null);
   const album = photos.data.filter(
-    (row) => row.owner === owner && row.savedLocalId === savedId && row.deletedAt === null && row.kind !== "label",
+    (row) => row.owner === owner && row.savedLocalId === savedId && row.kind !== "label",
   );
   const photo = photoId
     ? album.find((row) => row.localId === photoId)

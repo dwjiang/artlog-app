@@ -1,7 +1,7 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { setStringAsync } from "expo-clipboard";
-import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useNetworkState } from "expo-network";
+import { router, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
+import { useCallback, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -12,16 +12,22 @@ import { ToastPill } from "@/components/toast-pill";
 import { Gallery, PanelLayout, Spacing } from "@/constants/theme";
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import { patchVisit } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
 import { useDiscardEditsGuard } from "@/hooks/use-discard-edits-guard";
+import { useKeyboardReveal } from "@/hooks/use-keyboard-reveal";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useOwnerGeneration } from "@/lib/account/owner-store";
 import { cropSyncing } from "@/lib/account/photo-sync";
 import { signInRoute } from "@/lib/account/sign-in-context";
+import { matchesSearch } from "@/lib/journal/query";
 import { useVisits } from "@/lib/journal/use-visits";
 import { isWiderAudience } from "@/lib/journal/visibility-reach";
 import { markVisitSeen } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
+import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
+import { useAnnouncement } from "@/lib/ui/announce";
 import { gridColumns } from "@/lib/ui/grid-columns";
 import { playErrorHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { useHorizontalSafeAreaPadding, useSafeAreaWidth } from "@/lib/ui/safe-area";
@@ -30,10 +36,11 @@ import { useVenue } from "@/lib/venue/use-venue";
 import { useVisitDetailDiagnostics } from "@/lib/visits/use-visit-detail-diagnostics";
 import { useVisitSharing } from "@/lib/visits/use-visit-sharing";
 import type { VisitVisibility } from "@/shared/journal/contracts";
+import { normalizeSearch } from "@/shared/journal/limits";
 
 import { VisitActionBar } from "./visit-action-bar";
 import { VisitDetailsFields } from "./visit-details-fields";
-import { LocalVisitGalleryArtwork, matchesVisitSearch, VisitGallerySearch } from "./visit-gallery";
+import { VisitGalleryArtwork, VisitGallerySearch } from "./visit-gallery";
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
 import { VisitMessage, VisitPage, visitStyles as styles } from "./visit-ui";
 
@@ -50,6 +57,11 @@ const CONFIRM_WIDER: Record<"friends" | "public", { title: string; message: stri
     action: "Make Public",
   },
 };
+
+// Two rows in portrait. An iPhone shows about one under the visit's details.
+const OPENING_TILES = 4;
+
+const SHARE_CHECK_FAILED = "Couldn’t check the shared version.";
 
 /** Save & end, discard or delete, and opening sharing or sign-in once the note saved; one runs at a time. */
 type VisitAction = "saving" | "discarding" | "opening";
@@ -69,7 +81,7 @@ export function VisitDetailScreen() {
   if (!visit) {
     const opening = loading && !error;
     return (
-      <VisitPage style={detail.page} scrollEnabled={!opening} bounces={false}>
+      <VisitPage scrollEnabled={!opening} bounces={false}>
         {opening ? (
           <VisitMessage loading skeleton="visit">
             Loading visit…
@@ -97,6 +109,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     if (visit.endedAt !== null) markVisitSeen(visit.localId, visit.owner);
   }, [visit.localId, visit.owner, visit.endedAt]);
   const [search, setSearch] = useState("");
+  const searchable = visit.works.length > 8;
+  // Without its field a search could no longer be seen or cleared, so it ends with the field.
+  if (!searchable && search) setSearch("");
   const { end, discard, move, visit: open } = useVenue();
   // The open visit saves only by ending it, whether opened from the visit band or reviewed for ending, and a
   // visibility change waits for that save.
@@ -123,6 +138,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const saving = action === "saving";
   const busy = action !== undefined;
   const { noteEdited, onDraftChange } = useNoteEdited(visit.reflection);
+  const [noteFocused, setNoteFocused] = useState(false);
+  const { scrollRef, regionRef, onScroll, onFieldChange, onFieldContentSizeChange } = useKeyboardReveal(noteFocused);
   // What the review holds for Save & end visit: a visibility, and on the end review the note too.
   const leave = useDiscardEditsGuard({
     edited: ending && (heldVisibility !== undefined || (endingVisit && noteEdited)),
@@ -136,10 +153,13 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   const columns = gridColumns(2, width, fontScale);
   const artworkWidth = (galleryWidth - Spacing.compact * (columns - 1)) / columns;
   const photos = useLiveQuery(selectAllArtworkPhotos(visit.owner), [visit.owner]);
-  useEffect(() => {
-    if (photos.error) reportError(photos.error, "visit.photos.load");
-  }, [photos.error]);
-  const filtered = visit.works.filter((work) => matchesVisitSearch(work, search));
+  useReportError(photos.error, "visit.photos.load");
+  const matches = useMemo(() => {
+    const term = normalizeSearch(search);
+    return visit.works.filter((work) => matchesSearch([work.title, work.artist], term));
+  }, [visit.works, search]);
+  // A long visit opens on the tiles that fit the screen, and the rest follow without holding the page up.
+  const filtered = useDeferredValue(matches, matches.slice(0, OPENING_TILES));
   const generation = useOwnerGeneration();
   const sharing = useVisitSharing(
     visit.localId,
@@ -147,16 +167,30 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   );
   const signedIn = visit.owner.startsWith("account:");
   const { controller, token } = sharing;
+  const offline = isOffline(useNetworkState());
+  // Waiting for a connection also repeats a check that failed offline once the phone reconnects.
   useFocusEffect(
     useCallback(() => {
-      if (signedIn && token && generation) void controller.load();
-    }, [controller, signedIn, token, generation]),
+      if (signedIn && token && generation && !offline) void controller.load();
+    }, [controller, signedIn, token, generation, offline]),
   );
   const [changingVisibility, setChangingVisibility] = useState(false);
   const [visibilityError, setVisibilityError] = useState<{
     next: VisitVisibility;
     message: string;
   }>();
+  // The journal keeps retrying on its own, so a change that failed here can still sync while the warning is up.
+  const [lateSyncs, setLateSyncs] = useState(0);
+  if (visibilityError && visit.syncedAt !== null && visit.visibility === visibilityError.next) {
+    setVisibilityError(undefined);
+    setLateSyncs(lateSyncs + 1);
+  }
+  const recheckPost = useEffectEvent(() => {
+    if (signedIn && !sharing.profileRequired) void controller.load();
+  });
+  useEffect(() => {
+    if (lateSyncs > 0) recheckPost();
+  }, [lateSyncs]);
   const visibility = ending ? (heldVisibility ?? visit.visibility) : visit.visibility;
   const shared = visibility !== "private";
   const published = sharing.acknowledged?.status === "active";
@@ -164,6 +198,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   // The status check only decides what this screen offers for a shared visit; sharing itself reports its own errors.
   // A retry clears the error as it starts, so the pill steps aside and returns only if the retry fails too.
   const shareCheckFailed = shared && !sharing.profileRequired && !!sharing.error;
+  useAnnouncement(shareCheckFailed ? SHARE_CHECK_FAILED : undefined);
   // An unsynced row only means a pending change once a published version exists that the server still shows to a
   // different audience.
   const pendingChange =
@@ -285,7 +320,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("opening")) return;
     try {
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       open();
     } finally {
       finishAction();
@@ -310,9 +345,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   }
   async function copyLink(id: string) {
     try {
-      const copied = await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
-      if (copied) showToast("Visit link copied.");
-      else showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
+      await setStringAsync(`artlog://visit/${encodeURIComponent(id)}`);
+      showToast("Visit link copied.");
     } catch (cause) {
       reportError(cause, "visit.share.copy-link", { level: "warning" });
       showErrorToast("Couldn’t copy the link.", () => void copyLink(id));
@@ -325,11 +359,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     try {
       if (heldVisibility !== undefined) {
         await patchVisit(visit.localId, { visibility: heldVisibility }, visit.owner);
-        if (!session.isCurrent()) return;
+        if (!session.isOwnerCurrent()) return;
       }
-      if (!(await notes.current?.save()) || !session.isCurrent()) return;
+      if (!(await notes.current?.save()) || !session.isOwnerCurrent()) return;
       await end(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       playSuccessHaptic();
       router.setParams({ endVisit: undefined });
       if (shared) {
@@ -340,7 +374,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       }
     } catch (cause) {
       reportError(cause, "visit.save");
-      if (session.isCurrent()) {
+      if (session.isOwnerCurrent()) {
         playErrorHaptic();
         setSaveError("Couldn’t save visit. Try again.");
       }
@@ -349,7 +383,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
     }
   }
   const count = visit.works.length;
-  /** The open visit is discarded like a draft; a saved one is deleted. Either way its artworks stay. */
   function confirmDiscard() {
     const message = [
       count > 0 && "Its artworks and photos stay in your collection.",
@@ -369,14 +402,16 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
       },
     ]);
   }
+  const navigation = useNavigation();
   async function discardVisit() {
     const session = captureOwner();
     if (session.owner !== visit.owner || !startAction("discarding")) return;
     try {
       await discard(visit.localId);
-      if (!session.isCurrent()) return;
+      if (!session.isOwnerCurrent()) return;
       showToast(ending ? "Visit discarded." : "Visit deleted.");
-      if (router.canGoBack()) leave();
+      // The error toast outlives the screen, so its Retry can arrive after the person has gone elsewhere.
+      if (navigation.isFocused() && router.canGoBack()) leave();
     } catch (cause) {
       reportError(cause, "visit.discard");
       if (session.isOwnerCurrent()) {
@@ -392,9 +427,9 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
   return (
     <>
       {/* Native large-title collapse follows the first descendant; keep the scroll wrappers in the native tree. */}
-      <View collapsable={false} style={[styles.page, detail.page]}>
+      <View collapsable={false} style={styles.page}>
         <View collapsable={false} style={{ flex: 1 }}>
-          <VisitPage>
+          <VisitPage ref={scrollRef} onScroll={onScroll}>
             {saveError && (
               <Text accessibilityRole="alert" style={styles.error}>
                 {saveError}
@@ -433,14 +468,19 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
               )}
             </View>
-            {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
-            <VisitNotes
-              ref={notes}
-              visit={visit}
-              autoSave={!endingVisit}
-              editable={!saving}
-              onDraftChange={onDraftChange}
-            />
+            {/* A line typed or a failed save makes the notes taller, so their new size is revealed too. */}
+            <View ref={regionRef} onLayout={onFieldContentSizeChange}>
+              {/* A note jotted mid-visit keeps autosaving; only the end-visit review holds it for Save. */}
+              <VisitNotes
+                ref={notes}
+                visit={visit}
+                autoSave={!endingVisit}
+                editable={!saving}
+                onDraftChange={onDraftChange}
+                onFocusChange={setNoteFocused}
+                onChange={onFieldChange}
+              />
+            </View>
             <View>
               <View style={detail.sectionLabel}>
                 <Text accessibilityRole="header" style={styles.heading}>
@@ -448,7 +488,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                 </Text>
                 {count > 0 && <GalleryButton label="Link artwork" icon="plus" onPress={linkArtwork} />}
               </View>
-              {count > 8 && <VisitGallerySearch value={search} onChangeText={setSearch} />}
+              {searchable && <VisitGallerySearch value={search} onChangeText={setSearch} />}
               <View onLayout={(event) => setGalleryWidth(event.nativeEvent.layout.width)} style={detail.grid}>
                 {filtered.map((work) => {
                   const album = photos.data.filter(
@@ -471,10 +511,11 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                         flexShrink: 1,
                       }}
                     >
-                      <LocalVisitGalleryArtwork
+                      <VisitGalleryArtwork
                         title={work.title}
                         artist={work.artist}
                         photoCount={album.length}
+                        width={artworkWidth}
                         path={cover?.path ?? work.cropPath}
                         syncing={!cover && cropSyncing(work)}
                       />
@@ -482,7 +523,8 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
                   );
                 })}
               </View>
-              {filtered.length === 0
+              {matches.length === 0
+                && filtered.length === 0
                 && (search.trim() ? (
                   <SearchEmptyState title="No artworks found." detail="Try an artist or artwork title." />
                 ) : (
@@ -499,10 +541,7 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
           </VisitPage>
           {shareCheckFailed && (
             <View collapsable={false} pointerEvents="box-none" style={[detail.toast, toastPadding]}>
-              <ToastPill
-                message="Couldn’t check the shared version."
-                actions={[retryAction(() => void controller.load())]}
-              />
+              <ToastPill message={SHARE_CHECK_FAILED} actions={[retryAction(() => void controller.load())]} />
             </View>
           )}
         </View>
@@ -575,7 +614,6 @@ function VisitDetail({ visit, endingVisit }: { visit: VisitSummary; endingVisit:
 }
 
 const detail = StyleSheet.create({
-  page: { backgroundColor: Gallery.groupedBackground },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",

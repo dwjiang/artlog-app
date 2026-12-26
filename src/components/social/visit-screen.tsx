@@ -1,4 +1,3 @@
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
 
 import { FeedSkeleton } from "@/components/loading-skeleton";
@@ -11,7 +10,7 @@ import { useSocialSession, type SocialSession } from "@/lib/social/use-social-se
 import { socialErrorMessage } from "@/shared/social/errors";
 
 import { api } from "../../../convex/_generated/api";
-import { SocialGate, SocialState } from "./social-state";
+import { SocialGate, SocialState, UnavailableState } from "./social-state";
 import { socialStyles } from "./social-styles";
 import { VisitCard } from "./visit-card";
 
@@ -64,15 +63,7 @@ function VisitPost({
       {!ready ? (
         <SocialGate session={session} />
       ) : unavailable ? (
-        <SocialState
-          action="Back to Home"
-          onAction={() => {
-            router.dismissAll();
-            router.navigate("/");
-          }}
-          title="Visit unavailable."
-          detail="This visit is no longer shared with you."
-        />
+        <UnavailableState title="Visit unavailable." detail="This visit is no longer shared with you." />
       ) : visit.error ? (
         <SocialState
           title="Couldn’t load this visit."
@@ -85,8 +76,6 @@ function VisitPost({
       ) : (
         <VisitCard
           visit={visit.data}
-          token={session.token}
-          viewerProfileId={session.profileId}
           openComments={openComments}
           onBlock={session.status === "ready" ? blocking.block : undefined}
         />

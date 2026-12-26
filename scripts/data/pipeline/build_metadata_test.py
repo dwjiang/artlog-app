@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from .build_metadata import build
+from .features import read_jsonl
 from .owner_map import AIC_KEY, MET_KEY, OwnerMap
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -25,13 +26,8 @@ def test_fixture_build_writes_linked_records_stats_and_is_repeatable(tmp_path):
     assert run() == stats
     assert {file.name: file.read_bytes() for file in tmp_path.glob("*.json*")} == first
     assert set(first) == {"artworks.jsonl", "objects.jsonl", "placements.jsonl", "stats.json"}
-    artworks = {
-        row["key"]: row
-        for row in (
-            json.loads(line) for line in (tmp_path / "artworks.jsonl").read_text().splitlines()
-        )
-    }
-    objects = [json.loads(line) for line in (tmp_path / "objects.jsonl").read_text().splitlines()]
+    artworks = {row["key"]: row for row in read_jsonl(tmp_path / "artworks.jsonl")}
+    objects = read_jsonl(tmp_path / "objects.jsonl")
     assert len(artworks) == 16 and len(objects) == 17
     assert artworks["wikidata:Q1"]["multiplicity"] == "multiple"
     assert stats["sources"]["met"]["objects"] == 6
@@ -43,7 +39,6 @@ def test_fixture_build_writes_linked_records_stats_and_is_repeatable(tmp_path):
         "thumbnailUrl" not in obj or artworks[obj["artworkKey"]]["rightsStatus"] == "public_domain"
         for obj in objects
     )
-    assert stats["aicImageAccess"] == "blocked"
 
 
 def test_complete_live_aic_snapshot_emits_current_placements_without_enabling_images(tmp_path):
@@ -104,9 +99,7 @@ def test_existing_objects_are_left_out_of_a_build_for_additions(tmp_path):
         fixtures=FIXTURES,
         existing=frozenset({"met:1", "wikidata:Q1"}),
     )
-    keys = {
-        json.loads(line)["key"] for line in (tmp_path / "objects.jsonl").read_text().splitlines()
-    }
+    keys = {row["key"] for row in read_jsonl(tmp_path / "objects.jsonl")}
     assert not keys & {"met:1", "wikidata:Q1"}
     assert {"met:7", "wikidata:Q7"} <= keys
     assert stats["sources"]["met"]["existing"] == stats["sources"]["wikidata"]["existing"] == 1
@@ -123,11 +116,9 @@ def test_museum_open_access_sources_build_with_their_buildings_as_venues(tmp_pat
         user_agent="test",
         fixtures=FIXTURES,
     )
-    placements = [
-        json.loads(line) for line in (tmp_path / "placements.jsonl").read_text().splitlines()
-    ]
-    assert stats["sources"]["cma"]["objects"] > 0 and stats["sources"]["fng"]["objects"] > 0
-    assert {row["venueKey"] for row in placements} <= {
+    placements = read_jsonl(tmp_path / "placements.jsonl")
+    assert stats["sources"]["cma"]["objects"] == stats["sources"]["fng"]["objects"] == 5
+    assert {row["venueKey"] for row in placements} == {
         CMA_KEY,
         ATENEUM_KEY,
         SINEBRYCHOFF_KEY,
@@ -153,7 +144,7 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
         [row("NG1"), row("NG2", on_view=False), row("NG3")],
         minimum_on_view=1,
     )
-    imported = Imported(
+    base = [
         {
             "key": f"wikidata:Q{n}",
             "artworkKey": f"wikidata:Q{n}",
@@ -161,21 +152,17 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
             "accession": f"NG{n}",
         }
         for n in (1, 2)
-    )
+    ]
     stats = build(
         ["ng"],
         out=tmp_path / "out",
         dumps=tmp_path / "dumps",
         owners=OwnerMap({ng.OWNER_KEY}),
         user_agent="test",
-        imported=imported,
+        imported=Imported(base),
     )
-    objects = [
-        json.loads(line) for line in (tmp_path / "out/objects.jsonl").read_text().splitlines()
-    ]
-    placements = [
-        json.loads(line) for line in (tmp_path / "out/placements.jsonl").read_text().splitlines()
-    ]
+    objects = read_jsonl(tmp_path / "out/objects.jsonl")
+    placements = read_jsonl(tmp_path / "out/placements.jsonl")
     assert [(obj["key"], obj["aliasOf"], obj["artworkKey"]) for obj in objects] == [
         ("ng:uid-NG1", "wikidata:Q1", "wikidata:Q1"),
         ("ng:uid-NG2", "wikidata:Q2", "wikidata:Q2"),
@@ -186,6 +173,17 @@ def test_on_view_feeds_alias_imported_objects_and_report_rows_they_could_not_pla
     ]
     assert stats["sources"]["ng"]["unmatched"] == 1
     assert stats["coverage"]["ng"]["onView"] == 2
+    earlier_package = [{**obj, "mergedIntoKey": obj["aliasOf"]} for obj in objects]
+    stacked = build(
+        ["ng"],
+        out=tmp_path / "stacked",
+        dumps=tmp_path / "dumps",
+        owners=OwnerMap({ng.OWNER_KEY}),
+        user_agent="test",
+        existing=frozenset(row["key"] for row in base + earlier_package),
+        imported=Imported(base + earlier_package),
+    )
+    assert stacked["sources"]["ng"] == {"existing": 2, "unmatched": 1, "rights": {}}
     with pytest.raises(ValueError, match="imported corpus"):
         build(
             ["ng"],

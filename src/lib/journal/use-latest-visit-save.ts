@@ -23,7 +23,7 @@ export function useLatestVisitSave(visitLocalId: string | undefined, owner: stri
         },
       );
     };
-    // Drizzle's live query only watches its FROM table; this aggregate also depends on both joined tables.
+    // `useLiveQuery` would show the previous visit's answer for one render; this one says which visit it is for.
     const subscription = addDatabaseChangeListener(({ tableName }) => {
       if (tableName === "artworkPhotos" || tableName === "artworkEncounters" || tableName === "savedWorks") load();
     });

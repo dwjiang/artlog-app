@@ -2,6 +2,8 @@ import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useMemo } from "react";
 
+import { useReportError } from "@/hooks/use-report-error";
+
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useDeviceReady } from "./use-device-ready";
@@ -16,5 +18,6 @@ export function useArtworkEnrichment(artworkId: Id<"artworks">): ArtworkEnrichme
     [artworkId, ready],
   );
   const { enrichment }: { enrichment?: ArtworkEnrichment | Error } = useQueries(queries);
+  useReportError(enrichment instanceof Error ? enrichment : undefined, "artwork.enrichment.load");
   return enrichment;
 }

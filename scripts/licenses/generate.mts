@@ -9,7 +9,6 @@ import {
   nearestPackageDir,
   npmNotice,
   packageDirsFromSources,
-  parseAcknowledgements,
   parsePodfileLock,
   prebuiltNoticesForPod,
   type LicenseOverrides,
@@ -52,20 +51,20 @@ mkdirSync(join(root, ".context"), { recursive: true });
 const exportDir = mkdtempSync(join(root, ".context/artlog-licenses-"));
 try {
   const packageDirs = new Set(packageDirsFromSources(bundledSources(exportDir), root));
-  const acknowledged = new Map(parseAcknowledgements(readFileSync(plist, "utf8")).map((entry) => [entry.title, entry]));
+  const acknowledgements = execFileSync("plutil", ["-convert", "json", "-o", "-", plist], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const entries: { Title: string; License?: string; FooterText?: string }[] =
+    JSON.parse(acknowledgements).PreferenceSpecifiers;
+  const acknowledged = new Map(entries.map((entry) => [entry.Title, entry]));
   const notices: Notice[] = [];
   for (const pod of parsePodfileLock(readFileSync(join(ios, "Podfile.lock"), "utf8"))) {
     const bundled = prebuiltNoticesForPod(pod, prebuiltNotices);
     notices.push(...bundled);
-    const acknowledgement = acknowledged.get(pod.name);
-    if (acknowledgement && existsSync(join(ios, "Pods", pod.name))) {
-      notices.push({
-        name: pod.name,
-        version: pod.version,
-        license: acknowledgement.license,
-        source: "pod",
-        text: acknowledgement.text,
-      });
+    const { License: license, FooterText: text } = acknowledged.get(pod.name) ?? {};
+    if (license && text && existsSync(join(ios, "Pods", pod.name))) {
+      notices.push({ name: pod.name, version: pod.version, license, source: "pod", text });
     } else if (pod.path) {
       // Keep the wrapper's notice in addition to the licenses of its bundled native libraries.
       const dir = nearestPackageDir(resolve(ios, pod.path));

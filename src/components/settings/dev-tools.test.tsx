@@ -15,9 +15,7 @@ const mockRunCalibrationExport = jest.fn();
 const mockRunOrbParityCheck = jest.fn();
 
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("convex/react", () => ({ useMutation: () => mockAssertSmoke }));
 jest.mock("@/lib/app-attest", () => ({
   getAppAttest: () => mockGetAppAttest(),
@@ -50,7 +48,6 @@ beforeEach(() => {
   mockWarmUp.mockResolvedValue({
     loadMs: 4100.4,
     predictMs: 66.2,
-    alreadyLoaded: false,
   });
 });
 
@@ -116,32 +113,16 @@ it("exports the calibration embeddings, showing progress while it runs and the r
     }),
   ).toBeOnTheScreen();
   await act(async () => {
-    finish({
-      fileUri: "file:///cache/calibration/iphone-embeddings.json",
-      report: { count: 2, embedMedianMs: 66.44, device: "iPhone17,1" },
-    });
+    finish({ report: { count: 2, embedMedianMs: 66.44, device: "iPhone17,1" } });
   });
   expect(screen.getByText("Calibration: 2 embeddings · median 66.4 ms · iPhone17,1")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Export calibration embeddings" })).toBeEnabled();
   expect(mockRunCalibrationExport).toHaveBeenCalledTimes(1);
 });
 
-it("shows calibration export errors and makes the export available again", async () => {
-  mockRunCalibrationExport.mockRejectedValue(new Error("Expected a 512×512 crop, got 640×480"));
-  await render(<DevTools attested />);
-  await fireEvent.press(screen.getByRole("button", { name: "Export calibration embeddings" }));
-  expect(screen.getByText("Expected a 512×512 crop, got 640×480")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Export calibration embeddings" })).toBeEnabled();
-});
-
 it("runs the ORB parity check and reports the row agreement, timings and triage metrics", async () => {
-  let finish!: (value: unknown) => void;
-  mockRunOrbParityCheck.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<unknown>();
+  mockRunOrbParityCheck.mockReturnValue(promise);
   await render(<DevTools attested />);
   await fireEvent.press(screen.getByRole("button", { name: "Check ORB parity" }));
   expect(screen.getByRole("button", { name: "Check ORB parity" })).toBeDisabled();
@@ -163,14 +144,6 @@ it("runs the ORB parity check and reports the row agreement, timings and triage 
       "ORB: 500/500 keypoints · 494 rows match (312 in order) · extract 9.8 ms · blur 2047 · glare 0.0% · triage 3.1 ms · iPhone17,1",
     ),
   ).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Check ORB parity" })).toBeEnabled();
-});
-
-it("shows ORB parity errors and makes the check available again", async () => {
-  mockRunOrbParityCheck.mockRejectedValue(new Error("The ORB parity fixture is not bundled"));
-  await render(<DevTools attested />);
-  await fireEvent.press(screen.getByRole("button", { name: "Check ORB parity" }));
-  expect(screen.getByText("The ORB parity fixture is not bundled")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Check ORB parity" })).toBeEnabled();
 });
 

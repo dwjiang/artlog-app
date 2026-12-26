@@ -41,13 +41,11 @@ namespace margelo::nitro::visionrect {
    */
   struct TextRecognition final {
   public:
-    double width     SWIFT_PRIVATE;
-    double height     SWIFT_PRIVATE;
     std::vector<TextLine> lines     SWIFT_PRIVATE;
 
   public:
     TextRecognition() = default;
-    explicit TextRecognition(double width, double height, std::vector<TextLine> lines): width(width), height(height), lines(lines) {}
+    explicit TextRecognition(std::vector<TextLine> lines): lines(lines) {}
 
   public:
     friend bool operator==(const TextRecognition& lhs, const TextRecognition& rhs) = default;
@@ -63,15 +61,11 @@ namespace margelo::nitro {
     static inline margelo::nitro::visionrect::TextRecognition fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::visionrect::TextRecognition(
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "width"))),
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "height"))),
         JSIConverter<std::vector<margelo::nitro::visionrect::TextLine>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lines")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::visionrect::TextRecognition& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "width"), JSIConverter<double>::toJSI(runtime, arg.width));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "height"), JSIConverter<double>::toJSI(runtime, arg.height));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "lines"), JSIConverter<std::vector<margelo::nitro::visionrect::TextLine>>::toJSI(runtime, arg.lines));
       return obj;
     }
@@ -83,8 +77,6 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "width")))) return false;
-      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "height")))) return false;
       if (!JSIConverter<std::vector<margelo::nitro::visionrect::TextLine>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lines")))) return false;
       return true;
     }

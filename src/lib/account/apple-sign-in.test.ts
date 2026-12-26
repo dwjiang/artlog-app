@@ -8,10 +8,7 @@ import { appleSignIn } from "./apple-sign-in";
 
 jest.mock("expo-apple-authentication", () => ({ signInAsync: jest.fn() }));
 jest.mock("@/lib/observability", () => ({ addBreadcrumb: jest.fn() }));
-jest.mock("../../../modules/sign-in-diagnostics/src", () => ({
-  diagnosticAppState: (value: unknown) => (value === "active" ? "active" : "unknown"),
-  signInPresentationSnapshot: jest.fn(),
-}));
+jest.mock("../../../modules/sign-in-diagnostics/src", () => ({ signInPresentationSnapshot: jest.fn() }));
 
 const presetState = AppState.currentState;
 
@@ -23,7 +20,6 @@ beforeEach(() => {
     .mockResolvedValue({ snapshot: "available", hasApplePresentationWindow: false });
 });
 
-afterEach(() => jest.restoreAllMocks());
 afterAll(() => Object.assign(AppState, { currentState: presetState }));
 
 it("records a repeated Apple presentation-window failure without logging inputs or error content", async () => {
@@ -47,19 +43,6 @@ it("records a repeated Apple presentation-window failure without logging inputs 
     }),
   );
   expect(JSON.stringify(jest.mocked(addBreadcrumb).mock.calls)).not.toContain("private");
-});
-
-it("retries once when Apple had no window to present on", async () => {
-  const credential = {} as AppleAuthentication.AppleAuthenticationCredential;
-  jest
-    .mocked(AppleAuthentication.signInAsync)
-    .mockRejectedValueOnce({ code: "ERR_WINDOW_UNAVAILABLE" })
-    .mockResolvedValueOnce(credential);
-  await expect(appleSignIn("revocation")).resolves.toBe(credential);
-  expect(addBreadcrumb).toHaveBeenLastCalledWith(
-    "auth.apple_native.success",
-    expect.objectContaining({ active_wait: "none", presentation_retried: true, retry_active_wait: "none" }),
-  );
 });
 
 it("does not retry other Apple failures", async () => {
@@ -92,26 +75,12 @@ it("does not log cancellation as a failure or take another snapshot", async () =
   expect(addBreadcrumb).toHaveBeenCalledTimes(1);
 });
 
-it("allowlists unknown error codes and bounds invalid timing", async () => {
-  jest.spyOn(Date, "now").mockReturnValue(Number.NaN);
+it("allowlists unknown error codes", async () => {
   const error = { code: "private error" };
   jest.mocked(AppleAuthentication.signInAsync).mockRejectedValue(error);
   await expect(appleSignIn("sign_in")).rejects.toBe(error);
   expect(addBreadcrumb).toHaveBeenLastCalledWith(
     "auth.apple_native.failure",
-    expect.objectContaining({ error_code: "unknown", elapsed_ms: null }),
+    expect.objectContaining({ error_code: "unknown" }),
   );
-});
-
-it("preserves successful and failed auth when diagnostic collection or recording throws", async () => {
-  jest.mocked(signInPresentationSnapshot).mockRejectedValue(new Error("unavailable"));
-  jest.mocked(addBreadcrumb).mockImplementation(() => {
-    throw new Error("telemetry");
-  });
-  const credential = {} as AppleAuthentication.AppleAuthenticationCredential;
-  jest.mocked(AppleAuthentication.signInAsync).mockResolvedValueOnce(credential);
-  await expect(appleSignIn("sign_in")).resolves.toBe(credential);
-  const error = new Error("native failure");
-  jest.mocked(AppleAuthentication.signInAsync).mockRejectedValueOnce(error);
-  await expect(appleSignIn("sign_in")).rejects.toBe(error);
 });

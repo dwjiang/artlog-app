@@ -69,34 +69,31 @@ def _thresholds(probabilities: np.ndarray, truth: np.ndarray):
     scores = probabilities[order]
     ends = np.r_[np.flatnonzero(np.diff(scores)), len(scores) - 1]
     true_positives = np.cumsum(truth[order])[ends]
-    return scores[ends], true_positives, ends + 1
+    return scores[ends], true_positives
 
 
 def choose_confident(
     probabilities: np.ndarray,
     truth: np.ndarray,
     allowed: np.ndarray,
+    competitor_probabilities: np.ndarray,
     *,
     target: float = 0.99,
-    competitor_probabilities: np.ndarray | None = None,
 ) -> float | None:
     if not allowed.any():
         return None
     scores = probabilities[allowed]
-    if competitor_probabilities is None:
-        thresholds, positives, totals = _thresholds(scores, truth[allowed])
-    else:
-        competitors = np.minimum(competitor_probabilities[allowed], scores)
-        thresholds = np.unique(np.r_[scores, competitors[np.isfinite(competitors)]])[::-1]
-        correct = truth[allowed].astype(bool)
-        # A winner is confident exactly when competitor < cutoff <= score. Count these
-        # intervals at both endpoints without an O(queries²) threshold sweep.
-        totals = np.searchsorted(np.sort(competitors), thresholds) - np.searchsorted(
-            np.sort(scores), thresholds
-        )
-        positives = np.searchsorted(np.sort(competitors[correct]), thresholds) - np.searchsorted(
-            np.sort(scores[correct]), thresholds
-        )
+    competitors = np.minimum(competitor_probabilities[allowed], scores)
+    thresholds = np.unique(np.r_[scores, competitors[np.isfinite(competitors)]])[::-1]
+    correct = truth[allowed].astype(bool)
+    # A winner is confident exactly when competitor < cutoff <= score. Count these
+    # intervals at both endpoints without an O(queries²) threshold sweep.
+    totals = np.searchsorted(np.sort(competitors), thresholds) - np.searchsorted(
+        np.sort(scores), thresholds
+    )
+    positives = np.searchsorted(np.sort(competitors[correct]), thresholds) - np.searchsorted(
+        np.sort(scores[correct]), thresholds
+    )
     precision = np.divide(positives, totals, out=np.zeros(len(totals)), where=totals > 0)
     passing = np.flatnonzero((totals > 0) & (precision >= target))
     return float(thresholds[passing[-1]]) if len(passing) else None
@@ -106,14 +103,13 @@ def choose_soft(
     probabilities: np.ndarray,
     truth: np.ndarray,
     *,
-    answerable: int | None = None,
+    answerable: int,
     target: float = 0.9,
 ) -> float | None:
     """Recall counts only answerable queries: an out-of-index query has no correct answer."""
-    answerable = len(truth) if answerable is None else answerable
     if not len(truth) or not answerable:
         return None
-    thresholds, positives, _ = _thresholds(probabilities, truth)
+    thresholds, positives = _thresholds(probabilities, truth)
     passing = np.flatnonzero(positives / answerable >= target)
     return float(thresholds[passing[0]]) if len(passing) else None
 
@@ -279,7 +275,7 @@ def train(rows: list[dict], *, seed: int = 20260911) -> TrainingResult:
     auc = float(roc_auc_score(y[held_ids], probabilities))
     errors = []
     if auc < 0.9:
-        errors.append(f"STOP: held-out AUC {auc:.6f} < 0.9; do not ship v2")
+        errors.append(f"STOP: held-out AUC {auc:.6f} < 0.9; do not ship {VERSION}")
     if confident is None:
         errors.append("No confident threshold reaches precision >= 0.99 with nonzero support")
     if soft is None:

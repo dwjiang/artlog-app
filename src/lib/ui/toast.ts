@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { announce } from "./announce";
 import { playErrorHaptic } from "./haptics";
 
 export type ToastAction = { label: string; onPress: () => void };
@@ -37,6 +38,8 @@ const liftSnapshot = (): ToastLift | undefined => lifts.at(-1);
 export function showToast(message: string, action?: ToastAction, image?: string) {
   current = { id: ++nextId, message, action, image };
   emit();
+  // Announced here because a sheet's layer and the root layer can both be drawing the toast.
+  announce(message);
   scheduleDismissal();
 }
 

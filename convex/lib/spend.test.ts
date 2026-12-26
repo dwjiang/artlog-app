@@ -1,13 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { internal } from "../_generated/api";
 import { harness } from "../test.helpers";
-import { addSpend, assertUnderCap, dailyCap, reconcileSpend, recordSpend, spentToday, utcDay } from "./spend";
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
-});
+import { addSpend, assertUnderCap, dailyCap, reconcileSpend, spentToday, utcDay } from "./spend";
 
 describe("daily spend", () => {
   it("formats the UTC day and reads caps from the environment with defaults", () => {
@@ -20,25 +15,13 @@ describe("daily spend", () => {
     expect(dailyCap("tavily")).toBe(2000);
   });
 
-  it("accumulates the day's spend across its shards", async () => {
-    const t = harness();
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 2, tavilyCredits: 1 }));
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 3 }));
-
-    const rows = await t.run((ctx) => ctx.db.query("dailySpend").collect());
-    expect(rows.length).toBeGreaterThanOrEqual(1);
-    expect(rows.every((row) => row.day === utcDay())).toBe(true);
-    expect(await t.run((ctx) => spentToday(ctx, "tokenFactory"))).toBe(5);
-    expect(await t.run((ctx) => spentToday(ctx, "tavily"))).toBe(1);
-  });
-
   it("trips the cap at the configured value", async () => {
     vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "3");
     const t = harness();
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 2 }));
+    await t.run((ctx) => addSpend(ctx, "tokenFactory", 2));
     await expect(t.run((ctx) => assertUnderCap(ctx, "tokenFactory"))).resolves.toBeNull();
 
-    await t.run((ctx) => recordSpend(ctx, { tokenFactoryCalls: 1 }));
+    await t.run((ctx) => addSpend(ctx, "tokenFactory", 1));
     await expect(t.run((ctx) => assertUnderCap(ctx, "tokenFactory"))).rejects.toMatchObject({
       data: { code: "spend_cap", kind: "tokenFactory", spent: 3, cap: 3 },
     });

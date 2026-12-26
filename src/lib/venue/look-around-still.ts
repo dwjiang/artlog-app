@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
 import { withTimeout } from "@/lib/with-timeout";
 
-import { getLookAround, isExpectedLookAroundError } from "../../../modules/look-around/src";
+import { getLookAround, isExpectedLookAroundError, isLookAroundStorageError } from "../../../modules/look-around/src";
 
 // Apple draws its Maps logo at a fixed size, so a larger still shows it smaller once fitted to the same spot. Small
 // spots keep the small still, where a smaller logo would stop being legible.
@@ -24,31 +25,15 @@ type Job = { key: string; lat: number; lng: number; size: LookAroundStillSize; o
 
 // A file URI, or null where Apple has no imagery, by place and size.
 const stills = new Map<string, string | null>();
-const listeners = new Set<() => void>();
+const listeners = createListeners();
 const waiting: Job[] = [];
 const pending = new Map<string, Job>();
 let active = 0;
 let storageRetryAt = 0;
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
 function fail(job: Job) {
   pending.delete(job.key);
   for (const onFailure of job.onFailure) onFailure();
-}
-
-function isFullVolumeWrite(cause: unknown): boolean {
-  return (
-    cause instanceof Error
-    && "code" in cause
-    && cause.code === "ERR_UNEXPECTED"
-    && /\b(?:couldn['’]t|could not) be saved because the volume is (?:out of space|full)\b/i.test(cause.message)
-  );
 }
 
 function takeNext() {
@@ -72,10 +57,10 @@ function takeNext() {
         (uri) => {
           pending.delete(job.key);
           stills.set(job.key, uri);
-          for (const listener of listeners) listener();
+          listeners.emit();
         },
         (cause: unknown) => {
-          if (isFullVolumeWrite(cause)) {
+          if (isLookAroundStorageError(cause)) {
             const now = Date.now();
             if (now >= storageRetryAt) {
               storageRetryAt = now + STORAGE_RETRY_MS;
@@ -110,7 +95,7 @@ export function useLookAroundStill(
   const lng = place?.lng;
   const key = id === undefined ? undefined : `${id}:${size}`;
   const available = getLookAround() !== undefined;
-  const still = useSyncExternalStore(subscribe, () => (key === undefined ? undefined : stills.get(key)));
+  const still = useSyncExternalStore(listeners.subscribe, () => (key === undefined ? undefined : stills.get(key)));
   const [failedKey, setFailedKey] = useState<string>();
   useEffect(() => {
     if (key === undefined || lat === undefined || lng === undefined || !available || stills.has(key)) return;

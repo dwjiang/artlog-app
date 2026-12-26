@@ -1,17 +1,20 @@
 import { useAuthToken } from "@convex-dev/auth/react";
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
 import { useEffect, useState } from "react";
 import { Image } from "react-native";
 
 import { selectAllArtworkPhotos } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { captureOwner, useLocalOwner, useOwnerGeneration, useServerScope } from "@/lib/account/owner-store";
 import { captureFileUri } from "@/lib/files/photos";
 import { convexErrorCode } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
+import { useSocialQuery } from "@/lib/social/use-social-query";
 import { socialErrorMessage } from "@/shared/social/errors";
 import type { WallPiece } from "@/shared/wall/arrangement";
 
+import { api } from "../../../convex/_generated/api";
 import { publishClaimedWall } from "./claimed-wall";
 import { useArtworkFrames } from "./use-artwork-frames";
 import { useWallRepository } from "./use-wall-repository";
@@ -21,6 +24,15 @@ import type { OwnerWall } from "./wall-transport";
 // Only an account's wall is published; a signed-out wall stays on this iPhone.
 function isPublished(wall: OwnerWall | WallDraft | null): wall is OwnerWall {
   return !!wall && "profileId" in wall;
+}
+
+async function measureAspect(path: string) {
+  try {
+    const size = await Image.getSize(captureFileUri(path));
+    return size.width / size.height;
+  } catch {
+    return 1;
+  }
 }
 
 function loadFailure(cause: unknown, signedIn: boolean) {
@@ -35,22 +47,33 @@ function loadFailure(cause: unknown, signedIn: boolean) {
   };
 }
 
-export function useCollectionWall(works: SavedWork[]) {
+export function useCollectionWall(works: readonly SavedWork[]) {
   const owner = useLocalOwner();
   const generation = useOwnerGeneration();
   const serverScope = useServerScope();
   const token = useAuthToken();
   const state = useWallRepository();
   const signedIn = owner.startsWith("account:");
+  const [newProfileId, setNewProfileId] = useState<string>();
   // Identifies the wall read the effect owes for the current owner session; an account's is unset until it can be read.
   // A token rotation alone keeps the session valid, so it must not trigger another read.
-  const loadKey = !signedIn || (token && serverScope) ? generation : undefined;
+  const loadKey = !signedIn || (token && serverScope) ? `${generation}:${newProfileId ?? ""}` : undefined;
   const published = isPublished(state.acknowledged) ? state.acknowledged : null;
   const [photoAspects, setPhotoAspects] = useState<Record<string, number>>({});
-  const [loadedKey, setLoadedKey] = useState<number>();
+  const [loadedKey, setLoadedKey] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [profileRequired, setProfileRequired] = useState(false);
+
+  // The server has no wall for an account without a profile. Once a profile is created, on any screen or phone, the wall
+  // is read again.
+  const account = useSocialQuery(
+    api.accounts.me,
+    profileRequired && loadedKey === loadKey ? {} : "skip",
+    `${generation}`,
+  );
+  const profileId = account.data?.profileId;
+  if (profileId && profileId !== newProfileId) setNewProfileId(profileId);
 
   useEffect(() => {
     if (!loadKey) return;
@@ -86,45 +109,38 @@ export function useCollectionWall(works: SavedWork[]) {
     const session = captureOwner();
     setError(undefined);
     setRefreshing(true);
-    try {
-      await state.repository.refresh();
-      if (session.isCurrent()) {
+    // No try/finally here: the React Compiler skips a hook that has one, and every read would redraw the whole wall.
+    await state.repository
+      .refresh()
+      .then(() => {
+        if (!session.isCurrent()) return;
         setProfileRequired(false);
         void publishClaimedWall(state.repository);
-      }
-    } catch (cause) {
-      if (!session.isCurrent()) return;
-      reportError(cause, "wall.load");
-      const failure = loadFailure(cause, signedIn);
-      setProfileRequired(failure.profileRequired);
-      setError(failure.error);
-    } finally {
-      if (session.isCurrent()) setRefreshing(false);
-    }
+      })
+      .catch((cause: unknown) => {
+        if (!session.isCurrent()) return;
+        reportError(cause, "wall.load");
+        const failure = loadFailure(cause, signedIn);
+        setProfileRequired(failure.profileRequired);
+        setError(failure.error);
+      });
+    if (session.isCurrent()) setRefreshing(false);
   }
 
-  const draft =
-    state.layoutDraft
-    ?? (state.acknowledged
-      ? {
-          color: state.acknowledged.color,
-          pattern: state.acknowledged.pattern,
-          items: state.acknowledged.items.map(({ placementId, photoLocalId, saveLocalId, layout }) => ({
-            placementId,
-            photoLocalId,
-            saveLocalId,
-            layout,
-          })),
-        }
-      : null);
+  const { acknowledged, layoutDraft } = state;
+  // A wall saved on another screen arrives here too and settles a failed read. An unsaved change keeps its error.
+  const [settled, setSettled] = useState(acknowledged);
+  if (settled !== acknowledged) {
+    setSettled(acknowledged);
+    if (!layoutDraft) setError(undefined);
+  }
 
-  const frameOf = useArtworkFrames(owner, (state.layoutDraft ?? state.acknowledged)?.items);
+  const draft: WallDraft | null = layoutDraft ?? acknowledged;
+  const frameOf = useArtworkFrames(owner, draft?.items);
 
   const albumPhotos = useLiveQuery(selectAllArtworkPhotos(owner), [owner]);
-  useEffect(() => {
-    if (albumPhotos.error) reportError(albumPhotos.error, "wall.photos.load");
-  }, [albumPhotos.error]);
-  const albumPhoto = (saveLocalId: string, photoLocalId?: string) =>
+  useReportError(albumPhotos.error, "wall.photos.load");
+  const albumPhoto = (saveLocalId: string, photoLocalId?: string | null) =>
     photoLocalId
       ? albumPhotos.data.find(
           (row) => row.owner === owner && row.savedLocalId === saveLocalId && row.localId === photoLocalId,
@@ -132,9 +148,20 @@ export function useCollectionWall(works: SavedWork[]) {
       : undefined;
   const wallPhotoPath = (saveLocalId: string, photoLocalId?: string) => {
     const work = works.find((row) => row.owner === owner && row.localId === saveLocalId);
-    const photo = albumPhoto(saveLocalId, photoLocalId);
-    if (work?.cropPath && (!photoLocalId || photoLocalId === work.cropPhotoLocalId)) return work.cropPath;
-    return photo?.path;
+    if (!photoLocalId) {
+      // With no photo picked the crop stands in, unless its photo is a wall label or was deleted: visitors see the
+      // catalog image instead.
+      const source = albumPhoto(saveLocalId, work?.cropPhotoLocalId);
+      const standsIn = !work?.cropPhotoLocalId || (source && source.kind !== "label");
+      return standsIn ? work?.cropPath : undefined;
+    }
+    if (work?.cropPath && photoLocalId === work.cropPhotoLocalId) return work.cropPath;
+    return albumPhoto(saveLocalId, photoLocalId)?.path;
+  };
+  /** The proportions the wall would draw with this photo picked, or none; unknown until the file is on this iPhone. */
+  const measurePhoto = async (saveLocalId: string, photoLocalId?: string) => {
+    const path = wallPhotoPath(saveLocalId, photoLocalId);
+    return path ? measureAspect(path) : undefined;
   };
   const photoPaths = JSON.stringify(
     (draft?.items ?? []).flatMap((item) => {
@@ -145,14 +172,7 @@ export function useCollectionWall(works: SavedWork[]) {
   useEffect(() => {
     let active = true;
     void Promise.all(
-      [...new Set(JSON.parse(photoPaths) as string[])].map(async (path) => {
-        try {
-          const size = await Image.getSize(captureFileUri(path));
-          return [path, size.width / size.height] as const;
-        } catch {
-          return [path, 1] as const;
-        }
-      }),
+      [...new Set(JSON.parse(photoPaths) as string[])].map(async (path) => [path, await measureAspect(path)] as const),
     ).then((entries) => {
       if (active) setPhotoAspects(Object.fromEntries(entries));
     });
@@ -193,6 +213,7 @@ export function useCollectionWall(works: SavedWork[]) {
   return {
     ...state,
     acknowledged: published,
+    saving: state.pending || !!state.savingElsewhere,
     signedIn,
     loading: refreshing || (loadKey !== undefined && loadedKey !== loadKey),
     error,
@@ -201,6 +222,7 @@ export function useCollectionWall(works: SavedWork[]) {
     refresh,
     draft,
     frameOf,
+    measurePhoto,
     pieces,
   };
 }

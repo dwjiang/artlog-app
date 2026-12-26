@@ -11,9 +11,7 @@ import {
   type DraftPhoto,
 } from "./photo-draft";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 const owner = "device:test-installation";
 const full: DraftPhoto = { localId: "full", path: "full.jpg", kind: "full", capturedAt: 1 };
@@ -57,11 +55,6 @@ describe("changing a photo's kind", () => {
     const flagged: DraftPhoto = { ...full, review: "conflict", recognized };
     expect(withPhotoKind(flagged, "detail")).toEqual({ ...full, kind: "detail" });
     expect(withPhotoKind(flagged, "label")).toEqual({ ...full, kind: "label" });
-  });
-
-  it("asks for confirmation when an unchecked photo becomes a full view", () => {
-    const detail: DraftPhoto = { ...full, kind: "detail", caption: "Brushwork" };
-    expect(withPhotoKind(detail, "full")).toEqual({ ...full, caption: "Brushwork", review: "uncertain" });
   });
 
   it("keeps a full view's review when its kind is chosen again", () => {

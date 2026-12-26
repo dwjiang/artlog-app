@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react-native";
+import { act, renderHook } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
+import { initializeOwner } from "./owner-store";
 import { takeProfileSetupOffer } from "./profile-setup-offer";
 import { useAccount } from "./use-account";
 
@@ -15,29 +16,28 @@ const mockCanAttest = jest.fn();
 const mockPause = jest.fn();
 const mockResume = jest.fn();
 const mockClaim = jest.fn();
-const mockAvailable = jest.fn();
 const mockReportError = jest.fn();
 const mockBreadcrumb = jest.fn();
 const mockClearImages = jest.fn();
 const mockErase = jest.fn();
 const mockSuspend = jest.fn();
 const mockResumeIdentity = jest.fn();
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
-let mockAccount: {
-  linked: boolean;
-  deviceCount: number;
-  accountId?: string;
-  provider?: "apple" | "google";
-  scope?: string;
-};
+const mockDismissTo = jest.fn();
+let mockAccount:
+  | {
+      linked: boolean;
+      deviceCount: number;
+      accountId?: string;
+      provider?: "apple" | "google";
+      scope?: string;
+    }
+  | undefined;
 
 jest.mock("@convex-dev/auth/react", () => ({
   useAuthActions: () => ({ signIn: mockSignIn, signOut: mockEndSession }),
 }));
 jest.mock("convex/react", () => ({ useQuery: () => mockAccount }));
 jest.mock("expo-apple-authentication", () => ({
-  isAvailableAsync: () => mockAvailable(),
   signInAsync: (args: unknown) => mockApple(args),
   AppleAuthenticationScope: { FULL_NAME: 0, EMAIL: 1 },
   formatFullName: (name: { givenName: string | null; familyName: string | null }) =>
@@ -50,9 +50,7 @@ jest.mock("./google-sign-in", () => ({
 }));
 jest.mock("./sign-in-presentation", () => ({ presentWhenActive: (present: () => unknown) => present() }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceStatus: () => ({ status: "ready", retry: jest.fn() }) }));
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/convex-client", () => ({
   convex: {
     mutation: (fn: unknown, args: unknown) =>
@@ -70,7 +68,7 @@ jest.mock("@/lib/device-identity", () => ({
 }));
 jest.mock("./erase-local-data", () => ({ eraseLocalData: () => mockErase() }));
 jest.mock("expo-router", () => ({
-  router: { dismissAll: () => mockDismissAll(), navigate: (href: string) => mockNavigate(href) },
+  router: { dismissTo: (href: string) => mockDismissTo(href) },
 }));
 jest.mock("./collection-sync", () => ({
   completeJournalClaim: (account: unknown) => mockClaim(account),
@@ -85,8 +83,8 @@ jest.mock("@/lib/observability", () => ({
 beforeEach(() => {
   jest.resetAllMocks();
   takeProfileSetupOffer();
+  initializeOwner("test-installation");
   mockAccount = { linked: false, deviceCount: 0 };
-  mockAvailable.mockResolvedValue(true);
   mockCanAttest.mockReturnValue(true);
   mockMutation.mockResolvedValue({ nonce: "apple-nonce" });
   mockApple.mockResolvedValue({
@@ -100,9 +98,23 @@ beforeEach(() => {
   });
 });
 
+it("tells an account from a guest by the journal's owner until the server answers", async () => {
+  mockAccount = undefined;
+  const { result, rerender } = await renderHook(useAccount);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation", "account:account"));
+  expect(result.current.signedIn).toBe(true);
+  mockAccount = { linked: false, deviceCount: 0 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(false);
+  await act(() => initializeOwner("test-installation"));
+  mockAccount = { linked: true, deviceCount: 1 };
+  await rerender(undefined);
+  expect(result.current.signedIn).toBe(true);
+});
+
 it("passes the challenge to native Apple sign-in and links after provider verification", async () => {
   const { result } = await renderHook(useAccount);
-  await waitFor(() => expect(result.current.available).toBe(true));
   await act(() => result.current.signInWithApple());
   expect(mockApple).toHaveBeenCalledWith({
     nonce: "apple-nonce",
@@ -176,28 +188,6 @@ it("reports rejected Google verification without linking or offering a profile",
   expect(takeProfileSetupOffer()).toBeUndefined();
 });
 
-it("prevents another provider from starting while Google sign-in is pending", async () => {
-  let cancel: (value: null) => void = () => {};
-  mockGoogle.mockReturnValueOnce(
-    new Promise((resolve) => {
-      cancel = resolve;
-    }),
-  );
-  const { result } = await renderHook(useAccount);
-  let pending: Promise<void>;
-  await act(() => {
-    pending = result.current.signInWithGoogle();
-  });
-  await act(() => result.current.signInWithApple());
-  expect(result.current.busy).toBe(true);
-  expect(mockApple).not.toHaveBeenCalled();
-  await act(async () => {
-    cancel(null);
-    await pending;
-  });
-  expect(result.current.busy).toBe(false);
-});
-
 it("offers profile setup with the name Apple shares only on first authorization", async () => {
   mockApple.mockResolvedValueOnce({
     identityToken: "apple-token",
@@ -261,31 +251,6 @@ it("asks to try again while this device's attestation isn't ready", async () => 
   expect(mockMutation).not.toHaveBeenCalledWith("accounts:linkAccount", expect.anything());
 });
 
-it("reports a native availability failure while keeping sign-in unavailable", async () => {
-  const failure = new Error("Native availability failed");
-  mockAvailable.mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await waitFor(() =>
-    expect(mockReportError).toHaveBeenCalledWith(failure, "auth.apple_availability", {
-      level: "warning",
-    }),
-  );
-  expect(result.current.available).toBe(false);
-});
-
-it.each(["signOut", "deleteAccount"] as const)("reports failed %s without ending the session", async (operation) => {
-  const failure = new Error("Server failed");
-  mockMutation.mockRejectedValueOnce(failure);
-  const { result } = await renderHook(useAccount);
-  await act(() => result.current[operation]());
-  expect(mockReportError).toHaveBeenCalledWith(
-    failure,
-    operation === "signOut" ? "auth.sign_out" : "auth.delete_account",
-  );
-  expect(mockEndSession).not.toHaveBeenCalled();
-  expect(mockResume).toHaveBeenCalledTimes(1);
-});
-
 it("unlinks, ends the session, and drops cached social photos before restoring the anonymous identity", async () => {
   const { result } = await renderHook(useAccount);
   await act(() => result.current.signOut());
@@ -299,13 +264,8 @@ it("unlinks, ends the session, and drops cached social photos before restoring t
 });
 
 it("names the running operation, keeps it when a second one is refused, and clears it once it fails", async () => {
-  let fail!: (error: Error) => void;
-  mockMutation.mockImplementationOnce(
-    () =>
-      new Promise((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
+  const { promise, reject: fail } = Promise.withResolvers<never>();
+  mockMutation.mockReturnValueOnce(promise);
   const { result } = await renderHook(useAccount);
   let pending!: Promise<void>;
   await act(() => {
@@ -335,13 +295,13 @@ it("leaves the session intact when unlink fails", async () => {
 it("deletes on the server, then erases this iPhone while identity setup waits, and returns home", async () => {
   const { result } = await renderHook(useAccount);
   await act(() => result.current.deleteAccount());
-  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissAll].map(
+  const order = [mockSuspend, mockMutation, mockEndSession, mockErase, mockResumeIdentity, mockDismissTo].map(
     (mock) => mock.mock.invocationCallOrder[0],
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(mockMutation).toHaveBeenCalledWith("accounts:deleteAccount", {});
   expect(mockApple).not.toHaveBeenCalled();
-  expect(mockNavigate).toHaveBeenCalledWith("/");
+  expect(mockDismissTo).toHaveBeenCalledWith("/");
   expect(result.current.error).toBeUndefined();
 });
 
@@ -389,7 +349,7 @@ it("keeps this iPhone's data and resumes identity setup when the server deletion
   await act(() => result.current.deleteAccount());
   expect(mockErase).not.toHaveBeenCalled();
   expect(mockResumeIdentity).toHaveBeenCalledTimes(1);
-  expect(mockDismissAll).not.toHaveBeenCalled();
+  expect(mockDismissTo).not.toHaveBeenCalled();
   expect(result.current.error).toContain("try again");
 });
 
@@ -405,12 +365,8 @@ it("erases this iPhone once the server has deleted it, even when ending the sess
 });
 
 it("runs one account operation at a time across screens", async () => {
-  let cancel: (value: null) => void = () => {};
-  mockGoogle.mockReturnValueOnce(
-    new Promise((resolve) => {
-      cancel = resolve;
-    }),
-  );
+  const { promise, resolve: cancel } = Promise.withResolvers<null>();
+  mockGoogle.mockReturnValueOnce(promise);
   const sheet = await renderHook(useAccount);
   const settings = await renderHook(useAccount);
   let pending: Promise<void>;

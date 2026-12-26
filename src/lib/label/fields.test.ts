@@ -4,12 +4,10 @@ import {
   confirmedLabelForm,
   differsFromFlow,
   formStateFromFlow,
-  formStateFromValues,
   isEdited,
   setFieldValue,
   toConfirmedFields,
   toSubmittedFields,
-  toVerifyInput,
 } from "./fields";
 
 const verified: LabelFlowDisplay = {
@@ -31,26 +29,6 @@ const verified: LabelFlowDisplay = {
   },
 };
 
-it("starts from the verifier’s values, leaving unread fields blank", () => {
-  const state = formStateFromFlow(verified);
-  expect(state.title).toEqual({
-    value: "The Thinker",
-    original: "The Thinker",
-    evidence: "accession",
-  });
-  expect(state.date).toMatchObject({
-    value: "1880",
-    evidence: "weak",
-  });
-  expect(state.accession).toEqual({
-    value: "",
-    original: "",
-    evidence: undefined,
-  });
-  expect(isEdited(state.title)).toBe(false);
-  expect(isEdited(state.date)).toBe(false);
-});
-
 it("typing over a verified field marks it edited and typing the verified value back clears it", () => {
   const base = formStateFromFlow(verified);
   const changed = setFieldValue(base, "title", "The Thinker, cast");
@@ -60,19 +38,12 @@ it("typing over a verified field marks it edited and typing the verified value b
     edited: true,
   });
   const restored = setFieldValue(changed, "title", " The Thinker ");
-  expect(restored.title).toEqual({ value: " The Thinker ", original: "The Thinker", evidence: "accession" });
+  expect(restored.title).toEqual({ value: " The Thinker ", original: "The Thinker" });
   expect(isEdited(restored.title)).toBe(false);
   expect(toSubmittedFields(restored)?.title).toEqual({
     value: "The Thinker",
     edited: false,
   });
-});
-
-it("typing over an unverified field marks it edited and reverting clears it", () => {
-  let state = setFieldValue(formStateFromFlow(verified), "medium", "bronze, cast 1916");
-  expect(isEdited(state.medium)).toBe(true);
-  state = setFieldValue(state, "medium", " bronze ");
-  expect(isEdited(state.medium)).toBe(false);
 });
 
 it("builds the contribution’s fields with per-field edit flags and needs a title and an artist", () => {
@@ -92,15 +63,14 @@ it("builds the contribution’s fields with per-field edit flags and needs a tit
   expect(canShareLabel(setFieldValue(base, "artist", ""))).toBe(false);
 });
 
-it("confirms any titled details, trimmed, and nothing without a title", () => {
+it("confirms any titled details, trimmed", () => {
   const base = formStateFromFlow(verified);
   expect(toConfirmedFields(setFieldValue(setFieldValue(base, "artist", ""), "title", " The Thinker "))).toEqual({
     title: "The Thinker",
     date: "1880",
     medium: "bronze",
   });
-  expect(toConfirmedFields(setFieldValue(base, "title", "  "))).toBeNull();
-  expect(toConfirmedFields(formStateFromValues({ title: "Harbour at dusk" }))).toEqual({ title: "Harbour at dusk" });
+  expect(toConfirmedFields(setFieldValue(base, "title", " "))).toBeNull();
 });
 
 it("rebuilds confirmed label details against the reading, so only changed fields count as edited", () => {
@@ -112,16 +82,10 @@ it("rebuilds confirmed label details against the reading, so only changed fields
   });
 });
 
-it("knows when the form differs from the stored flow and what to re-verify", () => {
+it("knows when the form differs from the stored flow", () => {
   const base = formStateFromFlow(verified);
   expect(differsFromFlow(base, verified)).toBe(false);
   expect(differsFromFlow(setFieldValue(base, "title", " The Thinker "), verified)).toBe(false);
   const changed = setFieldValue(base, "date", "1880–81");
   expect(differsFromFlow(changed, verified)).toBe(true);
-  expect(toVerifyInput(changed)).toEqual({
-    title: "The Thinker",
-    artist: "Auguste Rodin",
-    date: "1880–81",
-    medium: "bronze",
-  });
 });

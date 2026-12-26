@@ -3,7 +3,7 @@ import { artworkPhotos, savedWorks } from "@/db/schema";
 
 import { listKeptPhotos } from "./kept-photos";
 
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 
 it("finds kept photos across journals, keeps label kinds, and skips deleted works and photos", () => {
   db.insert(savedWorks)

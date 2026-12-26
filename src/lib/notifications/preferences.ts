@@ -1,10 +1,10 @@
 import { inArray } from "drizzle-orm";
 import { useSyncExternalStore } from "react";
-import { AppState, type NativeEventSubscription } from "react-native";
 
 import { db } from "@/db/client";
 import { setSetting } from "@/db/repos/settings";
 import { settings } from "@/db/schema";
+import { onForeground } from "@/lib/foreground";
 import { reportError } from "@/lib/observability";
 
 export type NotificationPreference =
@@ -30,10 +30,14 @@ const loading: NotificationPreferencesState = { failed: false };
 const listeners = new Set<() => void>();
 let state = loading;
 let latest = 0;
-let foreground: NativeEventSubscription | undefined;
+let stopRetrying: (() => void) | undefined;
 
 /** Every kind starts on; the system permission is the first gate. */
-export function readPreferences(rows: readonly { key: string; value: string }[]): NotificationPreferences {
+export async function getNotificationPreferences(): Promise<NotificationPreferences> {
+  const rows = await db
+    .select()
+    .from(settings)
+    .where(inArray(settings.key, Object.values(keys)));
   const off = new Set(rows.filter((row) => row.value === "off").map((row) => row.key));
   return {
     friends: !off.has(keys.friends),
@@ -43,15 +47,6 @@ export function readPreferences(rows: readonly { key: string; value: string }[])
     visitReminders: !off.has(keys.visitReminders),
     exhibitionReminders: !off.has(keys.exhibitionReminders),
   };
-}
-
-export async function getNotificationPreferences(): Promise<NotificationPreferences> {
-  return readPreferences(
-    await db
-      .select()
-      .from(settings)
-      .where(inArray(settings.key, Object.values(keys))),
-  );
 }
 
 export async function setNotificationPreference(preference: NotificationPreference, on: boolean): Promise<void> {
@@ -82,14 +77,14 @@ function subscribe(listener: () => void) {
   // Every mount rereads, and the result reaches every mounted hook, so one good read heals an earlier failure.
   load();
   // Without this retry, a failed read would hold back push registration and both reminder syncs until a switch changes.
-  foreground ??= AppState.addEventListener("change", (appState) => {
-    if (appState === "active" && state.failed) load();
+  stopRetrying ??= onForeground(() => {
+    if (state.failed) load();
   });
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
-    foreground?.remove();
-    foreground = undefined;
+    stopRetrying?.();
+    stopRetrying = undefined;
     // Writes made while nothing listens go unseen, so the next mount starts from loading rather than stale values.
     latest++;
     state = loading;

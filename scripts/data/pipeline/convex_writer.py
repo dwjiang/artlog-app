@@ -4,7 +4,7 @@ import logging
 import math
 import struct
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
 
@@ -35,7 +35,6 @@ VECTOR_CONTENT_TYPE = "application/vnd.artlog.embedding"
 ORB_CONTENT_TYPE = "application/octet-stream"
 
 Row = Mapping[str, Any]
-BatchCallback = Callable[[Sequence[Row], dict[str, str]], None]
 
 
 class Client(Protocol):
@@ -101,12 +100,15 @@ def is_transient(error: BaseException) -> bool:
 
 
 def is_size_rejection(error: BaseException) -> bool:
-    return any(
-        message in str(error).lower()
-        for message in (
+    if isinstance(error, UploadError):
+        return error.status == 413
+    message = str(error).lower()
+    # The Convex client puts the HTTP status first; other digits can be a host name or request ID.
+    return message.startswith("413 ") or any(
+        rejection in message
+        for rejection in (
             "request body too large",
             "request entity too large",
-            "413",
             "arguments too large",
             "argument size",
             "too many bytes written",
@@ -126,11 +128,7 @@ class ConvexWriter:
         attempts: int = 5,
         wait_max: float = 30.0,
         upload_client: httpx.Client | None = None,
-        feature_workers: int = FEATURE_BATCH_WORKERS,
-        upload_workers: int = UPLOAD_WORKERS,
     ):
-        if not 1 <= feature_workers <= 4 or not 1 <= upload_workers <= 32:
-            raise ValueError("Feature workers must be within 1..4 and upload workers within 1..32")
         if client is None:
             if not settings.convex_url or not settings.convex_deploy_key:
                 raise ValueError("CONVEX_URL and CONVEX_DEPLOY_KEY must be set")
@@ -140,8 +138,6 @@ class ConvexWriter:
         self.client = client
         self.upload_client = upload_client
         self._owns_upload_client = upload_client is None
-        self.feature_workers = feature_workers
-        self.upload_workers = upload_workers
         self._retrying = Retrying(
             stop=stop_after_attempt(attempts),
             wait=wait_exponential(multiplier=1, max=wait_max),
@@ -301,15 +297,15 @@ class ConvexWriter:
             self.upload_client = httpx.Client(
                 timeout=60,
                 limits=httpx.Limits(
-                    max_connections=self.upload_workers,
-                    max_keepalive_connections=self.upload_workers,
+                    max_connections=UPLOAD_WORKERS,
+                    max_keepalive_connections=UPLOAD_WORKERS,
                 ),
             )
         batches = iter(batches)
         pending = deque()
         with (
-            ThreadPoolExecutor(max_workers=self.upload_workers) as uploads,
-            ThreadPoolExecutor(max_workers=self.feature_workers) as preparation,
+            ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as uploads,
+            ThreadPoolExecutor(max_workers=FEATURE_BATCH_WORKERS) as preparation,
         ):
 
             def submit_next():
@@ -325,7 +321,7 @@ class ConvexWriter:
                 )
 
             try:
-                for _ in range(self.feature_workers):
+                for _ in range(FEATURE_BATCH_WORKERS):
                     submit_next()
                 while pending:
                     references = pending.popleft().result()
@@ -345,7 +341,6 @@ class ConvexWriter:
         fn: str,
         rows: Sequence[Row],
         batch_size: int = MAX_BATCH_ROWS,
-        on_batch: BatchCallback | None = None,
     ) -> dict[str, str]:
         if not 1 <= batch_size <= MAX_BATCH_ROWS:
             raise ValueError(f"batch_size must be within 1..{MAX_BATCH_ROWS}")
@@ -359,10 +354,6 @@ class ConvexWriter:
                 if fn in {"ingest:upsertDescriptors", "ingest:upsertVectors"}
                 else self.mutation
             )
-            result = call(fn, {"rows": list(batch)})
-            batch_ids = dict(result.get("ids", {})) if isinstance(result, Mapping) else {}
-            ids.update(batch_ids)
-            if on_batch is not None:
-                on_batch(batch, batch_ids)
+            ids.update(call(fn, {"rows": list(batch)})["ids"])
             log.info("%s: %d/%d rows", fn, min(start + batch_size, len(rows)), len(rows))
         return ids

@@ -1,8 +1,8 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
-import { isCountry, isRevision, isUuid, LIMITS, normalizeSearch } from "../journal/limits";
+import { isCountry, isRevision, isUuid, LIMITS, peopleSearch } from "../journal/limits";
 import { WALL_FRAMES } from "../wall/frames";
-import { avatarId } from "./avatars";
+import { avatarId, isAvatarId } from "./avatars";
 import { isAllowedIdentity } from "./offensive-text";
 import { isUsername } from "./username";
 
@@ -86,10 +86,6 @@ export const wallItemMediaContext = v.object({
   ...photoReference,
 });
 export const displayMediaContext = v.union(wallItemMediaContext, sharedVisitMediaContext);
-export const mediaContext = v.union(
-  v.object({ kind: v.literal("owner"), saveLocalId: v.string() }),
-  displayMediaContext,
-);
 const mediaMetadata = {
   credit: v.optional(v.string()),
   width: v.number(),
@@ -118,9 +114,7 @@ export const displayMedia = v.union(
   v.object({ ...derivativeMedia.fields, reference: displayMediaContext }),
   v.object({
     kind: v.literal("photo"),
-    credit: v.optional(v.string()),
-    width: v.number(),
-    height: v.number(),
+    ...mediaMetadata,
     reference: displayMediaContext,
     /** A shared visit photo with a feed-sized copy, served at `size=feed`. */
     feedSize: v.optional(v.literal(true)),
@@ -285,7 +279,7 @@ export const sharedSelection = v.object({
   /** Friends who went along; publishing keeps only those who are still friends. */
   companionIds: v.array(v.id("profiles")),
 });
-export function validateProfile(input: { username?: string; name: string; bio?: string }) {
+export function validateProfile(input: { username?: string; name: string; bio?: string; avatar?: string }) {
   const name = input.name.trim();
   const bio = input.bio?.trim();
   if (
@@ -293,6 +287,7 @@ export function validateProfile(input: { username?: string; name: string; bio?: 
     || name.length > LIMITS.name
     || (bio?.length ?? 0) > LIMITS.bio
     || (input.username !== undefined && !isUsername(input.username))
+    || (input.avatar !== undefined && !isAvatarId(input.avatar))
   ) {
     throw new ConvexError({ code: "invalid_profile" });
   }
@@ -303,15 +298,8 @@ export function validateProfile(input: { username?: string; name: string; bio?: 
   return { name, bio };
 }
 export function validateSearch(query: string): string {
-  const normalized = normalizeSearch(query);
-  if (
-    query.length > LIMITS.searchMax
-    || !normalized
-    || normalized.length > LIMITS.searchMax
-    || normalized.split(" ").length > 16
-  ) {
-    throw new ConvexError({ code: "invalid_profile" });
-  }
+  const normalized = peopleSearch(query);
+  if (!normalized) throw new ConvexError({ code: "invalid_profile" });
   return normalized;
 }
 export function validateGeography(input: { city?: string; country?: string }): void {
@@ -365,14 +353,6 @@ export function validateMedia(input: Infer<typeof mediaSource>): void {
     throw new ConvexError({ code: "invalid_media" });
   }
 }
-export function validateMediaContext(input: Infer<typeof mediaContext>): void {
-  if (
-    (input.kind === "owner" && !isUuid(input.saveLocalId))
-    || (input.kind === "sharedVisit" && !isUuid(input.postId))
-  ) {
-    throw new ConvexError({ code: "invalid_media" });
-  }
-}
 export function validateSelection(input: Infer<typeof sharedSelection>): void {
   if (
     !["private", "friends", "public"].includes(input.audience)
@@ -406,20 +386,6 @@ export function validateSelection(input: Infer<typeof sharedSelection>): void {
     )
   ) {
     throw new ConvexError({ code: "invalid_post" });
-  }
-}
-export function validateRelationship(input: {
-  firstProfileId: string;
-  secondProfileId: string;
-  requesterId: string;
-  revision: number;
-}): void {
-  if (
-    input.firstProfileId >= input.secondProfileId
-    || ![input.firstProfileId, input.secondProfileId].includes(input.requesterId)
-    || !isRevision(input.revision)
-  ) {
-    throw new ConvexError({ code: "invalid_relationship" });
   }
 }
 export function validateWallItems(

@@ -1,7 +1,8 @@
-import type { Infer } from "convex/values";
+import { validate } from "convex-helpers/validators";
+import { type Infer, v } from "convex/values";
 
 import type { OcrLine } from "../../shared/label/ocr-limits";
-import type { labelReading } from "./validators";
+import { labelReading } from "./validators";
 
 // Bump PROMPT_VERSION when prompts or schemas change.
 export const PROMPT_VERSION = "label-v2";
@@ -74,42 +75,11 @@ export function titleWithoutDate(title: string, workDate: string | null): string
   return title;
 }
 
-const LABEL_TEXT_KEYS = ["title", "artist", "artist_dates", "work_date", "medium", "accession", "credit_line"] as const;
-const CONFIDENCE_KEYS = ["title", "artist", "work_date", "medium", "accession"] as const;
-
 export type LabelReading = Infer<typeof labelReading>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-function hasOnlyKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(record).every((key) => keys.includes(key));
-}
-
 export function parseLabelReading(value: unknown): LabelReading | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, [...LABEL_TEXT_KEYS, "confidence"])) {
-    return null;
-  }
-  const reading: Record<string, unknown> = {};
-  for (const key of LABEL_TEXT_KEYS) {
-    const entry = value[key];
-    if (entry !== null && typeof entry !== "string") return null;
-    reading[key] = entry;
-  }
-  const { confidence } = value;
-  if (!isRecord(confidence) || !hasOnlyKeys(confidence, CONFIDENCE_KEYS)) {
-    return null;
-  }
-  const parsedConfidence: Record<string, number> = {};
-  for (const key of CONFIDENCE_KEYS) {
-    const entry = confidence[key];
-    if (typeof entry !== "number" || !Number.isFinite(entry) || entry < 0 || entry > 1) {
-      return null;
-    }
-    parsedConfidence[key] = entry;
-  }
-  return { ...reading, confidence: parsedConfidence } as LabelReading;
+  if (!validate(labelReading, value)) return null;
+  return Object.values(value.confidence).every((confidence) => confidence >= 0 && confidence <= 1) ? value : null;
 }
 
 export const MODERATION_PROMPT =
@@ -126,8 +96,8 @@ export const MODERATION_SCHEMA = {
   additionalProperties: false,
 };
 
-export function parseModeration(value: unknown): { flagged: boolean } | null {
-  return isRecord(value) && hasOnlyKeys(value, ["flagged"]) && typeof value.flagged === "boolean"
-    ? { flagged: value.flagged }
-    : null;
+const moderation = v.object({ flagged: v.boolean() });
+
+export function parseModeration(value: unknown): Infer<typeof moderation> | null {
+  return validate(moderation, value) ? value : null;
 }

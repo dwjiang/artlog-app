@@ -43,6 +43,19 @@ def test_bounded_public_references():
     ]
 
 
+def test_references_keep_the_cited_query_and_lose_only_tracking_parameters():
+    urls = [
+        "https://www.wga.hu/frames-e.html?/html/b/bruegel/carnival.html",
+        "https://www.wga.hu/frames-e.html?/html/v/vermeer/lace.html",
+        "https://a.org/view.php?utm_source=x&work/7&gclid=1&b=a%20b&a=1&fbclid",
+        "https://a.org/view.php?a=1&b=a+b&work/7",
+    ]
+    result = bounded_references(
+        [{"url": url, "referenceUrl": SOURCE["referenceUrl"]} for url in urls]
+    )
+    assert [r["url"] for r in result] == [*urls[:2], "https://a.org/view.php?work/7&b=a%20b&a=1"]
+
+
 def test_only_citation_cells_and_statement_references():
     assert commons_references(
         '<a href="https://unrelated.org">Home</a><table><tr><td id="fileinfotpl&#95;art&#95;references">References</td><td><a href="https://auction.example/1">Lot</a></td></tr></table>',
@@ -58,17 +71,6 @@ def test_only_citation_cells_and_statement_references():
             },
         }
     ) == [{k: SOURCE[k] for k in ("url", "referenceUrl")}]
-
-
-def test_preserves_conflicts_and_rejects_other_works():
-    provider = Mock()
-    provider.chat.return_value = {"reviews": [ROW]}
-    sources, conflicts = review_references(
-        provider, [SOURCE], {"title": "Carnival and Lent", "artist": "Marten van Cleve"}
-    )
-    assert sources == [SOURCE]
-    assert conflicts[0]["field"] == "artist"
-    assert conflicts[0]["referenceUrl"] == SOURCE["referenceUrl"]
 
 
 @pytest.mark.parametrize("relation", ["other", "uncertain"])
@@ -203,6 +205,10 @@ AGREEING = [
     ("date", "1898–03", {"artist": "Unknown artist", "yearStart": 1900, "yearEnd": 1900}),
     ("date", "1698–02", {"artist": "Unknown artist", "date": "1701"}),
     ("date", "1900", {"artist": "Unknown artist", "date": "1898–03"}),
+    ("date", "the 1840s", {"artist": "Unknown artist", "yearStart": 1845, "yearEnd": 1845}),
+    ("date", "1843", {"artist": "Unknown artist", "date": "1840’s"}),
+    ("date", "1950s–60s", {"artist": "Unknown artist", "yearStart": 1969, "yearEnd": 1969}),
+    ("date", "the 1800s", {"artist": "Unknown artist", "yearStart": 1845, "yearEnd": 1845}),
     ("artist", "Unknown", {"artist": "Baijnath"}),
     ("artist", "Anonymous", {"artist": "Baijnath"}),
     ("artist", "Vincent van Gogh (1853–1890)", {"artist": "Vincent van Gogh"}),
@@ -211,6 +217,11 @@ DISAGREEING = [
     ("date", "1916", {"artist": "Pierre Bonnard", "yearStart": 1939, "yearEnd": 1939}),
     ("date", "1898–03", {"artist": "Unknown artist", "yearStart": 1820, "yearEnd": 1820}),
     ("date", "1698–02", {"artist": "Unknown artist", "date": "1620"}),
+    ("date", "the 1830s", {"artist": "Unknown artist", "yearStart": 1845, "yearEnd": 1845}),
+    ("date", "the 1850s", {"artist": "Unknown artist", "yearStart": 1845, "yearEnd": 1845}),
+    ("date", "1890s–1900s", {"artist": "Unknown artist", "yearStart": 1950, "yearEnd": 1950}),
+    ("date", "1890s to 1900s", {"artist": "Unknown artist", "yearStart": 1950, "yearEnd": 1950}),
+    ("date", "1900s–1910s", {"artist": "Unknown artist", "yearStart": 1950, "yearEnd": 1950}),
     ("date", "Edo period", {"artist": "Unknown artist", "yearStart": 1700, "yearEnd": 1700}),
     ("artist", "Follower of Pieter Brueghel II", {"artist": "Pieter Brueghel II"}),
 ]

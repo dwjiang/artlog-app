@@ -22,9 +22,8 @@ function sourceDetails(uri: string): Record<string, string> {
 }
 
 // Match SDWebImage's fixed descriptions exactly; suffixes can contain private URLs or content.
-function failureKind(description: string | undefined): string {
+function failureKind(description: string): string {
   switch (description) {
-    case undefined:
     case "":
       return "missing";
     case "Downloaded image decode failed":
@@ -43,14 +42,22 @@ function failureKind(description: string | undefined): string {
   }
 }
 
-export function reportImageLoadError(uri: string, description: string | undefined): void {
+/**
+ * Whether a picture failed because of the connection, not because of the server's answer. iOS words connection failures in
+ * the phone's language; only SDWebImage's own failures, which follow an answer, read the same on every phone.
+ */
+export function isImageConnectionError(description: string): boolean {
+  return !!description && !/^(?:Download|Image data |Session delegate |Task can't )/.test(description);
+}
+
+export function reportImageLoadError(uri: string, description: string): void {
   const error = new Error(description || "Image could not load");
   if (isTransientError(error)) return;
   // Expo Image exposes only localizedDescription on iOS, not the response or final redirect URL.
   // Accept the known native status format; arbitrary error text can contain URLs or user content.
   const status =
     /^(?:Download marked as failed because of invalid response status code|Download image failed with code) ([45]\d{2})\.?$/.exec(
-      description ?? "",
+      description,
     )?.[1];
   reportError(new Error(status ? `Image load failed (HTTP ${status})` : "Image load failed"), "media.load", {
     level: "warning",

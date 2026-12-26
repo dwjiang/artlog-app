@@ -18,7 +18,8 @@ from .config import DATA_DIR, Settings, get_settings, setup_logging
 from .convex_writer import ConvexWriter
 from .model_version import REPO_ROOT
 from .regions import Region, load_regions, region_for
-from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, iter_museums, resolve_cities
+from .sources.fetch import write_json
+from .wikidata import MAX_VENUES, IncompleteCountry, VenueRow, country_museums, resolve_cities
 
 log = logging.getLogger(__name__)
 MAX_ASSET_BYTES = 10_000_000
@@ -43,7 +44,7 @@ def seed_countries(
     checkpoint: Checkpoint,
     *,
     user_agent: str,
-    fetch_venues: Callable = iter_museums,
+    fetch_venues: Callable = country_museums,
 ) -> int:
     # Shared Q-IDs use the first selected country, so another selection can overwrite them.
     selection = json.dumps(list(countries))
@@ -51,10 +52,14 @@ def seed_countries(
         checkpoint.clear("seed")
         checkpoint.set_cursor("seed", selection)
     cache_dir = checkpoint.path.parent / "countries"
-    cache_dir.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
     failed: list[str] = []
     for iso, qids in countries.items():
+        # This slice claims every venue no country did, including those of a country that failed.
+        if failed and not qids:
+            log.error("%s: skipped because a country is incomplete", iso)
+            failed.append(iso)
+            continue
         cache = cache_dir / f"{iso}.json"
         if cache.exists():
             venues = [VenueRow(**row) for row in json.loads(cache.read_text())]
@@ -68,13 +73,8 @@ def seed_countries(
                 }
             )
             try:
-                venues = list(
-                    fetch_venues(
-                        {iso: qids},
-                        user_agent=user_agent,
-                        metro_admin_qids=metro_ids,
-                        known_qids=seen,
-                    )
+                venues = fetch_venues(
+                    iso, qids, user_agent=user_agent, metro_admin_qids=metro_ids, known_qids=seen
                 )
                 cities = resolve_cities([venue.qid for venue in venues], user_agent=user_agent)
             except (IncompleteCountry, httpx.HTTPError) as error:
@@ -87,9 +87,7 @@ def seed_countries(
                 else venue
                 for venue in venues
             ]
-            temporary = cache.with_suffix(".tmp")
-            temporary.write_text(json.dumps([asdict(row) for row in venues], ensure_ascii=False))
-            temporary.replace(cache)
+            write_json(cache, [asdict(row) for row in venues])
         rows = []
         for venue in venues:
             if venue.qid in seen:
@@ -127,7 +125,7 @@ def seed_countries(
     return len(seen)
 
 
-def _exported_venues(writer: ConvexWriter) -> Iterator[dict]:
+def exported_venues(writer: ConvexWriter) -> Iterator[dict]:
     cursor = None
     count = 0
     while True:
@@ -145,7 +143,7 @@ def _exported_venues(writer: ConvexWriter) -> Iterator[dict]:
 
 
 def fill_cities(writer: ConvexWriter, regions: Mapping[str, Region], *, user_agent: str) -> int:
-    venues = [row for row in _exported_venues(writer) if row["key"].startswith("wikidata:")]
+    venues = [row for row in exported_venues(writer) if row["key"].startswith("wikidata:")]
     cities = resolve_cities(
         [row["key"].removeprefix("wikidata:") for row in venues], user_agent=user_agent
     )
@@ -196,7 +194,7 @@ def export_asset(writer: ConvexWriter, out: Path, *, deployment_url: str) -> Ven
                 "CREATE TABLE meta (changeVersion INTEGER NOT NULL, generatedAt TEXT NOT NULL, deployment TEXT NOT NULL)"
             )
             row_count = 0
-            for row in _exported_venues(writer):
+            for row in exported_venues(writer):
                 db.execute(
                     "INSERT INTO venues VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
@@ -305,7 +303,6 @@ def main() -> None:
         parser.error("--refresh starts a fresh census; --cities-only runs none")
     settings = get_settings()
     setup_logging(settings)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     regions = load_regions()
     writer = ConvexWriter(settings)
     if args.cities_only:

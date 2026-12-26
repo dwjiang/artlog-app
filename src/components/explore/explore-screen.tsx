@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
 import { Stack, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import { useState } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -12,6 +13,7 @@ import { Gallery, GroupedPanel, PanelLayout, Spacing, Typography } from "@/const
 import { defaultTiming, timingLabel, type ExhibitionTiming } from "@/lib/explore/exhibition-timing";
 import { cityExhibitions, friendPicks, nearbyMuseums } from "@/lib/explore/lists";
 import { museumById, useExplore } from "@/lib/explore/use-explore";
+import { useDeviceStatus } from "@/lib/use-device-ready";
 
 import { CityMenu } from "./city-menu";
 import { EXHIBITION_CARD_WIDTH, ExhibitionCard } from "./exhibition-card";
@@ -26,7 +28,13 @@ const FRIEND_PICKS_SHOWN = 3;
 
 export function ExploreScreen() {
   const router = useRouter();
-  const explore = useExplore();
+  const focused = useIsFocused();
+  const { status: deviceStatus } = useDeviceStatus();
+  // Tabs mount at launch, and the server answers one connection's reads in turn. Home's first reads go out with the
+  // device check, so behind another tab this waits for that check. Once started, it never stops.
+  const [started, setStarted] = useState(false);
+  if (!started && (focused || deviceStatus !== "pending")) setStarted(true);
+  const explore = useExplore({ enabled: started });
   const [chosenTiming, setTiming] = useState<ExhibitionTiming>();
   const { data } = explore;
   if (!data) {
@@ -40,6 +48,7 @@ export function ExploreScreen() {
   const timing = chosenTiming ?? defaultTiming(data.exhibitions, data.today);
   const museums = nearbyMuseums(data);
   const shows = cityExhibitions(data, timing);
+  const friendsRoom = shows.some((exhibition) => exhibition.friends.length > 0);
   const picks = friendPicks(data).slice(0, FRIEND_PICKS_SHOWN);
   return (
     <>
@@ -84,7 +93,12 @@ export function ExploreScreen() {
                 data={shows}
                 keyExtractor={(exhibition) => exhibition.id}
                 renderItem={({ item }) => (
-                  <ExhibitionCard exhibition={item} museum={museumById(data, item.museumId)} today={data.today} />
+                  <ExhibitionCard
+                    exhibition={item}
+                    museum={museumById(data, item.museumId)}
+                    today={data.today}
+                    friendsRoom={friendsRoom}
+                  />
                 )}
               />
             ) : (
@@ -129,7 +143,6 @@ export function ExploreScreen() {
   );
 }
 
-/** Says why Explore opened a city other than the phone's own. */
 function ElsewhereNote({ home, city, distance }: { home: string; city: string; distance?: string }) {
   const { fontScale } = useWindowDimensions();
   return (

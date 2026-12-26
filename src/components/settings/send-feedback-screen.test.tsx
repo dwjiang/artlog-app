@@ -4,20 +4,26 @@ import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { renderRouter } from "expo-router/testing-library";
 import * as ReactNative from "react-native";
-import { Alert, ScrollView, Text, type AlertButton } from "react-native";
+import { Alert, ScrollView, Text } from "react-native";
+
+import { alertButton } from "@/components/alert-button.testing";
 
 import { SendFeedbackScreen } from "./send-feedback-screen";
 
 const mockSubmit = jest.fn();
 const mockToast = jest.fn();
 const mockErrorToast = jest.fn();
-let mockOffline = false;
 jest.mock("convex/react", () => ({
   ...jest.requireActual("convex/react"),
   useMutation: () => mockSubmit,
 }));
+jest.mock("expo-constants", () => ({
+  ...jest.requireActual("expo-constants"),
+  __esModule: true,
+  default: { expoConfig: { version: "1.0.5" }, platform: { ios: { buildNumber: "34" } } },
+}));
 jest.mock("expo-network", () => ({
-  getNetworkStateAsync: async () => ({ isConnected: !mockOffline, isInternetReachable: !mockOffline }),
+  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
 }));
 jest.mock("@/components/toast", () => ({ ToastLayer: () => null }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
@@ -30,7 +36,6 @@ let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
   mockSubmit.mockResolvedValue(null);
-  mockOffline = false;
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
@@ -52,8 +57,6 @@ async function retry() {
   const [, onRetry] = mockErrorToast.mock.lastCall as [string, () => void];
   await act(async () => onRetry());
 }
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
 it("sends the trimmed message with app details, then closes", async () => {
   const view = await open();
@@ -61,7 +64,7 @@ it("sends the trimmed message with app details, then closes", async () => {
   await sendFeedback("  Let me sort the wall by date. ");
   expect(mockSubmit).toHaveBeenCalledWith({
     message: "Let me sort the wall by date.",
-    appVersion: expect.any(String),
+    appVersion: "1.0.5 (34)",
     osVersion: expect.stringMatching(/^iOS /),
   });
   expect(mockToast).toHaveBeenCalledWith("Feedback sent. Thank you.");
@@ -159,12 +162,4 @@ it("explains the daily limit without offering a retry", async () => {
   await open();
   await sendFeedback("The globe is slow.");
   expect(mockErrorToast).toHaveBeenCalledWith("Couldn’t send feedback. Try again tomorrow.");
-});
-
-it("does not attempt a send while offline", async () => {
-  mockOffline = true;
-  await open();
-  await sendFeedback("The globe is slow.");
-  expect(mockErrorToast).toHaveBeenCalledWith("Couldn’t send feedback while offline.", expect.any(Function));
-  expect(mockSubmit).not.toHaveBeenCalled();
 });

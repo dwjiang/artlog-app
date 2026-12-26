@@ -9,10 +9,9 @@ import { sharedMuseum, useMakeVisit, useVisitlessSavesToday } from "@/lib/journa
 
 const MAX_THUMBNAILS = 4;
 
-/** Home's card for today's saves that missed a visit, with "Make it a visit" and "Not a visit". */
 export function VisitlessSavesCard() {
   const owner = useLocalOwner();
-  // Drizzle retains a failed live query's error until its reader remounts.
+  // A new reader starts without the previous owner's rows or failed read.
   return <OwnerVisitlessSavesCard key={owner} owner={owner} />;
 }
 
@@ -29,7 +28,7 @@ function OwnerVisitlessSavesCard({ owner }: { owner: string }) {
         Today
       </Text>
       <View style={styles.card}>
-        <View style={styles.thumbnails} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={styles.thumbnails} accessibilityElementsHidden>
           {saves.slice(0, MAX_THUMBNAILS).map((work) => (
             <SavedWorkImage key={work.localId} path={work.cropPath} title={work.title} style={styles.thumbnail} />
           ))}

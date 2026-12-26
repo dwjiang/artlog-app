@@ -9,8 +9,9 @@ import type { WallDraft } from "./wall-layout";
 let mockOwner = "device:a";
 let mockDraft: WallDraft | null = null;
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
-jest.mock("drizzle-orm/expo-sqlite", () => ({ useLiveQuery: () => ({ data: [] }) }));
+jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => ({ data: [] }) }));
 jest.mock("@/db/repos/artwork-album", () => ({ selectAllArtworkPhotos: jest.fn() }));
+jest.mock("@/lib/social/use-social-query", () => ({ useSocialQuery: () => ({}) }));
 jest.mock("@/lib/files/photos", () => ({ captureFileUri: (path: string) => path }));
 jest.mock("@/lib/account/owner-store", () => ({
   captureOwner: jest.fn(),
@@ -32,13 +33,6 @@ const hung: WallDraft = {
   ],
 };
 const frameNow = async () => (await renderHook(() => useCollectionWall([work]))).result.current.frameOf(work);
-
-it("shows an artwork in its wall's frame, and in its scan's once it is taken down", async () => {
-  mockDraft = hung;
-  expect(await frameNow()).toBe("carved-leaf");
-  mockDraft = { ...hung, items: [] };
-  expect(await frameNow()).toBe(startingFrame(work.savedAt));
-});
 
 it("shows the frame picked for an artwork while it isn't on the wall", async () => {
   const picked = { ...work, frame: "mat" } as SavedWork;

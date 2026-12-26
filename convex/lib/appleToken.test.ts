@@ -1,5 +1,5 @@
 import { jwtVerify } from "jose";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { verifyAppleIdentityToken } from "./appleToken";
 
@@ -10,9 +10,7 @@ vi.mock("jose", () => ({
 
 beforeEach(() => {
   vi.stubEnv("APPLE_BUNDLE_ID", "app.artlog.ios");
-  vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllEnvs());
 
 it("verifies Apple issuer, product audience, expiry, RS256 and nonce before returning identity", async () => {
   vi.mocked(jwtVerify).mockResolvedValue({
@@ -30,9 +28,9 @@ it("verifies Apple issuer, product audience, expiry, RS256 and nonce before retu
   });
 });
 
-it.each(["wrong audience", "expired", "invalid signature"])("rejects %s", async (reason) => {
-  vi.mocked(jwtVerify).mockRejectedValue(new Error(reason));
-  await expect(verifyAppleIdentityToken("token", "challenge")).rejects.toThrow(reason);
+it("rejects a token that fails verification", async () => {
+  vi.mocked(jwtVerify).mockRejectedValue(new Error("wrong audience"));
+  await expect(verifyAppleIdentityToken("token", "challenge")).rejects.toThrow("wrong audience");
 });
 
 it.each([

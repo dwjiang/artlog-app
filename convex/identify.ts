@@ -6,6 +6,7 @@ import { sameOwner } from "../shared/journal/contracts";
 import model from "../shared/model/model-version.json";
 import { decodeOrbFeatures, OrbFormatError, type OrbFeatures } from "../shared/orb/features";
 import type { Point } from "../shared/orb/homography";
+import type { DescriptorMatcher } from "../shared/orb/match";
 import { hasEnoughOrbFeatures, type VerifyResult } from "../shared/orb/verify";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -30,6 +31,7 @@ import { scheduleMatchFollowUps } from "./lib/matchFollowUps";
 import { isSupported, validateVector } from "./lib/modelVersion";
 import { readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
+import { createWasmMatcher } from "./lib/orbMatcher";
 import { loadOrb } from "./lib/orbStorage";
 import { ownerForDevice } from "./lib/ownership";
 import type { SearchMatch } from "./lib/pinecone";
@@ -51,9 +53,7 @@ const loadedCandidate = v.object({
   artwork: schema.doc("artworks"),
   similarity: v.number(),
   cropScores: v.optional(cropScores),
-  runnerUpSimilarity: v.number(),
   placement: v.union(schema.doc("placements"), v.null()),
-  institution: v.optional(v.string()),
   orbStorageId: v.optional(v.id("files")),
   keypointCount: v.union(v.number(), v.null()),
   inputSize: v.optional(v.number()),
@@ -72,30 +72,19 @@ export const loadCandidates = internalQuery({
   },
   returns: v.array(loadedCandidate),
   handler: async (ctx, { recordIds, scores, now, venueId }): Promise<LoadedCandidate[]> => {
-    if (recordIds.length !== scores.length || recordIds.length > 2 * MAX_CANDIDATES) {
-      throw new ConvexError({ code: "bad_candidates" });
-    }
     // Read concurrently so latency does not grow with each additional match.
     const matched = await Promise.all(
       recordIds.map(async (recordId, i) => {
         const vectorId = ctx.db.normalizeId("vectors", recordId.split(":", 1)[0]);
-        const score = scores[i];
-        const perCrop = typeof score === "number" ? [score] : score;
-        if (
-          !vectorId
-          || perCrop.length === 0
-          || perCrop.length > MAX_ALTERNATE_CROPS + 1
-          || !perCrop.every((value) => value === null || Number.isFinite(value))
-        ) {
-          return null;
-        }
+        if (!vectorId) return null;
         const vector = await ctx.db.get("vectors", vectorId);
         if (!vector || searchRecordId(vector) !== recordId || !(await eligibleVector(ctx, vector))) return null;
         let object = await ctx.db.get("objects", vector.objectId);
         if (!object || object.reverted) return null;
         if (object.mergedInto) object = await ctx.db.get("objects", object.mergedInto);
         if (!object || !(await eligibleObject(ctx, object, venueId))) return null;
-        return { object, scores: perCrop };
+        const score = scores[i];
+        return { object, scores: typeof score === "number" ? [score] : score };
       }),
     );
     const byObject = new Map<Id<"objects">, Pick<LoadedCandidate, "object" | "similarity" | "cropScores">>();
@@ -110,10 +99,9 @@ export const loadCandidates = internalQuery({
     const ranked = selectCropCandidates([...byObject.values()], 20, (candidate) => candidate);
     const loaded = await Promise.all(
       ranked.map(async ({ object, similarity, cropScores }): Promise<LoadedCandidate | null> => {
-        const [artwork, descriptors, owner, placement] = await Promise.all([
+        const [artwork, descriptors, placement] = await Promise.all([
           ctx.db.get("artworks", object.artworkId),
           readObjectOrb(ctx, object),
-          object.ownerId ? ctx.db.get("museums", object.ownerId) : null,
           loadCurrentPlacement(ctx, object._id, now),
         ]);
         if (!artwork) return null;
@@ -122,20 +110,14 @@ export const loadCandidates = internalQuery({
           artwork,
           similarity,
           cropScores,
-          runnerUpSimilarity: 0,
           placement,
-          institution: owner?.name,
           orbStorageId: descriptors?.storageId,
           keypointCount: descriptors?.keypointCount ?? null,
           inputSize: descriptors?.inputSize,
         };
       }),
     );
-    const candidates = loaded.filter((candidate) => candidate !== null);
-    for (let i = 0; i < candidates.length; i++) {
-      candidates[i].runnerUpSimilarity = candidates[i === 0 ? 1 : 0]?.similarity ?? 0;
-    }
-    return candidates;
+    return loaded.filter((candidate) => candidate !== null);
   },
 });
 
@@ -190,7 +172,6 @@ export const proposeFromScan = mutation({
     return proposePlacementFromScan(ctx, {
       scan,
       objectId: scan.best.objectId,
-      proposedVenueId: scan.venueId,
       deviceId: device._id,
       beforeWrite: () => limitDevice(ctx, "placementProposal", device._id),
     });
@@ -305,16 +286,26 @@ export async function matchArtworkFromSearch(
     }),
   );
   await dropReleasedOrbs(ctx, missing);
-  const { decision, verifications } = runPipeline({
-    query: input.query,
-    contentBounds: input.contentBounds,
-    alternates: input.alternates,
-    candidates,
-    venueId: input.venueId,
-    visit: input.visit,
-    capturedAt: input.capturedAt ?? now,
-    inputSize: model.inputSize,
-  });
+  const run = (match?: DescriptorMatcher) =>
+    runPipeline({
+      query: input.query,
+      contentBounds: input.contentBounds,
+      alternates: input.alternates,
+      candidates,
+      venueId: input.venueId,
+      visit: input.visit,
+      capturedAt: input.capturedAt ?? now,
+      inputSize: model.inputSize,
+      match,
+    });
+  let result: ReturnType<typeof run>;
+  try {
+    result = run(createWasmMatcher());
+  } catch (error) {
+    await reportBackendError(error, "identify.wasmMatcher");
+    result = run();
+  }
+  const { decision, verifications } = result;
   const top = decision.best;
   const verification = top ? verifications.get(top.candidate.object._id) : undefined;
   const best = top
@@ -327,7 +318,13 @@ export async function matchArtworkFromSearch(
         corners: verification?.verified ? (verification.corners ?? undefined) : undefined,
       }
     : undefined;
-  return { decision, verifications, best };
+  const runnerUps = decision.runnerUps.map(({ candidate, probability }) => ({
+    identityStatus: candidate.object.identityStatus,
+    objectId: candidate.object._id,
+    artworkId: candidate.artwork._id,
+    probability,
+  }));
+  return { decision, verifications, best, runnerUps };
 }
 
 async function handleOrbFailure(candidate: LoadedCandidate, error: unknown) {
@@ -378,7 +375,7 @@ async function matchStoredScan(
 async function recordMatch(
   ctx: ActionCtx,
   scan: Doc<"scans">,
-  { decision, verifications, best }: Awaited<ReturnType<typeof matchArtwork>>,
+  { decision, verifications, best, runnerUps }: Awaited<ReturnType<typeof matchArtwork>>,
 ): Promise<ScanDisplay> {
   const top = decision.best;
   const matches = [...(top ? [top] : []), ...decision.runnerUps];
@@ -391,12 +388,7 @@ async function recordMatch(
     status: "identified",
     outcome: decision.outcome,
     best,
-    runnerUps: decision.runnerUps.map(({ candidate, probability }) => ({
-      identityStatus: candidate.object.identityStatus,
-      objectId: candidate.object._id,
-      artworkId: candidate.artwork._id,
-      probability,
-    })),
+    runnerUps,
     candidateSignals: candidateSignals(matches, verifications),
     alternateOnlyObjectIds: alternateOnlyObjectIds.length > 0 ? alternateOnlyObjectIds : undefined,
     calibratorVersion: decision.calibratorVersion,

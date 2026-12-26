@@ -17,6 +17,7 @@ import { isOffline } from "@/lib/network-state";
 import { reportError, addBreadcrumb } from "@/lib/observability";
 import { failureCopy } from "@/lib/result/failure-copy";
 import { toResultViewState } from "@/lib/result/state";
+import { handOffAnswer } from "@/lib/result/use-scan";
 import { reportIfStalled } from "@/lib/stall-report";
 import { playErrorHaptic, playLightHaptic, playSuccessHaptic } from "@/lib/ui/haptics";
 import { resolveVenueForScan } from "@/lib/venue/use-venue";
@@ -93,6 +94,8 @@ export function useCapture({
   const controller = useMemo(() => new CaptureController(), []);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const mounted = useRef(true);
+  const inFront = useRef(focused);
+  const unsavedImport = useRef(false);
   const images = useRef<PresentationImages | undefined>(undefined);
   const pendingResult = useRef<Completed | undefined>(undefined);
   const revealed = useRef<CaptureAttempt | undefined>(undefined);
@@ -118,9 +121,10 @@ export function useCapture({
       return;
     }
     pendingResult.current = undefined;
-    // Only a named match confirms; a soft or missing one opens the result without a buzz.
-    if (pending.result.kind === "sent" && toResultViewState(pending.result.response).kind === "confident") {
-      playSuccessHaptic();
+    if (pending.result.kind === "sent") {
+      handOffAnswer(pending.result.response);
+      // Only a named match confirms; a soft or missing one opens the result without a buzz.
+      if (toResultViewState(pending.result.response).kind === "confident") playSuccessHaptic();
     }
     navigation.current.push({
       pathname: "/result/[scanId]",
@@ -129,14 +133,11 @@ export function useCapture({
     // Keep the frozen artwork until the native transition takes focus away from Scan.
   }, [controller]);
 
-  const completeReveal = useCallback(
-    (attempt: CaptureAttempt) => {
-      if (!attempt.valid) return;
-      revealed.current = attempt;
-      navigate();
-    },
-    [navigate],
-  );
+  const completeReveal = (attempt: CaptureAttempt) => {
+    if (!attempt.valid) return;
+    revealed.current = attempt;
+    navigate();
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -149,8 +150,10 @@ export function useCapture({
   }, [reset]);
 
   useEffect(() => {
+    inFront.current = focused;
     controller.setActive(active && focused);
-    if (!focused && controller.getSnapshot().phase !== "result") reset();
+    // Leaving Scan abandons its capture, except for a picked photo that is not saved yet.
+    if (!focused && controller.getSnapshot().phase !== "result" && !unsavedImport.current) reset();
     else if (active) navigate();
   }, [active, focused, controller, navigate, reset]);
 
@@ -160,18 +163,18 @@ export function useCapture({
 
   async function capture(
     getInput: () => Promise<CaptureInput | null>,
-    attempt = controller.begin("camera"),
-    resolveContext?: (input: CaptureInput) => Promise<VenueContext>,
+    attempt: CaptureAttempt,
+    resolveContext: (input: CaptureInput) => Promise<VenueContext>,
     onCancel?: () => void,
   ) {
-    if (!attempt) return;
     const owner = captureOwner();
     const current = () => mounted.current && attempt.valid && owner.isOwnerCurrent();
     releasePresentation();
     pendingResult.current = undefined;
     setTimings(undefined);
+    unsavedImport.current = attempt.source === "library";
     let cameraPhotoUri: string | undefined;
-    let source: CaptureInput["source"] | undefined;
+    let failureMessage = attempt.source === "library" ? "Couldn’t use that photo." : "Couldn’t capture the painting.";
     try {
       // A chosen visit is checked before the photo is taken, so a missing one costs no shutter press.
       let chosen: VenueContext | undefined;
@@ -180,7 +183,8 @@ export function useCapture({
         if (!current()) return;
         if (!visit) {
           onVisitUnavailable?.();
-          throw new Error("This visit is no longer available. Scan again to continue without it.");
+          failureMessage = "This visit is no longer available. Scan again to continue without it.";
+          throw new Error(failureMessage);
         }
         chosen = {
           visitLocalId: visit.localId,
@@ -190,7 +194,6 @@ export function useCapture({
       }
       const input = await getInput();
       if (input?.source === "camera") cameraPhotoUri = input.photoUri;
-      source = input?.source;
       if (!current()) return;
       if (!input) {
         (onCancel ?? reset)();
@@ -213,7 +216,7 @@ export function useCapture({
         return photo;
       });
       const result = await runCapture(
-        { ...input, context: chosen ? Promise.resolve(chosen) : resolveContext?.(input) },
+        { ...input, context: chosen ? Promise.resolve(chosen) : resolveContext(input) },
         {
           ...defaultStages,
           onPrepared: async (painting) => {
@@ -224,15 +227,7 @@ export function useCapture({
               completeReveal(attempt);
               return;
             }
-            setPresentation({
-              attempt,
-              photoUri: input.photoUri,
-              source: input.source,
-              turns: input.turns,
-              photo,
-              crop,
-              painting,
-            });
+            setPresentation((value) => value && { ...value, photo, crop, painting });
             controller.revealing(attempt);
           },
           identify: ({
@@ -258,6 +253,11 @@ export function useCapture({
           isOnline: () => online.current,
           isCurrent: current,
           resolveVisitId: resolveScanVisit,
+          onStored: () => {
+            unsavedImport.current = false;
+            // Behind another screen, Recent Scans has the scan from here on: it can be opened or discarded there.
+            if (current() && !inFront.current) reset();
+          },
         },
         captureOptions,
       );
@@ -273,7 +273,7 @@ export function useCapture({
             source: "library",
           });
         }
-        if (!attempt.steady) playErrorHaptic();
+        if (!attempt.steady && inFront.current) playErrorHaptic();
         controller.fail(attempt, result.message);
       } else {
         pendingResult.current = { attempt, result };
@@ -284,7 +284,7 @@ export function useCapture({
         reportError(error, "capture.process", {
           data: {
             step: failureDetails(error)?.step ?? "setup",
-            source: source ?? attempt.source,
+            source: attempt.source,
             steady: attempt.steady,
             online: online.current,
           },
@@ -294,19 +294,13 @@ export function useCapture({
         setPresentation((value) =>
           value?.source === "library" ? { attempt, photoUri: value.photoUri, source: "library" } : undefined,
         );
-        if (!attempt.steady) playErrorHaptic();
-        controller.fail(
-          attempt,
-          isBackendError(error)
-            ? failureCopy(errorMessage(error))
-            : error instanceof Error
-              ? error.message
-              : "Could not capture the painting. Reframe and try again.",
-        );
+        if (!attempt.steady && inFront.current) playErrorHaptic();
+        controller.fail(attempt, isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage);
       }
     } finally {
       // Successful captures move the file into Documents; every other exit leaves it here.
       if (cameraPhotoUri) removeCameraTempFile(cameraPhotoUri);
+      unsavedImport.current = false;
       controller.finish(attempt);
     }
   }
@@ -337,7 +331,6 @@ export function useCapture({
     return captureFromCamera(controller.begin("camera"), takePhoto);
   }
 
-  /** Takes the still for an attempt the controller started from a steady live detection. */
   function captureAutomatically(attempt: CaptureAttempt, takePhoto: () => Promise<UprightPhoto>) {
     AccessibilityInfo.announceForAccessibility("Artwork captured automatically.");
     return captureFromCamera(attempt, takePhoto);
@@ -399,7 +392,6 @@ export function useCapture({
   return {
     controller,
     state,
-    capture,
     captureManually,
     captureAutomatically,
     importPhoto,

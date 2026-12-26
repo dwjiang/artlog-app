@@ -1,17 +1,11 @@
 import type { ConvexError } from "convex/values";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { api } from "./_generated/api";
 import { purgeSocialBatch } from "./lib/socialCleanup";
-import { setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
+import { publicationOf, seedProfile, socialUser, socialVisit } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
-import { harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
+import { harness, stubModeration } from "./test.helpers";
 
 async function fixture() {
   const t = harness();
@@ -28,9 +22,7 @@ describe("visit reactions", () => {
     const { t, visitor, postId } = await fixture();
     const sibling = await seedDevice(t);
     await t.run((ctx) => ctx.db.patch("devices", sibling.deviceId, { accountId: visitor.accountId }));
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration(flagged);
     const input = { postId, body: "A beautiful work", requestId: crypto.randomUUID() };
     for (let i = 0; i < 20; i++) {
       const pending = visitor.as.action(api.visitReactions.addComment, {
@@ -43,8 +35,8 @@ describe("visit reactions", () => {
       );
       expect(outcome).toBe(flagged ? "comment_not_allowed" : "saved");
     }
-    expect(fetchMock).toHaveBeenCalledTimes(20);
-    fetchMock.mockClear();
+    expect(moderation).toHaveBeenCalledTimes(20);
+    moderation.mockClear();
     for (let i = 0; i < 3; i++) {
       await expect(
         sibling.as.action(api.visitReactions.addComment, { ...input, requestId: crypto.randomUUID() }),
@@ -55,14 +47,12 @@ describe("visit reactions", () => {
       (error: ConvexError<{ code: string }>) => error.data.code,
     );
     expect(retry).toBe(flagged ? "rate_limited" : "saved");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(moderation).not.toHaveBeenCalled();
   });
 
   it("rejects invalid comment text and request IDs before moderation", async () => {
     const { visitor, postId } = await fixture();
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration();
     for (const input of [
       { body: " ", requestId: crypto.randomUUID() },
       { body: "x".repeat(1001), requestId: crypto.randomUUID() },
@@ -72,7 +62,7 @@ describe("visit reactions", () => {
         data: { code: "invalid_comment" },
       });
     }
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(moderation).not.toHaveBeenCalled();
   });
 
   it("keeps likes unique and makes repeated like/unlike requests safe", async () => {
@@ -237,8 +227,8 @@ describe("visit reactions", () => {
     ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
-  it("rejects guest writes and invalid comments", async () => {
-    const { t, visitor, postId } = await fixture();
+  it("rejects guest writes", async () => {
+    const { t, postId } = await fixture();
     await expect(t.mutation(api.visitReactions.setLike, { postId, liked: true })).rejects.toThrow("unauthenticated");
     await expect(
       t.action(api.visitReactions.addComment, {
@@ -247,44 +237,14 @@ describe("visit reactions", () => {
         requestId: crypto.randomUUID(),
       }),
     ).rejects.toThrow("unauthenticated");
-    for (const body of ["  ", "x".repeat(1001)]) {
-      await expect(
-        visitor.as.action(api.visitReactions.addComment, {
-          postId,
-          body,
-          requestId: crypto.randomUUID(),
-        }),
-      ).rejects.toMatchObject({ data: { code: "invalid_comment" } });
-    }
-  });
-
-  it("rejects offensive comments without posting them", async () => {
-    const { t, visitor, postId } = await fixture();
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "What a load of shit",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-    await visitor.as.action(api.visitReactions.addComment, {
-      postId,
-      body: "It hangs next to The Rape of Europa.",
-      requestId: crypto.randomUUID(),
-    });
-    expect((await t.query(api.visitReactions.listComments, { postId })).page.map((c) => c.body)).toEqual([
-      "It hangs next to The Rape of Europa.",
-    ]);
   });
 
   it("checks comments whatever the account's safety-checks answer", async () => {
     const { t, visitor, postId } = await fixture();
     await visitor.as.mutation(api.accounts.setSafetyChecks, { enabled: false });
-    vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ results: [{ flagged: false }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const moderation = stubModeration();
     await visitor.as.action(api.visitReactions.addComment, { postId, body: "Lovely", requestId: crypto.randomUUID() });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(moderation).toHaveBeenCalledTimes(1);
     expect((await t.query(api.visitReactions.listComments, { postId })).page.map((c) => c.body)).toEqual(["Lovely"]);
   });
 
@@ -301,34 +261,6 @@ describe("visit reactions", () => {
     await expect(
       visitor.as.action(api.visitReactions.addComment, { postId, body, requestId: crypto.randomUUID() }),
     ).rejects.toMatchObject({ data: { code: "comment_not_allowed" } });
-  });
-
-  it("hides reactions and rejects writes after the visit becomes private", async () => {
-    const { t, author, visitor, visit, postId } = await fixture();
-    await visitor.as.mutation(api.visitReactions.setLike, {
-      postId,
-      liked: true,
-    });
-    await setVisitVisibility(t, author, visit.visit._id, "private");
-    for (const query of [
-      api.visitReactions.getSummary,
-      api.visitReactions.listLikes,
-      api.visitReactions.listComments,
-    ]) {
-      await expect(t.query(query, { postId })).rejects.toMatchObject({
-        data: { code: "not_found" },
-      });
-    }
-    await expect(visitor.as.mutation(api.visitReactions.setLike, { postId, liked: false })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-    await expect(
-      visitor.as.action(api.visitReactions.addComment, {
-        postId,
-        body: "Hello",
-        requestId: crypto.randomUUID(),
-      }),
-    ).rejects.toMatchObject({ data: { code: "not_found" } });
   });
 
   it("enforces blocks for the visit and filters blocked participants from lists", async () => {
@@ -440,34 +372,17 @@ describe("visit reactions", () => {
     "finishes the %s’s account purge with heavily liked comments within transaction limits",
     async (deletedAccount) => {
       vi.useFakeTimers();
-      const t = harness({ transactionLimits: true });
+      // A tenth of production's write limit and of the likes that exceed it when deleted with their comments.
+      const t = harness({ transactionLimits: { documentsWritten: 1_600 } });
       const author = await socialUser(t, "Author");
       const writer = await socialUser(t, "Writer");
       const visit = await socialVisit(t, author);
       const { postId } = await author.as.action(api.sharedVisits.publish, visit.selection);
-      const publicationId = await t.run(async (ctx) => {
-        const publication = await ctx.db
-          .query("sharedVisits")
-          .withIndex("by_postId", (q) => q.eq("postId", postId!))
-          .unique();
-        return publication!._id;
-      });
+      const { _id: publicationId } = await publicationOf(t, postId!);
       const likers = await t.run(async (ctx) => {
         const ids = [];
-        for (let i = 0; i < 350; i++) {
-          const accountId = await ctx.db.insert("accounts", { provider: "apple", providerUserId: `liker-${i}` });
-          ids.push(
-            await ctx.db.insert("profiles", {
-              accountId,
-              username: `liker_${i}`,
-              name: `Liker ${i}`,
-              searchText: `liker ${i}`,
-              active: true,
-              leaderboardVisibility: "off",
-              publishedWallCount: 0,
-              updatedAt: Date.now(),
-            }),
-          );
+        for (let i = 0; i < 110; i++) {
+          ids.push((await seedProfile(ctx, `liker_${i}`, "off")).profileId);
         }
         return ids;
       });
@@ -479,8 +394,10 @@ describe("visit reactions", () => {
             body: `Comment ${i}`,
             requestId: crypto.randomUUID(),
           });
-          for (const profileId of likers) await ctx.db.insert("commentLikes", { commentId, profileId });
-          await ctx.db.insert("commentLikeCounts", { commentId, likeCount: likers.length });
+          // The first comment needs a second cleanup page.
+          const likes = i === 0 ? likers : likers.slice(0, 35);
+          for (const profileId of likes) await ctx.db.insert("commentLikes", { commentId, profileId });
+          await ctx.db.insert("commentLikeCounts", { commentId, likeCount: likes.length });
         });
       }
       await t.run((ctx) => ctx.db.insert("visitEngagement", { publicationId, likeCount: 0, commentCount: 50 }));

@@ -4,11 +4,11 @@ import { inCommon, suggestion, type suggestionReason } from "../shared/social/co
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { mutation } from "./functions";
-import { acceptedRelationships, relationshipSnapshot } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide, relationshipSnapshot } from "./lib/friendships";
 import { activeProfile, requireProfile } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
-import { readablePublication, requirePublicWallItem } from "./lib/publicationAccess";
-import { activeWallItems, publicWallProjection } from "./lib/publicWall";
+import { readablePublication } from "./lib/publicationAccess";
+import { activeWallItems, findWall, publicWallProjection } from "./lib/publicWall";
 import { limitKey } from "./lib/rateLimits";
 import { isReviewFriend } from "./lib/reviewFriend";
 import { findDismissal } from "./lib/suggestionDismissals";
@@ -33,8 +33,6 @@ type Evidence = {
   museums: Map<Id<"museums">, string>;
   liked?: string;
 };
-const otherSide = (edge: Doc<"friendships">, id: Id<"profiles">) =>
-  edge.firstProfileId === id ? edge.secondProfileId : edge.firstProfileId;
 // Mutual friends outrank shared artworks, then shared museums, then a like; within a kind, more evidence ranks higher.
 function rank({ mutual, artworks, museums }: Evidence): [number, number] {
   if (mutual.length > 0) return [0, mutual.length];
@@ -43,12 +41,19 @@ function rank({ mutual, artworks, museums }: Evidence): [number, number] {
   return [3, 1];
 }
 
+// Ties rank by who was found first, so each signal is read side by side and then added in one fixed order.
 async function gatherEvidence(
   ctx: QueryCtx,
   viewer: Doc<"profiles">,
   accountId: Id<"accounts">,
-  accepted: Doc<"friendships">[],
+  friends: Doc<"profiles">[],
 ) {
+  const [mutuals, savers, visitors, likers] = await Promise.all([
+    friendsOfFriends(ctx, friends),
+    saversOfTheSame(ctx, accountId),
+    visitorsToTheSame(ctx, viewer, accountId),
+    likersOfPosts(ctx, viewer),
+  ]);
   const evidence = new Map<Id<"profiles">, Evidence>();
   const about = (id: Id<"profiles">) => {
     let entry = evidence.get(id);
@@ -58,94 +63,115 @@ async function gatherEvidence(
     }
     return entry;
   };
-  for (const edge of accepted.slice(0, SAMPLE.friends)) {
-    const friend = otherSide(edge, viewer._id);
-    const profile = await ctx.db.get("profiles", friend);
-    if (!profile || (await isReviewFriend(ctx, profile))) continue;
-    const [first, second] = await Promise.all([
-      ctx.db
-        .query("friendships")
-        .withIndex("by_first_state", (q) => q.eq("firstProfileId", friend).eq("state", "accepted"))
-        .take(SAMPLE.friendEdges),
-      ctx.db
-        .query("friendships")
-        .withIndex("by_second_state", (q) => q.eq("secondProfileId", friend).eq("state", "accepted"))
-        .take(SAMPLE.friendEdges),
-    ]);
-    for (const theirs of [...first, ...second]) about(otherSide(theirs, friend)).mutual.push(friend);
-  }
+  for (const { id, friend } of mutuals) about(id).mutual.push(friend);
+  for (const item of savers) about(item.profileId).artworks.push(item);
+  for (const { id, venueId, venueName } of visitors) about(id).museums.set(venueId, venueName);
+  for (const { id, venueName } of likers) about(id).liked ??= venueName;
+  return evidence;
+}
 
-  const owner = { kind: "account" as const, accountId };
+/**
+ * The viewer's friendships, or at least `atMost` of them when there are that many. A friendship outlasts moderation
+ * removing the friend, so only friends the viewer can still see count.
+ */
+async function friendsOf(ctx: QueryCtx, viewer: Doc<"profiles">, atMost?: number) {
+  const accepted = await acceptedRelationships(ctx, viewer._id, atMost);
+  const sampled = await Promise.all(
+    accepted.slice(0, SAMPLE.friends).map((edge) => activeProfile(ctx, otherSide(edge, viewer._id))),
+  );
+  const friends = sampled.filter((friend) => friend !== null);
+  return { accepted, friends, friendCount: accepted.length - (sampled.length - friends.length) };
+}
+
+async function friendsOfFriends(ctx: QueryCtx, friends: Doc<"profiles">[]) {
+  const found = await Promise.all(
+    friends.map(async (profile) => {
+      if (await isReviewFriend(ctx, profile)) return [];
+      const friend = profile._id;
+      const accepted = await acceptedRelationships(ctx, friend, SAMPLE.friendEdges);
+      return accepted.map((theirs) => ({ id: otherSide(theirs, friend), friend }));
+    }),
+  );
+  return found.flat();
+}
+
+async function saversOfTheSame(ctx: QueryCtx, accountId: Id<"accounts">) {
   const saves = await ctx.db
     .query("collections")
-    .withIndex("by_owner_savedAt", (q) => q.eq("owner", owner).eq("deletedAt", undefined))
+    .withIndex("by_owner_savedAt", (q) => q.eq("owner", { kind: "account", accountId }).eq("deletedAt", undefined))
     .order("desc")
     .take(SAMPLE.saves);
-  for (const artworkId of new Set(saves.flatMap((save) => (save.artworkId ? [save.artworkId] : [])))) {
-    const savers = await ctx.db
-      .query("collections")
-      .withIndex("by_artwork_deletedAt", (q) => q.eq("artworkId", artworkId).eq("deletedAt", undefined))
-      .take(SAMPLE.saversPerArtwork);
-    for (const save of savers) {
-      if (save.owner.kind !== "account" || save.owner.accountId === accountId) continue;
-      const item = await ctx.db
-        .query("wallItems")
-        .withIndex("by_save_active", (q) => q.eq("saveId", save._id).eq("active", true))
-        .first();
-      if (item && (await publicItem(ctx, item))) about(item.profileId).artworks.push(item);
-    }
-  }
+  const artworkIds = new Set(saves.flatMap((save) => (save.artworkId ? [save.artworkId] : [])));
+  const found = await Promise.all(
+    [...artworkIds].map(async (artworkId) => {
+      const theirs = await ctx.db
+        .query("collections")
+        .withIndex("by_artwork_deletedAt", (q) => q.eq("artworkId", artworkId).eq("deletedAt", undefined))
+        .take(SAMPLE.saversPerArtwork);
+      return Promise.all(
+        theirs.map(async (save) => {
+          if (save.owner.kind !== "account" || save.owner.accountId === accountId) return [];
+          const item = await ctx.db
+            .query("wallItems")
+            .withIndex("by_save_active", (q) => q.eq("saveId", save._id).eq("active", true))
+            .first();
+          return item ? [item] : [];
+        }),
+      );
+    }),
+  );
+  return found.flat(2);
+}
 
+async function visitorsToTheSame(ctx: QueryCtx, viewer: Doc<"profiles">, accountId: Id<"accounts">) {
   const visits = await ctx.db
     .query("visits")
-    .withIndex("by_owner_history", (q) => q.eq("owner", owner))
+    .withIndex("by_owner_history", (q) => q.eq("owner", { kind: "account", accountId }))
     .order("desc")
     .take(SAMPLE.visits);
   const venues = new Map(
     visits.filter((visit) => visit.deletedAt === undefined).map((visit) => [visit.venueId, visit.venueName]),
   );
-  for (const [venueId, venueName] of venues) {
-    const others = await ctx.db
-      .query("visits")
-      .withIndex("by_venue_history", (q) => q.eq("venueId", venueId))
-      .order("desc")
-      .take(SAMPLE.visitorsPerVenue);
-    for (const visit of others) {
-      if (visit.owner.kind !== "account" || visit.owner.accountId === accountId) continue;
-      const publication = await ctx.db
-        .query("sharedVisits")
-        .withIndex("by_visitId", (q) => q.eq("visitId", visit._id))
-        .first();
-      const access = publication && (await readablePublication(ctx, publication, viewer._id));
-      if (access) about(access.profile._id).museums.set(venueId, venueName);
-    }
-  }
+  const found = await Promise.all(
+    [...venues].map(async ([venueId, venueName]) => {
+      const others = await ctx.db
+        .query("visits")
+        .withIndex("by_venue_history", (q) => q.eq("venueId", venueId))
+        .order("desc")
+        .take(SAMPLE.visitorsPerVenue);
+      return Promise.all(
+        others.map(async (visit) => {
+          if (visit.owner.kind !== "account" || visit.owner.accountId === accountId) return [];
+          const publication = await ctx.db
+            .query("sharedVisits")
+            .withIndex("by_visitId", (q) => q.eq("visitId", visit._id))
+            .first();
+          const access = publication && (await readablePublication(ctx, publication, viewer._id));
+          return access ? [{ id: access.profile._id, venueId, venueName }] : [];
+        }),
+      );
+    }),
+  );
+  return found.flat(2);
+}
 
+async function likersOfPosts(ctx: QueryCtx, viewer: Doc<"profiles">) {
   const posts = await ctx.db
     .query("sharedVisits")
     .withIndex("by_profile_status_history", (q) => q.eq("profileId", viewer._id).eq("status", "active"))
     .order("desc")
     .take(SAMPLE.posts);
-  for (const post of posts) {
-    const likes = await ctx.db
-      .query("visitLikes")
-      .withIndex("by_publication", (q) => q.eq("publicationId", post._id))
-      .take(SAMPLE.likesPerPost);
-    const visit = likes.length > 0 ? await ctx.db.get("visits", post.visitId) : null;
-    if (!visit) continue;
-    for (const like of likes) about(like.profileId).liked ??= visit.venueName;
-  }
-  return evidence;
-}
-
-async function publicItem(ctx: QueryCtx, item: Doc<"wallItems">) {
-  try {
-    await requirePublicWallItem(ctx, item._id);
-    return true;
-  } catch (error) {
-    if (error instanceof ConvexError && error.data.code === "not_found") return false;
-    throw error;
-  }
+  const found = await Promise.all(
+    posts.map(async (post) => {
+      const likes = await ctx.db
+        .query("visitLikes")
+        .withIndex("by_publication", (q) => q.eq("publicationId", post._id))
+        .take(SAMPLE.likesPerPost);
+      const visit = likes.length > 0 ? await ctx.db.get("visits", post.visitId) : null;
+      return visit ? likes.map((like) => ({ id: like.profileId, venueName: visit.venueName })) : [];
+    }),
+  );
+  return found.flat();
 }
 
 async function describe(ctx: QueryCtx, evidence: Evidence): Promise<Infer<typeof suggestionReason> | null> {
@@ -168,41 +194,61 @@ async function describe(ctx: QueryCtx, evidence: Evidence): Promise<Infer<typeof
   return null;
 }
 
+/**
+ * People the viewer may know, best evidence first. A viewer with `fewerThan` friends or more gets only a count of at
+ * least that many, so the answer neither reads their journal nor changes with it.
+ */
 export const list = query({
-  args: {},
+  args: { fewerThan: v.optional(v.number()) },
   returns: v.object({ friendCount: v.number(), people: v.array(suggestion) }),
-  handler: async (ctx) => {
+  handler: async (ctx, { fewerThan }) => {
     const { profile: viewer, accountId } = await requireProfile(ctx);
-    const accepted = await acceptedRelationships(ctx, viewer._id);
+    let known = await friendsOf(ctx, viewer, fewerThan);
+    if (fewerThan !== undefined && known.accepted.length >= fewerThan) {
+      // Removed friends can fill a short read, so only a full one shows that few friends are left.
+      if (known.friendCount < fewerThan) known = await friendsOf(ctx, viewer);
+      if (known.friendCount >= fewerThan) return { friendCount: known.friendCount, people: [] };
+    }
+    const { accepted, friends, friendCount } = known;
     const excluded = new Set([viewer._id, ...accepted.map((edge) => otherSide(edge, viewer._id))]);
-    const evidence = await gatherEvidence(ctx, viewer, accountId, accepted);
+    const evidence = await gatherEvidence(ctx, viewer, accountId, friends);
     const ranked = [...evidence]
       .filter(([id]) => !excluded.has(id))
       .map(([id, entry]) => ({ id, entry, rank: rank(entry) }))
       .sort((a, b) => a.rank[0] - b.rank[0] || b.rank[1] - a.rank[1])
       .slice(0, SAMPLE.candidates);
-    const people = [];
-    for (const { id, entry } of ranked) {
-      if (people.length === SHOWN.suggestions) break;
-      if (await findDismissal(ctx, viewer._id, id)) continue;
-      const [person, snapshot] = await Promise.all([activeProfile(ctx, id), relationshipSnapshot(ctx, viewer._id, id)]);
-      const { edge, block, reverseBlock, state } = snapshot;
-      if (
-        !person
-        || (await isReviewFriend(ctx, person))
-        || block?.active
-        || reverseBlock?.active
-        || edge?.state === "accepted"
-        || (edge?.state === "pending" && (edge.requesterId !== viewer._id || edge.suggestionExpiresAt === undefined))
-      ) {
-        continue;
-      }
-      const reason = await describe(ctx, entry);
-      if (reason) people.push({ profile: { ...(await projectProfile(ctx, person)), relationship: state }, reason });
+    const people: Infer<typeof suggestion>[] = [];
+    // Each round reads only as many people as are still missing, so no one is read whom the list could not use.
+    while (ranked.length > 0 && people.length < SHOWN.suggestions) {
+      const next = ranked.splice(0, SHOWN.suggestions - people.length);
+      people.push(...(await Promise.all(next.map(({ id, entry }) => suggest(ctx, viewer, id, entry)))).flat());
     }
-    return { friendCount: accepted.length, people };
+    return { friendCount, people };
   },
 });
+
+/** The person as a suggestion, or none when they are dismissed, blocked, gone, or already asked. */
+async function suggest(
+  ctx: QueryCtx,
+  viewer: Doc<"profiles">,
+  id: Id<"profiles">,
+  evidence: Evidence,
+): Promise<Infer<typeof suggestion>[]> {
+  if (await findDismissal(ctx, viewer._id, id)) return [];
+  const [person, snapshot] = await Promise.all([activeProfile(ctx, id), relationshipSnapshot(ctx, viewer._id, id)]);
+  const { edge, block, reverseBlock, state } = snapshot;
+  if (
+    !person
+    || (await isReviewFriend(ctx, person))
+    || block?.active
+    || reverseBlock?.active
+    || (edge?.state === "pending" && (edge.requesterId !== viewer._id || edge.suggestionExpiresAt === undefined))
+  ) {
+    return [];
+  }
+  const reason = await describe(ctx, evidence);
+  return reason ? [{ profile: { ...(await projectProfile(ctx, person)), relationship: state }, reason }] : [];
+}
 
 export const inCommonWith = query({
   args: { profileId: v.id("profiles") },
@@ -211,14 +257,10 @@ export const inCommonWith = query({
     const { profile: viewer, accountId } = await requireProfile(ctx);
     const none = { artworks: [], museums: [] };
     if (profileId === viewer._id || !(await activeProfile(ctx, profileId))) return none;
-    const { block, reverseBlock } = await relationshipSnapshot(ctx, viewer._id, profileId);
-    if (block?.active || reverseBlock?.active) return none;
+    if (await blockedEitherWay(ctx, viewer._id, profileId)) return none;
     const owner = { kind: "account" as const, accountId };
 
-    const wall = await ctx.db
-      .query("walls")
-      .withIndex("by_profileId", (q) => q.eq("profileId", profileId))
-      .unique();
+    const wall = await findWall(ctx, profileId);
     const artworks = [];
     const seenArtworks = new Set<Id<"artworks">>();
     for (const item of await activeWallItems(ctx, wall)) {

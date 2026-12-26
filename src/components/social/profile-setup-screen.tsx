@@ -1,6 +1,6 @@
 import { useAction } from "convex/react";
 import { useRouter } from "expo-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,6 +10,7 @@ import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
+import { useMounted } from "@/hooks/use-mounted";
 import { useLocalProfile } from "@/lib/account/local-profile";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { convexErrorCode, isBackendError } from "@/lib/network-error";
@@ -27,7 +28,7 @@ import { isAllowedIdentity } from "@/shared/social/offensive-text";
 import { api } from "../../../convex/_generated/api";
 import { ProfileAvatar } from "./profile-avatar";
 import { ProfileField, UsernameField } from "./profile-fields";
-import { ProfilePicturePicker } from "./profile-picture-picker";
+import { ProfilePictureField } from "./profile-picture-field";
 import { SocialGate } from "./social-state";
 
 const STEPS = ["username", "name", "photo"] as const;
@@ -50,29 +51,23 @@ export function ProfileSetupScreen({
   const create = useAction(api.profiles.create);
   const saveProfile = useAction(api.profilePhotos.save);
   const [stage, setStage] = useState<Stage>("username");
-  const [name, setName] = useState(suggestedName.slice(0, LIMITS.name));
+  // The cut can leave a space at the end, which the server trims from the name it returns.
+  const suggestedDisplayName = suggestedName.trim().slice(0, LIMITS.name).trim();
+  const [name, setName] = useState(suggestedDisplayName);
   // Undefined follows the suggestion from the sign-in name until the person types a username.
   const [username, setUsername] = useState<string>();
   const localProfile = useLocalProfile();
   const { picture, choose } = useProfilePictureDraft();
-  const [picking, setPicking] = useState(false);
   const [operation, setOperation] = useState<"username" | "name" | "picture">();
   const [error, setError] = useState<string>();
   const [savedName, setSavedName] = useState("");
   // Only a lost reply leaves the claim in doubt.
   const [claim, setClaim] = useState<Claim>();
   const localOwner = useLocalOwner();
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMounted();
   // The profile starts on the painting this person already had as a guest.
   const shown = shownPicture({ avatar: localProfile.avatar }, picture);
   const trimmedName = name.trim();
-  const suggestedDisplayName = suggestedName.trim().slice(0, LIMITS.name);
   const suggestion = useSocialQuery(
     api.profiles.suggestUsername,
     username === undefined && suggestedDisplayName ? { name: suggestedDisplayName } : "skip",
@@ -97,12 +92,6 @@ export function ProfileSetupScreen({
     }
     session.refresh();
     setStage("done");
-  };
-  const goBack = (from: Step) => {
-    const previous = STEPS[STEPS.indexOf(from) - 1];
-    if (!previous) return;
-    setError(undefined);
-    setStage(previous);
   };
   const claimed = (sent: Claim, profile: Pick<Claim, "name" | "username">) => {
     // Create also returns an existing profile when another device won the race.
@@ -264,7 +253,10 @@ export function ProfileSetupScreen({
           icon="chevron.left"
           tone="accent"
           disabled={busy}
-          onPress={() => goBack("photo")}
+          onPress={() => {
+            setError(undefined);
+            setStage("name");
+          }}
         />
       ) : (
         <View style={styles.barSpacer} />
@@ -386,19 +378,14 @@ export function ProfileSetupScreen({
   return (
     <SetupPage bar={bar}>
       <Heading title="Your picture" detail="It appears on your public profile." />
-      <View style={styles.photo}>
-        <ProfileAvatar name={savedName} photoUrl={shown.photoUrl} avatar={shown.avatar} size={112} />
-        <GalleryButton label="Change picture" disabled={busy} onPress={() => setPicking(true)} />
-      </View>
-      <ProfilePicturePicker
-        visible={picking}
+      <ProfilePictureField
         name={savedName}
         shown={shown}
-        onCancel={() => setPicking(false)}
-        onSave={(next) => {
+        size={112}
+        disabled={busy}
+        onChoose={(next) => {
           setError(undefined);
           choose(next);
-          setPicking(false);
         }}
       />
       {errorText}
@@ -490,7 +477,6 @@ const styles = StyleSheet.create({
   },
   chipText: { ...Typography.metadata, fontWeight: "600", color: Gallery.ink },
   heading: { gap: Spacing.compact },
-  photo: { alignItems: "center", gap: Spacing.two },
   footnote: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   error: { fontSize: 14, lineHeight: 20, color: Gallery.destructive },
   summary: { alignItems: "center", gap: Spacing.three, paddingTop: Spacing.five },

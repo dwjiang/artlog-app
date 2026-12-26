@@ -70,8 +70,6 @@ async function isValidEvidence(
   venueId: Id<"museums">,
   needsVector: boolean,
 ): Promise<boolean> {
-  const object = await ctx.db.get("objects", objectId);
-  if (!object || object.identityStatus !== "established") return false;
   if (scan.venueId !== venueId || scan.status !== "identified") return false;
   const device = await ctx.db.get("devices", scan.deviceId);
   if (!device || device.banned) return false;
@@ -112,14 +110,14 @@ export async function proposePlacementFromScan(
   input: {
     scan: Doc<"scans">;
     objectId: Id<"objects">;
-    proposedVenueId: Id<"museums">;
     deviceId: Id<"devices">;
     beforeWrite?: () => Promise<void>;
   },
 ): Promise<null> {
-  const { scan, objectId, proposedVenueId, deviceId } = input;
+  const { scan, objectId, deviceId } = input;
+  const proposedVenueId = scan.venueId;
   const object = await ctx.db.get("objects", objectId);
-  if (!object || !isLiveObject(object) || scan.deviceId !== deviceId || scan.venueId !== proposedVenueId) {
+  if (!object || !isLiveObject(object) || scan.deviceId !== deviceId || !proposedVenueId) {
     throw new ConvexError({ code: "invalid_scan" });
   }
   if (object.identityStatus !== "established") return null;
@@ -127,9 +125,9 @@ export async function proposePlacementFromScan(
   if (!artwork) throw new ConvexError({ code: "invalid_scan" });
   const kind = artwork.multiplicity === "unique" ? "move" : "new_object";
   const venue = await ctx.db.get("museums", proposedVenueId);
-  if (!venue || (await isVenueOptedOut(ctx, venue))) {
-    throw new ConvexError({ code: "invalid_venue" });
-  }
+  if (!venue) throw new ConvexError({ code: "invalid_venue" });
+  // Throwing here would also undo the correction the visitor's rejection was just resolved with.
+  if (await isVenueOptedOut(ctx, venue)) return null;
   const now = Date.now();
   const placement = await loadCurrentPlacement(ctx, objectId, now);
   if (placement?.venueId === proposedVenueId) return null;

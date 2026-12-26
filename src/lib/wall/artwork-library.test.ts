@@ -1,4 +1,5 @@
 import type { SavedWork } from "@/db/schema";
+import * as limits from "@/shared/journal/limits";
 
 import { canHangArtwork, libraryArtworks, sectionWorksByArtist } from "./artwork-library";
 
@@ -8,7 +9,6 @@ const work = (localId: string, title: string, artist: string, savedAt: number) =
     title,
     artist,
     savedAt,
-    deletedAt: null,
     syncedBy: "device",
     visitLocalId: null,
   }) as SavedWork;
@@ -22,11 +22,11 @@ it("orders the whole library by recency, title, or artist without changing the c
   expect(works.map((item) => item.localId)).toEqual(["a", "b", "c"]);
 });
 
-it("combines title and artist search with visit membership and excludes deleted or hung art", () => {
+it("combines title and artist search with visit membership and excludes hung art", () => {
   const visit = { localId: "visit", venueName: "Museum", visitedOn: "2026-09-20", works: [works[0], works[1]] };
   expect(libraryArtworks(works, { ...filter, search: "émile zin", visit })).toEqual([works[0]]);
   expect(
-    libraryArtworks([...works, { ...works[0], localId: "deleted", deletedAt: 1 }], {
+    libraryArtworks(works, {
       ...filter,
       visit,
       notOnWall: true,
@@ -39,7 +39,6 @@ it("allows local guest art and previously synced edits, but waits for a new acco
   expect(canHangArtwork({ ...works[0], syncedAt: null }, true)).toBe(true);
   expect(canHangArtwork({ ...works[0], syncedBy: null }, true)).toBe(false);
   expect(canHangArtwork({ ...works[0], syncedBy: null }, false)).toBe(true);
-  expect(canHangArtwork({ ...works[0], deletedAt: 1 }, false)).toBe(false);
 });
 
 const filed = (artist: string, localId = artist, extra: Partial<SavedWork> = {}) =>
@@ -90,6 +89,27 @@ it("keeps one artist's works together in date order, then by title", () => {
     filed("Claude Monet", "undated-b", { title: "Bridge" }),
   ];
   expect(shelves(works, 2)).toEqual([[undefined, ["early", "late", "undated-b", "undated"]]]);
+  const sorted = [
+    "450 BCE",
+    "30 BCE–1000 CE",
+    "25–220",
+    "960–1127",
+    "1885",
+    "May 5, 1889",
+    "12/05/1890",
+    "No. 4, 1912",
+  ];
+  const dated = sorted.map((date) => filed("Claude Monet", date, { date })).reverse();
+  expect(shelves(dated, 2)).toEqual([[undefined, sorted]]);
+});
+
+it("files an artist's name once, not on every comparison", () => {
+  const normalize = jest.spyOn(limits, "normalizeSearch");
+  const works = Array.from({ length: 100 }, (_, index) => filed("Claude Monet", `work-${index}`));
+  sectionWorksByArtist(works, 1);
+  // Each title is normalized once, and so is each word of the one name.
+  expect(normalize.mock.calls.length).toBeLessThan(2 * works.length);
+  normalize.mockRestore();
 });
 
 it("leaves headings out until the letter sections would fill their grid rows on average", () => {

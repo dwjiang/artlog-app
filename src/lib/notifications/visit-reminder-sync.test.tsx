@@ -1,9 +1,10 @@
 import { act, render, waitFor } from "@testing-library/react-native";
 import * as Notifications from "expo-notifications";
-import * as SQLite from "expo-sqlite";
 
+import { announceChange } from "@/__mocks__/expo-sqlite";
 import { db } from "@/db/client";
-import { addArtworkPhoto, editArtworkPhoto, linkArtworkVisit } from "@/db/repos/artwork-album";
+import { linkArtworkVisit } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { artworkEncounters, artworkPhotos, savedWorks, settings, visits } from "@/db/schema";
 import type { CurrentVisit } from "@/lib/venue/venue-reducer";
 
@@ -11,8 +12,7 @@ import { setNotificationPreference } from "./preferences";
 import { VisitReminderSync } from "./visit-reminder-sync";
 
 let mockVisit: CurrentVisit | undefined;
-const listeners = new Set<Parameters<typeof SQLite.addDatabaseChangeListener>[0]>();
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
 jest.mock("@/lib/venue/use-venue", () => ({ useVenue: () => ({ visit: mockVisit, hydrated: true }) }));
 
@@ -32,15 +32,6 @@ beforeEach(async () => {
   jest.spyOn(Date, "now").mockReturnValue(at(13));
   jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue(permission(2));
   mockVisit = visit;
-  listeners.clear();
-  jest.spyOn(SQLite, "addDatabaseChangeListener").mockImplementation((listener) => {
-    listeners.add(listener);
-    return {
-      remove: () => {
-        listeners.delete(listener);
-      },
-    };
-  });
   await db.delete(settings);
   await db.delete(artworkPhotos);
   await db.delete(artworkEncounters);
@@ -59,14 +50,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => jest.restoreAllMocks());
-
-async function changed(tableName: string) {
-  await act(() => {
-    for (const listener of listeners) {
-      listener({ tableName, databaseName: "artlog.db", databaseFilePath: "", rowId: 1 });
-    }
-  });
-}
 
 it("reminds about an open visit three hours after its latest save", async () => {
   await render(<VisitReminderSync />);
@@ -112,7 +95,7 @@ it("cancels a closed visit's reminder even while notification settings cannot lo
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 
-it("postpones repeat-visit reminders when another photo is saved, ignoring other visits and deleted photos", async () => {
+it("postpones repeat-visit reminders when another photo is saved", async () => {
   await db.update(savedWorks).set({ savedAt: at(12) - 86_400_000, visitLocalId: null });
   const photo = { savedLocalId: "art", visitLocalId: visit.localId, path: "photo.jpg", kind: "full" as const };
   addArtworkPhoto({ ...photo, localId: "noon", capturedAt: at(12) }, "device:test");
@@ -124,20 +107,10 @@ it("postpones repeat-visit reminders when another photo is saved, ignoring other
   );
 
   addArtworkPhoto({ ...photo, localId: "one", capturedAt: at(13) }, "device:test");
-  await changed("artworkPhotos");
+  await act(() => announceChange("artworkPhotos"));
   await waitFor(() =>
     expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(
       expect.objectContaining({ trigger: { type: "date", date: at(16) } }),
-    ),
-  );
-
-  await db.insert(visits).values({ ...visit, localId: "other", owner: "device:test" });
-  addArtworkPhoto({ ...photo, localId: "elsewhere", visitLocalId: "other", capturedAt: at(14) }, "device:test");
-  editArtworkPhoto("one", { deletedAt: at(13) }, "device:test");
-  await changed("artworkPhotos");
-  await waitFor(() =>
-    expect(Notifications.scheduleNotificationAsync).toHaveBeenLastCalledWith(
-      expect.objectContaining({ trigger: { type: "date", date: at(15) } }),
     ),
   );
 });

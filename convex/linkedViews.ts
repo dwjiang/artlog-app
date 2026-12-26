@@ -5,7 +5,6 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalAction, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { bumpCounter } from "./ingest";
-import { cosine } from "./lib/cosine";
 import { isSupported } from "./lib/modelVersion";
 import { withErrorReporting } from "./lib/observability";
 import {
@@ -14,7 +13,7 @@ import {
   isLinkedView,
   recognitionPartition,
 } from "./lib/recognitionEligibility";
-import { deleteVector, insertArchivedVector, readVector } from "./lib/vectorStore";
+import { archiveSimilarities, deleteVector, insertArchivedVector, readVector } from "./lib/vectorStore";
 import { MULTI_VIEW_DUPLICATE_COSINE } from "./promotion";
 import { getEmbedding } from "./scanEmbeddings";
 import schema from "./schema";
@@ -91,10 +90,12 @@ export const learn = internalAction({
       if (!view) return null;
       const photo = await readVector(ctx, view.archive);
       let reference = 0;
-      for (const row of view.references) reference = Math.max(reference, cosine(await readVector(ctx, row), photo));
+      for await (const similarity of archiveSimilarities(ctx, view.references, photo)) {
+        reference = Math.max(reference, similarity);
+      }
       if (reference < LINKED_VIEW_MIN_COSINE) return null;
-      for (const row of view.views) {
-        if (cosine(await readVector(ctx, row), photo) >= MULTI_VIEW_DUPLICATE_COSINE) return null;
+      for await (const similarity of archiveSimilarities(ctx, view.views, photo)) {
+        if (similarity >= MULTI_VIEW_DUPLICATE_COSINE) return null;
       }
       await ctx.runMutation(internal.linkedViews.commit, {
         scanId,
@@ -129,7 +130,6 @@ export const commit = internalMutation({
   },
 });
 
-/** Withdraws the recognition view a scan lent its linked work. */
 export async function dropLinkedView(ctx: MutationCtx, scanId: Id<"scans">): Promise<void> {
   const scanVectors = await ctx.db
     .query("vectors")

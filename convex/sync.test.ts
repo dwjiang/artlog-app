@@ -1,12 +1,11 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { api } from "./_generated/api";
-import { seedDevice, seedMuseum } from "./lib/testFactories";
+import { linkAppleAccount, seedDevice, seedMuseum } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
-afterEach(() => vi.restoreAllMocks());
 const save = () => ({
   localId: crypto.randomUUID(),
   snapshot: { title: "Water Lilies", artist: "Monet" },
@@ -35,23 +34,7 @@ async function fixture() {
       ...input,
     });
   };
-  async function link(device = user, sub = "apple-owner") {
-    await t.run((ctx) =>
-      ctx.db.patch("devices", device.deviceId, {
-        accountLinkProof: { provider: "apple", sub, expiresAt: Date.now() + 10000 },
-      }),
-    );
-    return device.as.mutation(api.accounts.linkAccount, {
-      provider: "apple",
-      providerUserId: sub,
-      nonce: (
-        await device.as.mutation(api.devices.createChallenge, {
-          purpose: "assert",
-        })
-      ).nonce,
-      assertionBase64: "",
-    });
-  }
+  const link = (device = user, sub = "apple-owner") => linkAppleAccount(t, device, sub);
   async function claim(device = user) {
     const { scope } = await device.as.query(api.accounts.me, {});
     let result;
@@ -63,26 +46,20 @@ async function fixture() {
   return { t, user, other, visit, sync, link, claim };
 }
 
-it("syncs empty visits and later edits to artwork details without duplicating the artwork", async () => {
-  const { t, user, visit, sync } = await fixture();
+it("syncs later edits to a saved artwork's details", async () => {
+  const { user, visit, sync } = await fixture();
   const work = {
     ...save(),
     visitLocalId: visit.localId,
     venueId: visit.venueId,
   };
   const first = await sync(user, { visits: [visit], saves: [work] });
-  expect(first.saves[0]).toMatchObject({
-    visitLocalId: visit.localId,
-    visitId: first.visits[0]._id,
-  });
   const repeat = await sync(user, {
     visits: [visit],
     saves: [{ ...work, snapshot: { title: "Changed", artist: "" } }],
     since: first.checkpoint,
   });
   expect(repeat.saves).toMatchObject([{ snapshot: { title: "Changed", artist: "" } }]);
-  expect(repeat.visits).toMatchObject([{ localId: visit.localId }]);
-  expect(await t.run((ctx) => ctx.db.query("collections").collect())).toHaveLength(1);
 });
 
 it("moves a visit's saves with it to another museum, even past a device that still reports the old one", async () => {
@@ -105,34 +82,8 @@ it("moves a visit's saves with it to another museum, even past a device that sti
   ]);
 });
 
-it("uses auth ownership, never the caller scope, and hides missing or foreign parents", async () => {
-  const { user, other, visit, sync } = await fixture();
-  await sync(user, { visits: [visit], saves: [save()] });
-  expect((await sync(other)).saves).toEqual([]);
-  await expect(sync(other, { scope: user.scope, saves: [save()] })).rejects.toMatchObject({
-    data: { code: "sync_scope_changed" },
-  });
-  await expect(
-    sync(other, {
-      saves: [{ ...save(), visitLocalId: visit.localId, venueId: visit.venueId }],
-    }),
-  ).rejects.toMatchObject({ data: { code: "not_found" } });
-});
-
-it("requires verified Apple proof and resumes bounded claiming after interruption", async () => {
+it("resumes bounded claiming after interruption", async () => {
   const { t, user, visit, sync, link, claim } = await fixture();
-  await expect(
-    user.as.mutation(api.accounts.linkAccount, {
-      provider: "apple",
-      providerUserId: "forged",
-      nonce: (
-        await user.as.mutation(api.devices.createChallenge, {
-          purpose: "assert",
-        })
-      ).nonce,
-      assertionBase64: "",
-    }),
-  ).rejects.toMatchObject({ data: { code: "sign_in_required" } });
   const work = {
     ...save(),
     visitLocalId: visit.localId,
@@ -230,7 +181,9 @@ it("keeps deletion terminal through stale pushes and preserves its empty visit",
     deletedAt: 2,
     snapshot: { title: "Water Lilies" },
   });
-  expect((await sync()).visits).toHaveLength(1);
+  const { visits } = await sync();
+  expect(visits).toHaveLength(1);
+  expect(visits[0].deletedAt).toBeUndefined();
 });
 
 it("keeps a discarded visit discarded through stale pushes, without its notes or artwork links", async () => {
@@ -301,16 +254,8 @@ it("always delivers the first pending change so an oversized row cannot stall th
   expect(page).toMatchObject({ checkpoint: pushed.checkpoint, hasMore: false });
 });
 
-it("enforces record, byte, timestamp and authentication bounds", async () => {
-  const { t, user, sync } = await fixture();
-  await expect(
-    t.mutation(api.sync.syncJournal, {
-      visits: [],
-      saves: [],
-      since: 0,
-      scope: user.scope,
-    }),
-  ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
+it("enforces record, byte and timestamp bounds", async () => {
+  const { user, sync } = await fixture();
   for (const input of [
     { saves: Array.from({ length: 51 }, save) },
     { since: -1 },

@@ -3,10 +3,11 @@ import { ConvexError, v } from "convex/values";
 import { sameOwner } from "../shared/journal/contracts";
 import { LIMITS, utf8Bytes } from "../shared/journal/limits";
 import { mutation } from "./functions";
+import { liveAlbumPhotos, liveEncounters } from "./lib/albumMedia";
 import { claimExhibitionSaves } from "./lib/exhibitionSaves";
 import { recordArtworkScore, recordVisitScore } from "./lib/leaderboard";
 import { claimMuseumSaves } from "./lib/museumSaves";
-import { findOwnedSave, findOwnedVisit, nextChangeVersion, resolveOwner } from "./lib/ownership";
+import { findClaim, findOwnedSave, findOwnedVisit, nextChangeVersion, resolveOwner } from "./lib/ownership";
 
 export const resume = mutation({
   args: { scope: v.string() },
@@ -17,10 +18,7 @@ export const resume = mutation({
   }),
   handler: async (ctx, { scope }) => {
     const { device, owner } = await resolveOwner(ctx, scope);
-    const claim = await ctx.db
-      .query("journalClaims")
-      .withIndex("by_deviceId", (q) => q.eq("deviceId", device._id))
-      .unique();
+    const claim = await findClaim(ctx, device._id);
     if (!claim) return { claimId: null, complete: true, moved: 0 };
     if (owner.kind !== "account" || claim.accountId !== owner.accountId) {
       throw new ConvexError({ code: "not_found" });
@@ -86,14 +84,8 @@ export const resume = mutation({
         changeVersion: await nextChangeVersion(ctx, owner),
       });
       await recordArtworkScore(ctx, owner, row);
-      const photos = await ctx.db
-        .query("artworkPhotos")
-        .withIndex("by_save_deletedAt", (q) => q.eq("saveId", row._id).eq("deletedAt", undefined))
-        .take(101);
-      const encounters = await ctx.db
-        .query("artworkEncounters")
-        .withIndex("by_save_deletedAt", (q) => q.eq("saveId", row._id).eq("deletedAt", undefined))
-        .take(101);
+      const photos = await liveAlbumPhotos(ctx, row._id);
+      const encounters = await liveEncounters(ctx, row._id);
       for (const photo of photos) {
         await ctx.db.patch("artworkPhotos", photo._id, {
           owner,

@@ -34,12 +34,8 @@ it("restores every filter after reopening the board", async () => {
 });
 
 it("does not overwrite a new choice with a delayed stored value", async () => {
-  let resolve!: (value: string) => void;
-  jest.mocked(getSetting).mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<string>();
+  jest.mocked(getSetting).mockReturnValue(promise);
   const hook = await renderHook(useLeaderboardChoice);
   await act(() => hook.result.current.changeChoice({ audience: "global" }));
   await act(() => resolve('{"audience":"friends"}'));
@@ -63,26 +59,9 @@ it("keeps browsing available when preferences cannot save", async () => {
   await waitFor(() => expect(hook.result.current.error).toMatch(/could not be remembered/));
 });
 
-it("reports the choice as loaded only once the stored one arrives", async () => {
-  let resolve!: (value: string) => void;
-  jest.mocked(getSetting).mockReturnValue(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
-  const hook = await renderHook(useLeaderboardChoice);
-  expect(hook.result.current.loaded).toBe(false);
-  await act(() => resolve('{"audience":"global","metric":"artworks"}'));
-  expect(hook.result.current).toMatchObject({ loaded: true, choice: { audience: "global", metric: "artworks" } });
-});
-
 it("keeps a choice made before the stored one fails to load, without a load error", async () => {
-  let reject!: (error: Error) => void;
-  jest.mocked(getSetting).mockReturnValue(
-    new Promise((_done, fail) => {
-      reject = fail;
-    }),
-  );
+  const { promise, reject } = Promise.withResolvers<never>();
+  jest.mocked(getSetting).mockReturnValue(promise);
   const hook = await renderHook(useLeaderboardChoice);
   await act(() => hook.result.current.changeChoice({ audience: "global" }));
   await act(() => reject(new Error("database locked")));

@@ -40,12 +40,7 @@ function NarrationToggle({
   }
   return (
     <View style={styles.control}>
-      <View
-        pointerEvents="none"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={styles.ring}
-      >
+      <View pointerEvents="none" accessibilityElementsHidden style={styles.ring}>
         <SectionRing
           size={RING_SIZE}
           timeline={timeline}
@@ -68,7 +63,7 @@ function NarrationToggle({
     </View>
   );
 }
-/** The bar's tappable summary: a tap opens the player, a long press offers listening actions without opening it. */
+
 function PlayerSummary({
   audio,
   accessibilityLabel,

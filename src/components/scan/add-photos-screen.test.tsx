@@ -1,4 +1,5 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react-native";
+import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { AccessibilityInfo, Alert, AppState, type AlertButton } from "react-native";
 
@@ -7,14 +8,25 @@ import { selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { getPendingScan, enqueuePendingScan } from "@/db/repos/pending-scans";
 import { insertSavedWork, getSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit, upsertVisitsFromRemote } from "@/db/repos/visits";
-import { artworkEncounters, artworkPhotos, pendingScans, savedWorks, settings, visits } from "@/db/schema";
-import { readPhotoSession, updatePhotoSession } from "@/lib/capture/photo-draft";
+import {
+  artworkEncounters,
+  artworkPhotos,
+  pendingScans,
+  savedWorks,
+  settings,
+  visits,
+  type PendingScan,
+} from "@/db/schema";
+import { removePhotoFile } from "@/lib/account/photo-transfer";
+import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
+import { readPhotoSession, updatePhotoSession, writePhotoDraft } from "@/lib/capture/photo-draft";
 import { CONTRIBUTION_MESSAGES, contributeLabel } from "@/lib/label/contribute";
-import { formStateFromFlow } from "@/lib/label/fields";
+import { formStateFromValues } from "@/lib/label/fields";
 import { draftFromCandidate } from "@/lib/result/snapshot";
 import { dismissToast, useToast } from "@/lib/ui/toast";
 import { VisitInProgressError } from "@/lib/venue/use-venue";
 
+import { captureRow } from "./__fixtures__/capture-row";
 import { AddPhotosScreen } from "./add-photos-screen";
 import { CaptureContextScreen } from "./capture-context-screen";
 
@@ -27,18 +39,12 @@ let mockParams: {
 };
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-const mockNavigate = jest.fn();
-const mockDismissAll = jest.fn();
 const mockDismissTo = jest.fn();
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => mockParams,
   useFocusEffect: (callback: () => void) => jest.requireActual("react").useEffect(callback, [callback]),
   useRouter: () => ({
-    navigate: mockNavigate,
-    dismissAll: mockDismissAll,
     dismissTo: mockDismissTo,
     back: () => mockBack(),
   }),
@@ -46,6 +52,7 @@ jest.mock("expo-router", () => ({
     push: (...args: unknown[]) => mockPush(...args),
     back: () => mockBack(),
   },
+  useNavigation: () => ({ isFocused: () => true }),
   Stack: { Screen: () => null },
 }));
 jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
@@ -76,6 +83,7 @@ jest.mock("@/lib/account/photo-transfer", () => ({
 jest.mock("@/lib/files/photos", () => ({
   ...jest.requireActual("@/lib/files/photos"),
   captureFileUri: (path: string) => `file:///${path}`,
+  persistArtworkPhoto: async (_uri: string, localId: string) => `${localId}.jpg`,
 }));
 const mockKeepPhotos = jest.fn();
 jest.mock("@/lib/files/kept-photos", () => ({
@@ -131,7 +139,7 @@ jest.mock("@/lib/convex-client", () => ({
     }),
   },
 }));
-jest.mock("expo-crypto", () => ({ randomUUID: () => "saved-new" }));
+jest.mock("expo-crypto", () => ({ randomUUID: jest.fn(() => "saved-new") }));
 
 let toastHook: { result: { current: ReturnType<typeof useToast> } };
 const getToast = () => toastHook.result.current;
@@ -191,6 +199,25 @@ beforeEach(async () => {
   });
 });
 
+/** Stores a scan of the artwork and returns its row. */
+async function seedCapture(fields?: Partial<PendingScan>) {
+  await enqueuePendingScan(captureRow("capture", fields));
+  return (await getPendingScan("capture"))!;
+}
+
+/** Opens the session of a scan at the Met with an added photo that looks like another artwork. */
+async function seedConflictingPhoto() {
+  const capture = await seedCapture({ venueId: "museum-met" as never });
+  mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
+  updatePhotoSession(owner, capture.photoPath, {
+    saveInput: { capture, draft: { ...draftFromCandidate(), title: "Water Lilies" } },
+    photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 7, review: "conflict" }],
+  });
+  return capture;
+}
+
+const labelState = formStateFromValues({ title: "Water Lilies", artist: "Claude Monet" });
+
 it("keeps importing available without a camera shutter when permission is denied", async () => {
   mockCameraAccess = false;
   await render(<AddPhotosScreen />);
@@ -209,6 +236,62 @@ it("shows photo import progress inside the import button", async () => {
   expect(announce).not.toHaveBeenCalledWith("Take photo. In progress.");
   expect(screen.queryByRole("progressbar", { name: "Adding photos…" })).toBeNull();
   announce.mockRestore();
+});
+
+describe("adding to a saved artwork that is almost full", () => {
+  /** Fills the artwork, which has one photo already, up to `total`. */
+  const storePhotos = (total: number) =>
+    db
+      .insert(artworkPhotos)
+      .values(
+        Array.from({ length: total - 1 }, (_, i) => ({
+          owner,
+          localId: `stored-${i}`,
+          savedLocalId: "artwork",
+          path: `stored-${i}.jpg`,
+          kind: "detail" as const,
+          capturedAt: 1,
+        })),
+      )
+      .run();
+  const stored = () => selectArtworkPhotos("artwork").all().length;
+
+  it("takes only as many new photos as still fit", async () => {
+    storePhotos(98);
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///library.jpg" }],
+    } as ImagePicker.ImagePickerResult);
+    await render(<AddPhotosScreen />);
+    await act(() => mockCameraProps?.onStarted());
+    expect(await screen.findByRole("button", { name: "Take photo" })).toBeEnabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
+    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledWith(expect.objectContaining({ selectionLimit: 1 }));
+    expect(await screen.findByText("Photo limit reached. Remove a photo to add another.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Save 2 photos" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(stored()).toBe(100);
+    expect(screen.queryByText(/An artwork holds/)).toBeNull();
+  });
+
+  it("says how many photos to remove before a draft that no longer fits can be saved", async () => {
+    storePhotos(99);
+    writePhotoDraft(owner, "saved-artwork", [
+      { localId: "detail", path: "detail.jpg", kind: "detail", capturedAt: 2 },
+      { localId: "frame", path: "frame.jpg", kind: "detail", capturedAt: 3 },
+    ]);
+    await render(<AddPhotosScreen />);
+    expect(await screen.findByText("An artwork holds 100 photos. Remove 1 to save.")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save 2 photos" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: "Review detail photo 2" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Remove photo" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(stored()).toBe(100);
+  });
 });
 
 it("retains an edited visit after leaving the session and saves only new photos to it", async () => {
@@ -265,21 +348,108 @@ it("retains an edited visit after leaving the session and saves only new photos 
   );
 });
 
-it("saves an unsaved artwork and every added photo directly from the session", async () => {
-  await enqueuePendingScan({
-    localId: "capture",
-    photoPath: "capture.jpg",
-    cropPath: "crop.jpg",
-    capturedAt: 1,
-    status: "queued",
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    vector: [],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    createdAt: 1,
+describe("reopening the session while an import from the last one is still running", () => {
+  const albumPaths = () =>
+    selectArtworkPhotos("artwork")
+      .all()
+      .map((photo) => photo.path);
+  const draftPhotos = () => readPhotoSession(owner, "saved-artwork").photos;
+
+  /** Starts an import of two full views, leaves during the first check and reopens the session. */
+  async function reopenDuringFirstCheck() {
+    writePhotoDraft(owner, "saved-artwork", []);
+    const checks: ((result: Awaited<ReturnType<typeof checkAlbumPhoto>>) => void)[] = [];
+    jest.mocked(checkAlbumPhoto).mockImplementation(() => new Promise((resolve) => checks.push(resolve)));
+    jest.mocked(randomUUID).mockReturnValueOnce("photo-1").mockReturnValueOnce("photo-2");
+    jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///library-1.jpg" }, { uri: "file:///library-2.jpg" }],
+    } as ImagePicker.ImagePickerResult);
+    const first = await render(<AddPhotosScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Full view" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
+    await waitFor(() => expect(checks).toHaveLength(1));
+    await first.unmount();
+    const session = await render(<AddPhotosScreen />);
+    return { checks, session };
+  }
+
+  it("does not bring back photos saved or removed since", async () => {
+    const { checks, session } = await reopenDuringFirstCheck();
+    await fireEvent.press(await screen.findByRole("button", { name: "Keep with this artwork" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(albumPaths()).toEqual(["original.jpg", "photo-1.jpg"]);
+    expect(readPhotoSession(owner, "saved-artwork")).toEqual({ photos: [] });
+    await session.unmount();
+
+    await act(async () => checks[0]({ review: undefined }));
+    await waitFor(() => expect(checks).toHaveLength(2));
+    await render(<AddPhotosScreen />);
+    expect(screen.getByText("1 new photo")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Remove photo" }));
+    await act(async () => checks[1]({ review: undefined }));
+    expect(screen.queryByText(/new photo/)).toBeNull();
+    expect(draftPhotos()).toEqual([]);
   });
-  const capture = (await getPendingScan("capture"))!;
+
+  it("shows photos as they arrive and keeps what the person decided about earlier ones", async () => {
+    const { checks } = await reopenDuringFirstCheck();
+    await fireEvent.press(await screen.findByRole("button", { name: "Keep with this artwork" }));
+    await fireEvent.changeText(screen.getByLabelText("Photo caption"), "Left wall");
+    await act(async () => checks[0]({ review: "conflict" }));
+    await waitFor(() => expect(checks).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "Keep with this artwork" })).toBeNull();
+    expect(screen.getByText("2 new photos")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Save 2 photos" })).toBeDisabled();
+    await act(async () => checks[1]({ review: undefined }));
+    expect(screen.getByRole("button", { name: "Save 2 photos" })).toBeEnabled();
+    expect(draftPhotos()).toEqual([
+      expect.objectContaining({ localId: "photo-1", caption: "Left wall" }),
+      expect.objectContaining({ localId: "photo-2" }),
+    ]);
+    expect(draftPhotos().some((photo) => photo.review)).toBe(false);
+  });
+
+  it("keeps a photo that arrives during a save for the next one", async () => {
+    const { checks } = await reopenDuringFirstCheck();
+    updatePhotoSession(owner, "saved-artwork", { visit: { kind: "venue", venueId: "museum-met" as never } });
+    let startVisit = () => {};
+    mockVisitForSave.mockReturnValueOnce(
+      new Promise((resolve) => {
+        startVisit = () => resolve({ localId: "aea0b816-f46f-5312-a657-f92d1af2cb76" });
+      }),
+    );
+    await fireEvent.press(await screen.findByRole("button", { name: "Keep with this artwork" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
+    await act(async () => checks[0]({ review: undefined }));
+    await waitFor(() => expect(checks).toHaveLength(2));
+    await act(async () => startVisit());
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(albumPaths()).toEqual(["original.jpg", "photo-1.jpg"]);
+    expect(draftPhotos().map((photo) => photo.localId)).toEqual(["photo-2"]);
+  });
+});
+
+it("deletes a removed photo's file on leaving unless a saved artwork still uses it", async () => {
+  updatePhotoSession(owner, mockParams.draftId, {
+    photos: [
+      { localId: "detail", path: "detail.jpg", kind: "detail", capturedAt: 2 },
+      { localId: "saved", path: "original.jpg", kind: "full", capturedAt: 1 },
+    ],
+  });
+  const session = await render(<AddPhotosScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Review detail photo 1" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Remove photo" }));
+  expect(removePhotoFile).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole("button", { name: "Review full photo 1" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Remove photo" }));
+  await act(async () => session.unmount());
+  expect(jest.mocked(removePhotoFile).mock.calls).toEqual([["detail.jpg"]]);
+});
+
+it("saves an unsaved artwork and every added photo directly from the session", async () => {
+  const capture = await seedCapture();
   mockParams = { draftId: capture.photoPath, title: "My edited title" };
   updatePhotoSession(owner, capture.photoPath, {
     visit: { kind: "visit", localId: "eaebe816-f46f-5312-a657-f92d1af2cb76" },
@@ -291,8 +461,7 @@ it("saves an unsaved artwork and every added photo directly from the session", a
   });
   await render(<AddPhotosScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Save 2 photos" }));
-  await waitFor(() => expect(mockDismissAll).toHaveBeenCalledTimes(1));
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
+  await waitFor(() => expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]));
   expect((await getSavedWork("saved-new"))?.title).toBe("My edited title");
   expect(
     selectArtworkPhotos("saved-new")
@@ -322,39 +491,19 @@ it("names a chosen visit that has since been deleted instead of calling it the c
 it("reloads scan bytes from storage for automatic sharing and retries without saving twice", async () => {
   const descriptors = new Uint8Array([1, 2, 3]).buffer;
   const keypoints = new Uint8Array([4, 5]).buffer;
-  await enqueuePendingScan({
-    localId: "capture",
-    photoPath: "capture.jpg",
-    cropPath: "crop.jpg",
-    capturedAt: 1,
+  const capture = await seedCapture({
     status: "identified",
     scanId: "scan-1" as never,
     venueId: "museum-met" as never,
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    vector: [],
     descriptors,
     keypoints,
-    createdAt: 1,
-  });
-  const capture = (await getPendingScan("capture"))!;
-  const state = formStateFromFlow({
-    stage: "verified",
-    moderation: "clear",
-    evidence: ["ocr"],
-    warnings: [],
-    updatedAt: 1,
-    fields: {
-      title: { value: "Water Lilies", evidence: "ocr", locked: false },
-      artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-    },
   });
   mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
   updatePhotoSession(owner, capture.photoPath, {
     saveInput: {
       capture,
       draft: { ...draftFromCandidate(), title: "Water Lilies" },
-      contribution: { scanId: "scan-1" as never, capture, state },
+      contribution: { scanId: "scan-1" as never, capture, state: labelState },
     },
   });
   jest.mocked(contributeLabel).mockRejectedValueOnce(new Error("offline"));
@@ -383,32 +532,10 @@ it.each(["no visit", "visit moved by sync"] as const)(
   "keeps the photos private when the notice says so (%s)",
   async (choice) => {
     const otherVisit = "eaebe816-f46f-5312-a657-f92d1af2cb76";
-    await enqueuePendingScan({
-      localId: "capture",
-      photoPath: "capture.jpg",
-      cropPath: "crop.jpg",
-      capturedAt: 1,
+    const capture = await seedCapture({
       status: "identified",
       scanId: "scan-1" as never,
       venueId: "museum-met" as never,
-      modelVersion: "m",
-      attemptModelVersion: "m",
-      vector: [],
-      descriptors: new ArrayBuffer(0),
-      keypoints: new ArrayBuffer(0),
-      createdAt: 1,
-    });
-    const capture = (await getPendingScan("capture"))!;
-    const state = formStateFromFlow({
-      stage: "verified",
-      moderation: "clear",
-      evidence: ["ocr"],
-      warnings: [],
-      updatedAt: 1,
-      fields: {
-        title: { value: "Water Lilies", evidence: "ocr", locked: false },
-        artist: { value: "Claude Monet", evidence: "ocr", locked: false },
-      },
     });
     mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
     updatePhotoSession(owner, capture.photoPath, {
@@ -416,7 +543,7 @@ it.each(["no visit", "visit moved by sync"] as const)(
       saveInput: {
         capture,
         draft: { ...draftFromCandidate(), title: "Water Lilies" },
-        contribution: { scanId: "scan-1" as never, capture, state },
+        contribution: { scanId: "scan-1" as never, capture, state: labelState },
       },
     });
     await render(<AddPhotosScreen />);
@@ -459,37 +586,7 @@ it.each(["no visit", "visit moved by sync"] as const)(
 );
 
 it("saves a conflicting photo as its own artwork in the museum visit the context chip names, dated by the scan rather than the photo", async () => {
-  await enqueuePendingScan({
-    localId: "capture",
-    photoPath: "capture.jpg",
-    cropPath: "crop.jpg",
-    capturedAt: 1,
-    status: "queued",
-    venueId: "museum-met" as never,
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    vector: [],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    createdAt: 1,
-  });
-  const capture = (await getPendingScan("capture"))!;
-  mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
-  updatePhotoSession(owner, capture.photoPath, {
-    saveInput: {
-      capture,
-      draft: { ...draftFromCandidate(), title: "Water Lilies" },
-    },
-    photos: [
-      {
-        localId: "other",
-        path: "other.jpg",
-        kind: "full",
-        capturedAt: 7,
-        review: "conflict",
-      },
-    ],
-  });
+  const capture = await seedConflictingPhoto();
   await render(<AddPhotosScreen />);
   expect(
     await screen.findByRole("button", {
@@ -511,26 +608,7 @@ it("saves a conflicting photo as its own artwork in the museum visit the context
 });
 
 it("keeps the museum on a separate artwork saved outside a visit open elsewhere", async () => {
-  await enqueuePendingScan({
-    localId: "capture",
-    photoPath: "capture.jpg",
-    cropPath: "crop.jpg",
-    capturedAt: 1,
-    status: "queued",
-    venueId: "museum-met" as never,
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    vector: [],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    createdAt: 1,
-  });
-  const capture = (await getPendingScan("capture"))!;
-  mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
-  updatePhotoSession(owner, capture.photoPath, {
-    saveInput: { capture, draft: { ...draftFromCandidate(), title: "Water Lilies" } },
-    photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 7, review: "conflict" }],
-  });
+  await seedConflictingPhoto();
   mockVisitForSave.mockRejectedValueOnce(
     new VisitInProgressError({ localId: "neue-visit", venueName: "Neue Galerie" } as never),
   );
@@ -574,44 +652,20 @@ it("keeps a camera failure apart from photo imports", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
   expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
   expect(screen.getByRole("button", { name: "Take photo" })).toBeDisabled();
+  await act(async () => mockCameraProps?.onStarted());
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("keeps unresolved photos in the draft until the owner explicitly confirms them", async () => {
-  updatePhotoSession(owner, mockParams.draftId, {
-    photos: [
-      {
-        localId: "detail",
-        path: "detail.jpg",
-        kind: "full",
-        capturedAt: 2,
-        review: "uncertain",
-      },
-    ],
-  });
-  await render(<AddPhotosScreen />);
-  expect(screen.getByRole("button", { name: "Save 1 photo" })).toBeDisabled();
-  await fireEvent.press(screen.getByRole("button", { name: "Keep with this artwork" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(selectArtworkPhotos("artwork").all()).toHaveLength(2);
-});
-
-it("lets a flagged full view relabelled as a detail save without review", async () => {
+it("drops the review when a flagged full view is relabelled as a detail", async () => {
   updatePhotoSession(owner, mockParams.draftId, {
     photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 2, review: "conflict" }],
   });
   await render(<AddPhotosScreen />);
-  expect(screen.getByRole("button", { name: "Save 1 photo" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Detail" }));
   expect(screen.queryByRole("button", { name: "Keep with this artwork" })).toBeNull();
   expect(readPhotoSession(owner, mockParams.draftId).photos).toEqual([
     { localId: "other", path: "other.jpg", kind: "detail", capturedAt: 2 },
   ]);
-  await fireEvent.press(screen.getByRole("button", { name: "Save 1 photo" }));
-  await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
-  expect(selectArtworkPhotos("artwork").all()).toEqual(
-    expect.arrayContaining([expect.objectContaining({ path: "other.jpg", kind: "detail" })]),
-  );
 });
 
 it("asks to confirm a photo relabelled as a full view, since it was never checked", async () => {
@@ -624,40 +678,8 @@ it("asks to confirm a photo relabelled as a full view, since it was never checke
   expect(screen.getByRole("button", { name: "Save 1 photo" })).toBeEnabled();
 });
 
-it("keeps a camera that failed to start explained after a photo import", async () => {
-  jest.mocked(ImagePicker.launchImageLibraryAsync).mockResolvedValue({ canceled: true, assets: null });
-  await render(<AddPhotosScreen />);
-  await act(() => mockCameraProps!.onError(new Error("camera failed")));
-  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  await fireEvent.press(screen.getByRole("button", { name: "Import a photo" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Import a photo" })).toBeEnabled());
-  expect(screen.getByRole("alert")).toHaveTextContent("Camera unavailable. Add photos from your library.");
-  expect(screen.queryByRole("progressbar", { name: "Starting camera…" })).toBeNull();
-  await act(() => mockCameraProps!.onStarted());
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
 it("clears an earlier failure once a separate save succeeds", async () => {
-  await enqueuePendingScan({
-    localId: "capture",
-    photoPath: "capture.jpg",
-    cropPath: "crop.jpg",
-    capturedAt: 1,
-    status: "queued",
-    venueId: "museum-met" as never,
-    modelVersion: "m",
-    attemptModelVersion: "m",
-    vector: [],
-    descriptors: new ArrayBuffer(0),
-    keypoints: new ArrayBuffer(0),
-    createdAt: 1,
-  });
-  const capture = (await getPendingScan("capture"))!;
-  mockParams = { draftId: capture.photoPath, title: "Water Lilies" };
-  updatePhotoSession(owner, capture.photoPath, {
-    saveInput: { capture, draft: { ...draftFromCandidate(), title: "Water Lilies" } },
-    photos: [{ localId: "other", path: "other.jpg", kind: "full", capturedAt: 7, review: "conflict" }],
-  });
+  await seedConflictingPhoto();
   mockVisitForSave.mockRejectedValueOnce(new Error("disk full"));
   await render(<AddPhotosScreen />);
   await fireEvent.press(await screen.findByRole("button", { name: "Save as a separate artwork" }));

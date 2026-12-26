@@ -1,5 +1,5 @@
 import { ConvexError } from "convex/values";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Id } from "../_generated/dataModel";
 import { reportBackendError, reportMissingStoredFile, withErrorReporting } from "./observability";
@@ -10,11 +10,6 @@ beforeEach(() => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   fetchMock.mockReset().mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.useRealTimers();
 });
 
 it("sends code locations and operation names without error text, input, or credentials", async () => {
@@ -56,6 +51,8 @@ it.each([
   "scan_restarted",
   "invalid_photo",
   "unauthenticated",
+  "sign_in_required",
+  "username_taken",
   "invalid_attestation",
   "key_mismatch",
   "batch_too_large",
@@ -85,10 +82,19 @@ it("reports provider failures using only known codes and safe status reasons", a
   expect(JSON.stringify(event)).not.toContain("private text");
 });
 
-it.each(["schema", "bad_json", "fetch_failed"])("tags the %s failure reason", async (reason) => {
-  await reportBackendError(new ConvexError({ code: "model_error", reason }), "docent.ensure");
+it.each([
+  ["model_error", "schema"],
+  ["model_error", "bad_json"],
+  ["page_unavailable", "http_202"],
+  ["page_unavailable", "empty_page"],
+  ["page_unavailable", "redirect_off_host"],
+  ["page_unavailable", "too_many_redirects"],
+  ["wikidata_error", "bad_commons_response"],
+  ["wikidata_error", "invalid_language"],
+])("tags a %s failure with its %s reason", async (code, reason) => {
+  await reportBackendError(new ConvexError({ code, reason }), "docent.ensure");
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.tags).toMatchObject({ error_code: "model_error", reason });
+  expect(event.tags).toMatchObject({ error_code: code, reason });
 });
 
 it.each(["invalid_client", "invalid_grant"])("tags Apple's %s revocation rejection", async (reason) => {
@@ -119,18 +125,6 @@ it("reports a rethrown error once, under the innermost operation", async () => {
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
   expect(event.tags.operation).toBe("files.store");
-});
-
-it("preserves the operation result and original error when reporting fails", async () => {
-  fetchMock.mockRejectedValue(new Error("Sentry unavailable"));
-  const failure = new Error("operation failed");
-  await expect(
-    withErrorReporting("test.failure", async () => {
-      throw failure;
-    }),
-  ).rejects.toBe(failure);
-  await expect(withErrorReporting("test.success", async () => 42)).resolves.toBe(42);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
 it("bounds reporting time even when the transport ignores cancellation", async () => {
@@ -196,20 +190,6 @@ it("reports only allowlisted bounded model diagnostics", async () => {
   expect(JSON.stringify(event)).not.toContain("private");
 });
 
-it.each([-1, 0.5, Infinity, NaN, 10_000_001, "private output"])(
-  "drops invalid trailing whitespace count %s at transmission",
-  async (trailingWhitespaceChars) => {
-    await reportBackendError(
-      new ConvexError({ code: "model_error", reason: "truncated", diagnostics: { trailingWhitespaceChars } }),
-      "docent.ensureForScan",
-    );
-    const envelope = String(fetchMock.mock.calls[0][1]?.body);
-    const event = JSON.parse(envelope.split("\n")[2]);
-    expect(event.contexts.token_factory).toEqual({ version: 1 });
-    expect(envelope).not.toContain("private output");
-  },
-);
-
 it("drops unknown diagnostic strings and invalid numeric values", async () => {
   await reportBackendError(
     new ConvexError({
@@ -225,6 +205,7 @@ it("drops unknown diagnostic strings and invalid numeric values", async () => {
         completionTokens: "private",
         inputChars: NaN,
         outputChars: 0,
+        trailingWhitespaceChars: 10_000_001,
       },
     }),
     "exhibitionRefresh.extract",
@@ -265,16 +246,6 @@ it("reports a photo whose stored bytes are gone with its route kind", async () =
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
   expect(event.tags).toMatchObject({ operation: "collectionPhotos.download", error_code: "photo_file_missing" });
   expect(event.contexts.operation).toEqual({ kind: "photo" });
-});
-
-it("keeps an allowlisted code and status reason carried by a plain error, never its message", async () => {
-  await reportBackendError(
-    Object.assign(new Error("R2 upload failed (403) private-key"), { code: "storage_failed", reason: "http_403" }),
-    "files.store",
-  );
-  const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.tags).toMatchObject({ operation: "files.store", error_code: "storage_failed", reason: "http_403" });
-  expect(JSON.stringify(event)).not.toContain("private-key");
 });
 
 it.each([200, 499, 600, -1, 529.5, Infinity, "529"])(

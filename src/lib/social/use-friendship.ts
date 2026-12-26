@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { captureOwner } from "@/lib/account/owner-store";
+import { convexHttpClient } from "@/lib/convex-http-client";
 import { convexErrorCode } from "@/lib/network-error";
 import { offerNotifications } from "@/lib/notifications/offer";
 import { reportError } from "@/lib/observability";
@@ -10,7 +11,6 @@ import { socialErrorMessage } from "@/shared/social/errors";
 
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
-import { relationshipClient } from "./relationship-client";
 import type { FriendshipAction, Relationship } from "./types";
 import { useSocialQuery } from "./use-social-query";
 import type { SocialSession } from "./use-social-session";
@@ -53,7 +53,7 @@ export function useFriendship(profileId: Id<"profiles">, session: SocialSession,
     const controller = new AbortController();
     request.current = controller;
     const current = () => owner.isOwnerCurrent() && !controller.signal.aborted;
-    const client = relationshipClient(session.token, controller.signal);
+    const client = convexHttpClient(session.token, controller.signal);
     setPending(action);
     setError(undefined);
     try {

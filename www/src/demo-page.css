@@ -7,15 +7,12 @@
 
 :root {
   --ink: #1b2531;
-  --muted: #66717c;
+  --muted: #5f6b78;
   --paper: #ffffff;
   --grouped: #f0f3f7;
   --accent: #254fd4;
   --accent-pressed: #1f42b3;
-  --highlight: #e8edfc;
   --separator: #dce1e8;
-  /* Secondary text darker than muted, so it keeps 4.5:1 on the grouped background. */
-  --quiet: #5f6a75;
   color: var(--ink);
   background: var(--grouped);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
@@ -163,7 +160,7 @@ h1 {
 }
 
 .quiet {
-  color: var(--quiet);
+  color: var(--muted);
 }
 
 .caption {
@@ -192,7 +189,6 @@ a {
   color: var(--accent);
 }
 
-/* Stays in view while a guide taller than the window scrolls. */
 .device {
   grid-area: device;
   position: sticky;
@@ -230,12 +226,6 @@ a {
   margin: 0 4px 8px;
 }
 
-.picker-label,
-.picker-hint,
-.picker-error {
-  margin: 0;
-}
-
 .picker-label {
   font-weight: 600;
 }
@@ -243,10 +233,11 @@ a {
 .picker-hint,
 .picker-error {
   font-size: 14px;
-  color: var(--quiet);
+  color: var(--muted);
 }
 
-.picker-error {
+/* Named with its tray to outrank the `.steps p` reset. */
+.picker .picker-error {
   margin: 6px 4px 0;
 }
 

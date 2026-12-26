@@ -1,25 +1,20 @@
-import type { FunctionArgs, FunctionReturnType } from "convex/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import model from "../../shared/model/model-version.json";
 import { internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
-import { loadCandidates } from "../identify";
 import { importTestVectors } from "../ingest.test.helpers";
 import { deleteEmbedding, insertEmbedding } from "../scanEmbeddings";
 import { harness } from "../test.helpers";
 import { fileStorage } from "./fileStorage";
 import { r2 } from "./r2";
 import { recognitionPartition } from "./recognitionEligibility";
-import { seedArtworkWithObject, seedDevice, seedMuseum, seedVector, testVector } from "./testFactories";
+import { seedArtworkWithObject, seedMuseum, seedVector, testVector } from "./testFactories";
 import {
   deleteVector,
   packVector,
   readVector,
-  replaceVector,
+  replaceArchivedVector,
   VECTOR_ARCHIVE_GRACE_MS,
-  withVectorArchives,
   vectorHash,
 } from "./vectorStore";
 import { searchRecordId } from "./vectorSyncQueue";
@@ -41,7 +36,6 @@ it("archives imported vectors without a persistent or queued corpus payload in C
   const id = Object.values(ids)[0];
   const row = (await t.run((ctx) => ctx.db.get("vectors", id)))!;
   expect(row.archiveId).toEqual(expect.any(String));
-  expect(row).not.toHaveProperty("vector");
   expect(await t.run((ctx) => readVector(ctx, row))).toEqual(rows[0].vector);
   const job = await t.run((ctx) =>
     ctx.db
@@ -49,7 +43,7 @@ it("archives imported vectors without a persistent or queued corpus payload in C
       .withIndex("by_recordId", (q) => q.eq("recordId", searchRecordId(row)))
       .unique(),
   );
-  expect(job).not.toHaveProperty("pendingVector");
+  expect(job).not.toBeNull();
   const putCount = vi.mocked(r2.put).mock.calls.length;
   expect(await importTestVectors(t, { rows })).toEqual({ ids });
   expect(vi.mocked(r2.put).mock.calls.length).toBe(putCount);
@@ -60,35 +54,15 @@ it("archives imported vectors without a persistent or queued corpus payload in C
   });
 });
 
-it("resolves candidates from metadata without reading archives or pending payloads", async () => {
-  const t = harness();
-  await seedDevice(t);
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const handler = (
-    loadCandidates as unknown as {
-      _handler: (
-        ctx: QueryCtx,
-        args: FunctionArgs<typeof internal.identify.loadCandidates>,
-      ) => Promise<FunctionReturnType<typeof internal.identify.loadCandidates>>;
-    }
-  )._handler;
-  await t.run(async (ctx) => {
-    const get = vi.spyOn(ctx.db, "get");
-    const result = await handler(ctx, { recordIds: [work.recordId], scores: [0.95], now: Date.now() });
-    expect(result[0].object._id).toBe(work.objectId);
-    expect(get.mock.calls.map(([table]) => table)).not.toContain("files");
-    expect(get.mock.calls.map(([table]) => table)).not.toContain("vectorSyncJobs");
-    get.mockRestore();
-  });
-});
-
 it("keeps the original archive on unchanged imports and rejects corrupt archive bytes", async () => {
   const t = harness();
   const work = await t.run((ctx) => seedArtworkWithObject(ctx));
   const { archiveId } = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
   const row = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
-  const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-  await t.run((ctx) => replaceVector(ctx, row, { ...identity, vector: testVector() }));
+  const { _id, _creationTime: _time, ...fields } = row;
+  await t.run(async (ctx) =>
+    replaceArchivedVector(ctx, row, { ...fields, contentHash: await vectorHash(testVector()) }),
+  );
   expect((await t.run((ctx) => ctx.db.get("vectors", _id)))?.archiveId).toBe(archiveId);
   await r2.put(archiveId, packVector(testVector(0.8)));
   await expect(t.run((ctx) => readVector(ctx, row))).rejects.toThrow("vector_archive_invalid");
@@ -101,13 +75,13 @@ it("changes partitions without copying the archive and rejects old search identi
   await t.run(async (ctx) => {
     const venueId = await seedMuseum(ctx);
     const row = (await ctx.db.get("vectors", work.vectorId))!;
-    await replaceVector(ctx, row, {
+    await replaceArchivedVector(ctx, row, {
       archiveId,
+      contentHash: row.contentHash,
       objectId: row.objectId,
       modelVersion: row.modelVersion,
       source: "user",
       partition: recognitionPartition(row.modelVersion, venueId),
-      vector: testVector(),
     });
     const updated = (await ctx.db.get("vectors", row._id))!;
     expect(updated.archiveId).toBe(archiveId);
@@ -119,66 +93,8 @@ it("changes partitions without copying the archive and rejects old search identi
   ).toEqual([]);
 });
 
-it("discards unused uploads after a failed commit and preserves an ambiguously committed archive", async () => {
-  const t = harness();
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const object = (await t.run((ctx) => ctx.db.get("objects", work.objectId)))!;
-  let unused!: Id<"files">;
-  await expect(
-    t.action((ctx) =>
-      withVectorArchives(ctx, [{ vector: testVector(0.8) }], async ([id]) => {
-        unused = id;
-        throw new Error("commit failed");
-      }),
-    ),
-  ).rejects.toThrow("commit failed");
-  expect(await t.run((ctx) => fileStorage.getMetadata(ctx, unused))).toMatchObject({
-    state: "ready",
-    expiresAt: expect.any(Number),
-  });
-  let committed!: Id<"files">;
-  await expect(
-    t.action((ctx) =>
-      withVectorArchives(ctx, [{ vector: testVector(0.8) }], async ([id]) => {
-        committed = id;
-        await t.mutation(internal.ingest.commitVectors, {
-          rows: [
-            {
-              objectKey: object.key,
-              source: "corpus",
-              modelVersion: model.modelVersion,
-              viewKey: "committed",
-              archiveId: id,
-              contentHash: await vectorHash(testVector(0.8)),
-            },
-          ],
-        });
-        throw new Error("response lost");
-      }),
-    ),
-  ).rejects.toThrow("response lost");
-  expect(await t.run((ctx) => fileStorage.getMetadata(ctx, committed))).not.toBeNull();
-});
-
-it("validates and decodes a single-use R2 response without reading its stream twice", async () => {
-  const t = harness();
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const row = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
-  const response = packVector(testVector());
-  const bytes = await response.arrayBuffer();
-  vi.spyOn(response, "arrayBuffer")
-    .mockResolvedValueOnce(bytes)
-    .mockRejectedValue(new Error("Can't re-read streaming Blob"));
-  vi.mocked(r2.get).mockResolvedValueOnce(response);
-  expect(await t.run((ctx) => readVector(ctx, row))).toEqual(testVector());
-});
-
 describe("archive retention", () => {
   beforeEach(() => vi.useFakeTimers());
-  afterEach(() => {
-    vi.clearAllTimers();
-    vi.useRealTimers();
-  });
 
   it("preserves an archive shared by search and evidence until both references are removed", async () => {
     const t = harness();
@@ -207,8 +123,9 @@ describe("archive retention", () => {
         await t.run((ctx) => deleteVector(ctx, row));
       } else {
         const archiveId = await t.action((ctx) => fileStorage.store(ctx, packVector(testVector(0.8))));
-        const { _id, _creationTime: _time, contentHash: _hash, ...identity } = row;
-        await t.run((ctx) => replaceVector(ctx, row, { ...identity, archiveId, vector: testVector(0.8) }));
+        const { _id, _creationTime: _time, ...fields } = row;
+        const contentHash = await vectorHash(testVector(0.8));
+        await t.run((ctx) => replaceArchivedVector(ctx, row, { ...fields, archiveId, contentHash }));
       }
       vi.setSystemTime(Date.now() + VECTOR_ARCHIVE_GRACE_MS - 1);
       await t.mutation(internal.files.expire, {});

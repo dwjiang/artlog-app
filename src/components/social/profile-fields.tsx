@@ -1,14 +1,23 @@
 import { Image } from "expo-image";
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 
 import { SettingsGroup } from "@/components/settings/settings-group";
 import { ThemedText as Text } from "@/components/themed-text";
 import { Gallery, Spacing, Typography } from "@/constants/theme";
-import { isUsernameProblem, usernameMessages, type UsernameCheck } from "@/lib/social/use-username-check";
+import {
+  canSubmitUsername,
+  isUsernameProblem,
+  usernameMessages,
+  type UsernameCheck,
+} from "@/lib/social/use-username-check";
+import { announce } from "@/lib/ui/announce";
 import { LIMITS } from "@/shared/journal/limits";
 
 import { useRichTextInput } from "./rich-text-input";
+
+// Typing passes through unfinished names, so a result is spoken only once it holds this long.
+const ANNOUNCE_AFTER_MS = 600;
 
 type InputProps = Omit<ComponentProps<typeof TextInput>, "style">;
 
@@ -58,6 +67,30 @@ export function BioField({
   );
 }
 
+/** Speaks each username's result once, however often the check or a save returns to it. */
+function useSpokenUsernameCheck(username: string, check: UsernameCheck, { saving }: { saving: boolean }) {
+  const heard = useRef<UsernameCheck>(undefined);
+  // The format rule reads the same for every name that breaks it, so typing on doesn't repeat it.
+  const subject = check === "invalid" ? undefined : username;
+  useEffect(() => {
+    heard.current = undefined;
+  }, [subject]);
+  useEffect(() => {
+    if (saving) {
+      // Heard after a failed save, "available" would sound like success. A taken name may be the one this save just
+      // claimed, so it waits for the save to end.
+      if (canSubmitUsername(check)) heard.current = check;
+      return;
+    }
+    if (check === "empty" || check === "checking" || check === heard.current) return;
+    const timer = setTimeout(() => {
+      heard.current = check;
+      announce(usernameMessages[check]);
+    }, ANNOUNCE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [username, check, saving]);
+}
+
 export function UsernameField({
   value,
   onChangeText,
@@ -73,9 +106,10 @@ export function UsernameField({
 }) {
   const problem = hint === undefined && isUsernameProblem(check);
   const available = hint === undefined && check === "available";
+  useSpokenUsernameCheck(value, hint === undefined ? check : "empty", { saving: input.editable === false });
   return (
     <View style={styles.field}>
-      <View style={styles.status} accessibilityLiveRegion="polite">
+      <View style={styles.status}>
         <Text style={styles.label}>Username</Text>
         {available && <Text style={[styles.statusText, { color: Gallery.success }]}>{usernameMessages.available}</Text>}
       </View>
@@ -100,7 +134,7 @@ export function UsernameField({
         {available && <Image source="sf:checkmark" tintColor={Gallery.success} style={styles.statusIcon} />}
       </View>
       {!available && (
-        <Text accessibilityLiveRegion="polite" style={[styles.statusText, problem && { color: Gallery.destructive }]}>
+        <Text style={[styles.statusText, problem && { color: Gallery.destructive }]}>
           {hint ?? usernameMessages[check]}
         </Text>
       )}
@@ -112,7 +146,7 @@ const styles = StyleSheet.create({
   field: { paddingTop: Spacing.compact, paddingBottom: Spacing.two },
   label: { ...Typography.metadata, fontWeight: "500", color: Gallery.muted },
   input: { minHeight: 44, paddingVertical: Spacing.two, paddingHorizontal: 0, color: Gallery.ink, fontSize: 17 },
-  multiline: { minHeight: 88, textAlignVertical: "top" },
+  multiline: { minHeight: 88 },
   usernameInput: { flexDirection: "row", alignItems: "center" },
   at: { fontSize: 17, color: Gallery.ink },
   usernameText: { flex: 1, paddingRight: Spacing.two },

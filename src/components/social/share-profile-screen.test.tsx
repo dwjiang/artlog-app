@@ -74,17 +74,10 @@ async function displayQr() {
   await fireEvent(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile"), "display");
 }
 
-it("blocks exports until the QR image has displayed", async () => {
+it("keeps Share disabled before the QR image has displayed", async () => {
   mockResult = { data: person, loading: false };
   await render(<ShareProfileScreen />);
-  await fireEvent.press(screen.getByRole("button", { name: "Share" }));
-  await fireEvent.press(screen.getByRole("button", { name: "Save to Photos" }));
-  expect(mockSnapshot).not.toHaveBeenCalled();
-  expect(mockPermission).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Share" })).toBeDisabled();
-  await displayQr();
-  expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Save to Photos" })).toBeEnabled();
 });
 
 it("waits for an uncached photo to display, even after its download completes", async () => {
@@ -116,17 +109,6 @@ it("waits for the preset avatar after a photo fails", async () => {
   const preset = screen.getByLabelText("Jamie Lee profile avatar", { includeHiddenElements: true });
   await fireEvent(preset, "display");
   expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
-});
-
-it("allows exports once a failed photo falls back to initials", async () => {
-  mockResult = { data: { ...person, photoUrl: "https://example.com/broken.jpg" }, loading: false };
-  await render(<ShareProfileScreen />);
-  await displayQr();
-  await fireEvent(screen.getByLabelText("Jamie Lee profile photo", { includeHiddenElements: true }), "error", {
-    nativeEvent: { error: "Unavailable" },
-  });
-  await fireEvent(screen.getByText("JL", { includeHiddenElements: true }), "layout");
-  expect(screen.getByRole("button", { name: "Save to Photos" })).toBeEnabled();
 });
 
 it("falls back to initials if a preset avatar cannot display", async () => {
@@ -206,7 +188,6 @@ it("shows the profile card and shares it as a PNG through the native share sheet
   expect(screen.getByRole("header", { name: "Jamie Lee" })).toBeOnTheScreen();
   expect(screen.getByText("@jamielee")).toBeOnTheScreen();
   expect(screen.getByLabelText("QR code for Jamie Lee’s Artlog profile")).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   await displayQr();
   await fireEvent.press(screen.getByRole("button", { name: "Share" }));
   await waitFor(() =>

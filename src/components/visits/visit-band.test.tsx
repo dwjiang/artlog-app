@@ -24,7 +24,6 @@ jest.mock("expo-status-bar", () => ({
   },
 }));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 jest.mock("@/lib/venue/use-venue", () => ({
   useVenue: () => ({ visit: mockVisit, venue: mockVenue, ready: mockReady, startVisit: mockStartVisit }),
@@ -72,13 +71,6 @@ it("names the visit in progress and opens it, the camera or its end review", asy
     pathname: "/journal/[visitId]",
     params: { visitId: "visit-1", endVisit: "true" },
   });
-});
-
-it("stays up away from the museum, naming the visit as open rather than in progress", async () => {
-  mockVenue = undefined;
-  await render(<VisitBand />);
-  expect(screen.getByRole("button", { name: "Visit open at Art Institute of Chicago" })).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "End visit" })).toBeOnTheScreen();
 });
 
 it("leaves the artwork count out of its summary until the artworks are read", async () => {

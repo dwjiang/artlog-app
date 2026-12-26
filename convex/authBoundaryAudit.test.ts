@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
 import { DEMO_BOT_ISSUER } from "./lib/demoBot";
@@ -13,8 +13,6 @@ import {
 } from "./lib/socialTestFixtures";
 import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan } from "./lib/testFactories";
 import { harness, signIn, type Harness } from "./test.helpers";
-
-afterEach(() => vi.useRealTimers());
 
 // Access tokens outlive these changes by up to a day, so each must take effect through live state, not token expiry.
 const revocations = [
@@ -153,9 +151,6 @@ it("keeps device, account and catalog reads inaccessible to anonymous and unregi
       data: { code },
     });
   }
-  // A first launch asks for its account while it registers the device, so that answer holds nothing to read.
-  await expect(t.query(api.accounts.me, {})).rejects.toMatchObject({ data: { code: "unauthenticated" } });
-  expect(await user.as.query(api.accounts.me, {})).toMatchObject({ linked: false, accountId: null, scope: "" });
 });
 
 it("never treats a bot issuer with a user's subject as that user", async () => {

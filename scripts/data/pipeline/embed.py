@@ -7,7 +7,6 @@ import logging
 import statistics
 import sys
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,8 +19,9 @@ from .config import get_settings, setup_logging
 from .download import key_from_filename
 from .letterbox import letterbox
 from .model import DEFAULT_FAKEQUANT, Embedder, load_embedder, sha256_of
-from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_VERSION, ORB_MAX_KEYPOINTS
-from .orb import DESCRIPTOR_BYTES, KEYPOINT_BYTES, OrbFeatures, extract_orb, to_gray
+from .model_version import EMBEDDING_DIM, INPUT_SIZE, MODEL_FIELDS, ORB_MAX_KEYPOINTS
+from .orb import OrbFeatures, extract_orb, to_gray
+from .sources.fetch import write_json
 
 log = logging.getLogger(__name__)
 
@@ -55,10 +55,6 @@ def collate(items: list[tuple[str, np.ndarray, OrbFeatures]]):
     return list(keys), np.stack(pixels), list(features)
 
 
-def shard_files(images_dir: Path) -> list[Path]:
-    return sorted(path for path in Path(images_dir).glob("*.jpg"))
-
-
 def keypoint_summary(counts: list[int]) -> dict:
     if not counts:
         return {"median": 0, "min": 0, "max": 0, "zero": 0}
@@ -82,8 +78,7 @@ def embed_shard(
     """Writes `vectors-<n>.npy` (float32 [N, dim], L2-normalized), `keys-<n>.json` (row order),
     `descriptors-<n>.bin` (per image: descriptors then keypoints in the shared ORB wire format)
     and `descriptors-<n>.json` (`[{key, offset, keypointCount}]`)."""
-    files = shard_files(images_dir)
-    out_dir = Path(out_dir)
+    files = sorted(images_dir.glob("*.jpg"))
     out_dir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     loader = DataLoader(
@@ -133,37 +128,13 @@ def embed_shard(
     return report
 
 
-def read_features(features_dir: Path, shard: int) -> Iterator[tuple[str, np.ndarray, OrbFeatures]]:
-    """Yields `(key, vector, features)` in shard row order."""
-    features_dir = Path(features_dir)
-    vectors = np.load(features_dir / f"vectors-{shard}.npy")
-    keys = json.loads((features_dir / f"keys-{shard}.json").read_text())
-    index = json.loads((features_dir / f"descriptors-{shard}.json").read_text())
-    blob = (features_dir / f"descriptors-{shard}.bin").read_bytes()
-    if not len(vectors) == len(keys) == len(index):
-        raise ValueError(f"feature shard {shard} files disagree on row count")
-    for row, (key, entry) in enumerate(zip(keys, index, strict=True)):
-        if entry["key"] != key:
-            raise ValueError(f"feature shard {shard} row {row} key mismatch")
-        count = entry["keypointCount"]
-        start = entry["offset"]
-        split = start + count * DESCRIPTOR_BYTES
-        end = split + count * KEYPOINT_BYTES
-        yield key, vectors[row], OrbFeatures(blob[start:split], blob[split:end], count)
-
-
 def update_manifest(
     features_dir: Path, *, run: dict | None = None, shard_report: dict | None = None
 ) -> dict:
     """`features/manifest.json` describes the whole build; per-shard reports accumulate."""
-    features_dir = Path(features_dir)
     features_dir.mkdir(parents=True, exist_ok=True)
     path = features_dir / "manifest.json"
-    manifest = json.loads(path.read_text()) if path.exists() else {}
-    manifest.setdefault("modelVersion", MODEL_VERSION)
-    manifest.setdefault("inputSize", INPUT_SIZE)
-    manifest.setdefault("embeddingDim", EMBEDDING_DIM)
-    manifest.setdefault("orbMaxKeypoints", ORB_MAX_KEYPOINTS)
+    manifest = MODEL_FIELDS | (json.loads(path.read_text()) if path.exists() else {})
     manifest.setdefault("startedAt", datetime.now(UTC).isoformat())
     manifest.setdefault("shards", {})
     if run:
@@ -179,9 +150,7 @@ def update_manifest(
         "vectors": sum(report["vectors"] for report in shards),
     }
     manifest["finishedAt"] = datetime.now(UTC).isoformat()
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(manifest, indent=2) + "\n")
-    temporary.replace(path)
+    write_json(path, manifest)
     return manifest
 
 
@@ -251,10 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     shard = args.shard if args.shard is not None else int(args.images.name.rsplit("-", 1)[1])
     out = args.out or settings.scratch_dir / "features"
     run = {
-        "modelVersion": MODEL_VERSION,
-        "inputSize": INPUT_SIZE,
-        "embeddingDim": EMBEDDING_DIM,
-        "orbMaxKeypoints": ORB_MAX_KEYPOINTS,
+        **MODEL_FIELDS,
         "fakequantSha256": sha256_of(args.fakequant),
         "dtype": args.dtype,
     }

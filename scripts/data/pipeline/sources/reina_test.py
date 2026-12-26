@@ -1,6 +1,6 @@
 import httpx
 
-from ..polite_http import PoliteClient
+from ..conftest import mock_client
 from . import reina
 
 
@@ -47,13 +47,7 @@ def handler(request):
 
 def test_exposed_works_take_their_room_from_the_room_pages(tmp_path, monkeypatch):
     monkeypatch.setattr(reina, "write_snapshot", lambda out, rows, minimum_on_view: rows)
-    client = PoliteClient(
-        user_agent="test",
-        transport=httpx.MockTransport(handler),
-        per_host_rps=1000,
-        sleep=lambda _: None,
-    )
-    first, second = reina.fetch(client, tmp_path)
+    first, second = reina.fetch(mock_client(handler, robots=True), tmp_path)
     assert first == {
         "id": "1",
         "accession": "AS01234",

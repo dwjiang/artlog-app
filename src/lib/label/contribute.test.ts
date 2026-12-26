@@ -1,19 +1,13 @@
 import { waitFor } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
-import { clearPhotoDraft, updatePhotoSession } from "@/lib/capture/photo-draft";
+import { saveArtworkSession } from "@/db/repos/artwork-album";
 import { handOffLabelRejection } from "@/lib/result/feedback";
 import { contributionPayload } from "@/shared/attestation/attested-payloads";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { LabelFlowDisplay } from "../../../convex/lib/validators";
-import {
-  CONTRIBUTION_MESSAGES,
-  contributeLabel,
-  contributionErrorMessage,
-  contributionMessage,
-  uploadCrop,
-} from "./contribute";
+import { CONTRIBUTION_MESSAGES, contributeLabel, contributionErrorMessage, contributionMessage } from "./contribute";
 import { clearLabelDraft, loadLabelDraft } from "./draft";
 import { formStateFromFlow, setFieldValue } from "./fields";
 
@@ -28,9 +22,7 @@ const mockRemove = jest.fn();
 const mockUpload = jest.fn();
 const calls: string[] = [];
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 
 jest.mock("@/lib/convex-client", () => ({
   convex: {
@@ -43,9 +35,7 @@ jest.mock("@/lib/convex-client", () => ({
 jest.mock("@/lib/attested-write", () => ({
   signPayload: (payload: unknown) => mockSign(payload),
 }));
-jest.mock("@/lib/files/photos", () => ({
-  captureFileUri: (path: string) => `file:///documents/${path}`,
-}));
+jest.mock("@/lib/files/photos");
 jest.mock("./crop", () => ({
   resizeCropForContribution: (uri: string) => mockResize(uri),
   removeFile: (uri: string) => mockRemove(uri),
@@ -201,7 +191,7 @@ it("re-verifies edited values first and flags the edited fields; no rejection me
   expect(mockMutation).not.toHaveBeenCalledWith("feedback:resolveRejection", expect.anything());
 });
 
-it("needs a title and an artist, an attestable device and a successful upload", async () => {
+it("needs a title and an artist and an attestable device", async () => {
   await expect(
     contributeLabel({
       scanId,
@@ -215,10 +205,6 @@ it("needs a title and an artist, an attestable device and a successful upload", 
   );
   expect(mockAction).not.toHaveBeenCalled();
   expect(mockRemove).toHaveBeenCalledWith("file:///cache/crop-256.jpg");
-  mockUpload.mockResolvedValue({ status: 413, headers: {}, body: "" });
-  await expect(uploadCrop("https://upload.example/crop", "file:///cache/crop-256.jpg")).rejects.toThrow(
-    "Crop upload failed with HTTP 413",
-  );
 });
 
 it("keeps the contribution when resolving the rejection fails", async () => {
@@ -290,8 +276,8 @@ it("keeps edits marked as user edits when reopening after an upload failure", as
     };
     return mockStoredFlow;
   });
-  mockUpload.mockResolvedValueOnce({ status: 503, headers: {}, body: "" });
-  await expect(contributeLabel({ scanId, capture, state })).rejects.toThrow("HTTP 503");
+  mockUpload.mockResolvedValueOnce({ status: 413, headers: {}, body: "" });
+  await expect(contributeLabel({ scanId, capture, state })).rejects.toThrow("Crop upload failed with HTTP 413");
   const reopened = (await loadLabelDraft(scanId)) ?? formStateFromFlow(mockStoredFlow);
   await contributeLabel({ scanId, capture, state: reopened });
   expect(mockVerify).toHaveBeenCalledTimes(1);
@@ -334,19 +320,28 @@ it.each([
 });
 
 it("rejects label-only captures before their pixels or fingerprints leave the phone", async () => {
-  updatePhotoSession(capture.owner, capture.photoPath, {
-    primaryKind: "label",
-  });
-  try {
-    await expect(contributeLabel({ scanId, capture, state: formStateFromFlow(flow) })).rejects.toThrow(
-      "An artwork photo is required",
-    );
-    expect(mockResize).not.toHaveBeenCalled();
-    expect(mockUpload).not.toHaveBeenCalled();
-    expect(mockAction).not.toHaveBeenCalled();
-  } finally {
-    clearPhotoDraft(capture.owner, capture.photoPath);
-  }
+  const labelOnly = { ...capture, localId: "label-capture" };
+  saveArtworkSession(
+    "label-work",
+    { localId: "label-work", title: "", artist: "", savedAt: 1 },
+    [
+      {
+        localId: labelOnly.localId,
+        savedLocalId: "label-work",
+        path: labelOnly.photoPath,
+        kind: "label",
+        capturedAt: 1,
+      },
+    ],
+    undefined,
+    labelOnly.owner,
+  );
+  await expect(contributeLabel({ scanId, capture: labelOnly, state: formStateFromFlow(flow) })).rejects.toThrow(
+    "An artwork photo is required",
+  );
+  expect(mockResize).not.toHaveBeenCalled();
+  expect(mockUpload).not.toHaveBeenCalled();
+  expect(mockAction).not.toHaveBeenCalled();
 });
 
 it("words every contribution outcome", () => {

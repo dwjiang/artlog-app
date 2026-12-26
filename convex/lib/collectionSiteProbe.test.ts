@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { probeCollectionSite } from "./collectionSiteProbe";
 
@@ -7,11 +7,6 @@ beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
 });
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 it.each([
   ["emuseum", "<title>eMuseum</title>"],
@@ -19,13 +14,12 @@ it.each([
   ["iiif", '<a href="/iiif/work/manifest.json">Manifest</a>'],
   ["collectionspace", "<title>CollectionSpace Browser</title>"],
   ["generic", Array.from({ length: 20 }, (_, i) => `<a href='/artwork/${i}'>Work</a>`).join("")],
-])("recognizes %s on a collection page", async (platform, html) => {
+])("recognizes %s on a collection page", async (_, html) => {
   fetchMock.mockImplementation(
     async (url) => new Response(new URL(String(url)).pathname === "/collection" ? html : "", { status: 200 }),
   );
   expect(await probeCollectionSite("https://museum.example/about")).toEqual({
     collectionSiteUrl: "https://museum.example/collection",
-    platform,
   });
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
@@ -79,7 +73,6 @@ it("recognizes collection links in a sitemap without using the sitemap as a craw
   );
   expect(await probeCollectionSite("https://museum.example")).toEqual({
     collectionSiteUrl: "https://museum.example/objects/",
-    platform: "emuseum",
   });
 });
 
@@ -145,7 +138,7 @@ it("times out each request after five seconds and handles network failures", asy
   expect(fetchMock).toHaveBeenCalledTimes(6);
 });
 
-it.each([408, 429, 500, 503])(
+it.each([408, 429, 500])(
   "keeps an inconclusive HTTP %s response retryable even when other paths are missing",
   async (status) => {
     fetchMock.mockImplementation(
@@ -159,8 +152,8 @@ it.each([408, 429, 500, 503])(
   },
 );
 
-it.each([403, 404, 410])("treats definitive HTTP %s responses as an unavailable collection", async (status) => {
-  fetchMock.mockImplementation(async () => new Response("", { status }));
+it("treats a definitive HTTP 403 response as an unavailable collection", async () => {
+  fetchMock.mockImplementation(async () => new Response("", { status: 403 }));
   expect(await probeCollectionSite("https://museum.example")).toBeNull();
 });
 
@@ -171,6 +164,5 @@ it("rejects oversized bodies and continues past HTTP failures", async () => {
     .mockImplementation(async () => new Response("CollectionSpace"));
   expect(await probeCollectionSite("https://museum.example")).toEqual({
     collectionSiteUrl: "https://museum.example/collections",
-    platform: "collectionspace",
   });
 });

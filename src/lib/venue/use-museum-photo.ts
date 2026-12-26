@@ -1,11 +1,12 @@
 import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useMemo } from "react";
-import { AppState } from "react-native";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { isNetworkError } from "@/lib/network-error";
+import { useReportError } from "@/hooks/use-report-error";
+import { onForeground } from "@/lib/foreground";
+import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
-import { useDeviceReady } from "@/lib/use-device-ready";
+import { useDeviceStatus } from "@/lib/use-device-ready";
 
 import { api } from "../../../convex/_generated/api";
 import { useVenue } from "./use-venue";
@@ -16,38 +17,55 @@ export type MuseumPhoto = NonNullable<MuseumPhotoResult["photo"]>;
 /** "Jane Doe · CC BY-SA 4.0": the credit the photo's licence asks for, empty when it asks for none. */
 export const photoCredit = (photo: MuseumPhoto) => [photo.author, photo.license].filter(Boolean).join(" · ");
 
+// Finished lookups by museum, kept for the app session: they almost never change, and a live query would be sent again
+// on every reconnect.
+const finished = new Map<string, MuseumPhotoResult>();
+const listeners = createListeners();
+
+function keep(venueId: string, result: MuseumPhotoResult) {
+  if (finished.has(venueId)) return;
+  finished.set(venueId, result);
+  listeners.emit();
+}
+
+/** Lets each test start as a fresh app launch does. */
+export function forgetMuseumPhotos() {
+  finished.clear();
+}
+
 /**
  * The museum's Commons photo. The first person to see a museum asks the backend to look its photo up. `settled` is
- * false only while the backend's first answer loads; an unfinished lookup or a failed read settles without a photo.
+ * false only while the device check or the backend's first answer loads; an unfinished lookup, a failed read or a failed
+ * device check settles without a photo.
  */
 export function useMuseumPhoto(venueId: string | undefined): { photo?: MuseumPhoto; settled: boolean } {
-  const deviceReady = useDeviceReady();
+  const { status } = useDeviceStatus();
+  const kept = useSyncExternalStore(listeners.subscribe, () => (venueId ? finished.get(venueId) : undefined));
   const queries = useMemo(
     (): RequestForQueries =>
-      deviceReady && venueId ? { photo: { query: api.museumPhotos.forVenue, args: { venueId } } } : {},
-    [deviceReady, venueId],
+      status === "ready" && venueId && !kept ? { photo: { query: api.museumPhotos.forVenue, args: { venueId } } } : {},
+    [status, venueId, kept],
   );
   const { photo: result }: { photo?: MuseumPhotoResult | Error } = useQueries(queries);
-  const loaded = result instanceof Error ? undefined : result;
+  const loaded = kept ?? (result instanceof Error ? undefined : result);
   const request = useMutation(api.museumPhotos.request);
   const unchecked = !!loaded && !loaded.checked;
+  useReportError(result instanceof Error ? result : undefined, "venue.photo.load");
   useEffect(() => {
-    if (result instanceof Error) reportError(result, "venue.photo.load");
-  }, [result]);
+    if (venueId && loaded?.checked) keep(venueId, loaded);
+  }, [venueId, loaded]);
   useEffect(() => {
     if (!unchecked || !venueId) return;
     const requestPhoto = () => {
-      void request({ venueId }).catch((cause) => {
-        if (!isNetworkError(cause)) reportError(cause, "venue.photo.request");
-      });
+      void request({ venueId }).catch((cause) => reportError(cause, "venue.photo.request"));
     };
     requestPhoto();
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") requestPhoto();
-    });
-    return () => subscription.remove();
+    return onForeground(requestPhoto);
   }, [unchecked, venueId, request]);
-  return { photo: loaded?.photo ?? undefined, settled: !queries.photo || result !== undefined };
+  return {
+    photo: loaded?.photo ?? undefined,
+    settled: !venueId || status === "failed" || (kept ?? result) !== undefined,
+  };
 }
 
 /**

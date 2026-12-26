@@ -17,6 +17,7 @@ import { saveVisitVisibility } from "@/lib/journal/visit-visibility";
 import { clearWrapUp } from "@/lib/journal/wrap-up";
 import { reportError } from "@/lib/observability";
 import { showToast } from "@/lib/ui/toast";
+import type { VisitVisibility } from "@/shared/journal/contracts";
 import { calendarDate } from "@/shared/journal/limits";
 
 import { useNoteEdited, VisitNotes, type VisitNotesHandle } from "./visit-notes";
@@ -40,7 +41,9 @@ export function VisitWrapUpSheet() {
   // The note waits for Share or Keep private, so Skip or a swipe asks before throwing a typed one away.
   const { noteEdited, onDraftChange } = useNoteEdited(visit?.reflection ?? null);
   const leave = useDiscardEditsGuard({ edited: noteEdited, busy: !!busy });
-  const [failure, setFailure] = useState<string>();
+  const [failure, setFailure] = useState<{ message: string; unsynced?: VisitVisibility }>();
+  // The journal keeps retrying on its own, so a change that failed here can still sync while the warning is up.
+  if (failure?.unsynced && visit?.visibility === failure.unsynced && visit.syncedAt !== null) setFailure(undefined);
   const [openedAt] = useState(Date.now);
 
   useEffect(() => {
@@ -52,13 +55,6 @@ export function VisitWrapUpSheet() {
       });
     };
   }, [owner, visitId]);
-
-  function dismiss() {
-    void clearWrapUp(owner, visitId).catch((cause: unknown) => {
-      reportError(cause, "visit.wrap-up.clear", { level: "warning" });
-    });
-    router.back();
-  }
 
   async function finish(share: boolean) {
     const session = captureOwner();
@@ -94,8 +90,11 @@ export function VisitWrapUpSheet() {
       if (mounted.current && session.isOwnerCurrent()) {
         setFailure(
           savingVisibility && owner.startsWith("account:")
-            ? "Visibility could not sync. A published visit may keep its previous visibility. Try again."
-            : "Couldn’t save the visit. Try again.",
+            ? {
+                message: "Visibility could not sync. A published visit may keep its previous visibility. Try again.",
+                unsynced: "private",
+              }
+            : { message: "Couldn’t save the visit. Try again." },
         );
       }
     } finally {
@@ -112,7 +111,7 @@ export function VisitWrapUpSheet() {
         ) : (
           <>
             <ThemedText>{error ? "This visit could not load." : "This visit is unavailable."}</ThemedText>
-            <GalleryButton label="Done" fullWidth onPress={dismiss} />
+            <GalleryButton label="Done" fullWidth onPress={() => router.back()} />
           </>
         )}
       </ScrollView>
@@ -141,7 +140,7 @@ export function VisitWrapUpSheet() {
         <ThemedText type="subtitle" accessibilityRole="header" style={styles.title}>
           Wrap up your visit?
         </ThemedText>
-        <GalleryButton label="Skip" fullWidth={false} disabled={!!busy} onPress={dismiss} />
+        <GalleryButton label="Skip" fullWidth={false} disabled={!!busy} onPress={() => router.back()} />
       </View>
       <View style={visitStyles.card}>
         <View style={styles.summary}>
@@ -150,12 +149,12 @@ export function VisitWrapUpSheet() {
             {meta}
           </ThemedText>
         </View>
-        {count > 0 && <ArtworkPreviews works={visit.works} size={72} limit={3} overflow />}
+        {count > 0 && <ArtworkPreviews works={visit.works} />}
       </View>
       <VisitNotes ref={notes} visit={visit} autoSave={false} editable={!busy} onDraftChange={onDraftChange} />
       {failure && (
         <ThemedText themeColor="error" accessibilityRole="alert">
-          {failure}
+          {failure.message}
         </ThemedText>
       )}
       <ActionStack>

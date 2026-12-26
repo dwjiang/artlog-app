@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { MotionPressable } from "@/components/motion-pressable";
-import { askCopy } from "@/components/permissions/permission-ask";
+import { PERMISSION_COPY } from "@/components/permissions/permission-ask";
 import { ProfileAvatar } from "@/components/social/profile-avatar";
 import { ProfilePicturePicker } from "@/components/social/profile-picture-picker";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -65,7 +65,8 @@ import {
 const HEADER_HEIGHT = Spacing.two + 44;
 /** The inset between the floating sheet and the screen's edges. */
 const SHEET_GUTTER = Spacing.two;
-const PILL = Radius.full;
+/** How long a page holds still under a second tap meant for the page before it: its slide, then a moment to look. */
+const ARRIVAL_MS = 700;
 
 /** The word each step's headline sets on its pastel block. */
 const KEY_WORDS = { camera: "Scan", photos: "photo.", location: "museum." } as const;
@@ -109,6 +110,7 @@ export function WelcomeScreen() {
   const namePage = count - 1;
   const steps = count - 1;
   const finishing = useRef(false);
+  const arriving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(closing.current), []);
   const onScroll = useAnimatedScrollHandler({
@@ -124,6 +126,10 @@ export function WelcomeScreen() {
   }));
   // Pages change only through their buttons, so a swipe can never pass a permission without an answer.
   const goTo = (page: number) => {
+    clearTimeout(arriving.current);
+    arriving.current = setTimeout(() => {
+      arriving.current = undefined;
+    }, ARRIVAL_MS);
     pager.current?.scrollTo({ x: page * width, animated: !reduced });
     setIndex(page);
     setReached((furthest) => Math.max(furthest, page));
@@ -146,6 +152,10 @@ export function WelcomeScreen() {
     const step = access.steps.find((candidate) => candidate.key === key);
     if (step) await access.answer(step);
     advance();
+  };
+  // A second tap can land on the page still sliding away, or on the button that takes its place.
+  const actOn = (page: number, action: () => void) => {
+    if (page === index && !arriving.current) action();
   };
   useEffect(() => {
     // Signed in on the sign-in page: a new account continues into profile setup, an existing one is done.
@@ -198,7 +208,6 @@ export function WelcomeScreen() {
       tone={ROOMS[key].tone}
       active={index === page}
       shown={reached >= page}
-      width={width}
       art={art}
       actions={actions}
     >
@@ -226,11 +235,10 @@ export function WelcomeScreen() {
           tone={Gallery.pastels.stone}
           active={index === 0}
           shown
-          width={width}
           art={() => <WelcomeGallery active={index === 0} />}
           actions={
             <>
-              <GalleryButton label="Get started" fullWidth variant="filled" cornerRadius={PILL} onPress={advance} />
+              <GalleryButton label="Get started" fullWidth variant="filled" onPress={() => actOn(0, advance)} />
               <LegalNotice />
             </>
           }
@@ -252,10 +260,9 @@ export function WelcomeScreen() {
               label="Continue"
               fullWidth
               variant="filled"
-              cornerRadius={PILL}
               busy={access.asking === key}
               busyLabel="Asking…"
-              onPress={() => void ask(key)}
+              onPress={() => actOn(position + 1, () => void ask(key))}
             />,
           ),
         )}
@@ -278,15 +285,14 @@ export function WelcomeScreen() {
               />
             </View>,
             <>
-              <SignInActions state={account} cornerRadius={PILL} />
+              <SignInActions state={account} />
               <GalleryButton
                 label="Not Now"
                 fullWidth
                 variant="filled"
                 tone="neutral"
-                cornerRadius={PILL}
                 disabled={account.busy}
-                onPress={advance}
+                onPress={() => actOn(signInPage, advance)}
               />
             </>,
           )}
@@ -294,18 +300,16 @@ export function WelcomeScreen() {
           <NamePage
             active={index === namePage}
             shown={reached >= namePage}
-            width={width}
             picture={shown}
             actions={
               <GalleryButton
                 label="Continue"
                 fullWidth
                 variant="filled"
-                cornerRadius={PILL}
                 disabled={localProfile.loading || celebrating}
                 busy={saving}
                 busyLabel="Saving…"
-                onPress={() => void finish()}
+                onPress={() => actOn(namePage, () => void finish())}
               />
             }
             renderRow={(avatarRef) => (
@@ -315,7 +319,6 @@ export function WelcomeScreen() {
                     {/* The text button below is the accessible way to change the picture. */}
                     <MotionPressable
                       accessibilityElementsHidden
-                      importantForAccessibility="no-hide-descendants"
                       disabled={profileLocked}
                       onPress={() => setPicking(true)}
                     >
@@ -397,7 +400,6 @@ export function WelcomeScreen() {
         <Animated.View
           pointerEvents={index === 0 ? "none" : "box-none"}
           accessibilityElementsHidden={index === 0}
-          importantForAccessibility={index === 0 ? "no-hide-descendants" : "auto"}
           style={[styles.headerRow, headerPadding, controls]}
         >
           <View style={styles.back}>
@@ -420,9 +422,8 @@ export function WelcomeScreen() {
   );
 }
 
-/** A permission step's headline and reasons, on the page's own pastel. */
 function StepCopy({ kind }: { kind: AccessKey }) {
-  const { name, headline, use, limit } = askCopy(kind);
+  const { name, headline, use, limit } = PERMISSION_COPY[kind];
   const { tone } = ROOMS[kind];
   return (
     <View style={styles.ask}>
@@ -451,20 +452,18 @@ function StepCopy({ kind }: { kind: AccessKey }) {
 function NamePage({
   active,
   shown,
-  width,
   picture,
   actions,
   renderRow,
 }: {
   active: boolean;
   shown: boolean;
-  width: number;
   picture: ShownPicture;
   actions: ReactNode;
   renderRow: (avatarRef: RefObject<ViewInstance | null>) => ReactNode;
 }) {
   const reduced = useReducedMotion();
-  const { fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const sheet = useRef<ViewInstance>(null);
   const avatar = useRef<ViewInstance>(null);
   const [to, setTo] = useState<{ left: number; top: number; width: number; height: number }>();
@@ -485,7 +484,6 @@ function NamePage({
       tone={ROOMS.name.tone}
       active={active}
       shown={shown}
-      width={width}
       art={(stage) => <NameArt stage={stage} picture={picture} />}
       overlay={(stage, sheetLeft) =>
         !reduced
@@ -533,7 +531,6 @@ function WelcomePage({
   tone,
   active,
   shown,
-  width,
   art,
   overlay,
   actions,
@@ -543,7 +540,6 @@ function WelcomePage({
   tone: Pastel;
   active: boolean;
   shown: boolean;
-  width: number;
   art: (stage: Stage) => ReactNode;
   overlay?: (stage: Stage, sheetLeft: number) => ReactNode;
   actions: ReactNode;
@@ -551,7 +547,7 @@ function WelcomePage({
 }) {
   const { top, bottom, left, right } = useSafeAreaInsets();
   const sheetLeft = SHEET_GUTTER + left;
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const [artHeight, setArtHeight] = useState(0);
   // The tallest the picture has been at this window size. The keyboard shrinks the room, and the picture then rides
   // up with the sheet at its full size instead of shrinking under the visitor's typing.
@@ -563,11 +559,7 @@ function WelcomePage({
   const minArt = Math.max(Math.min(300, height / 2), header + 100) + CAST_CLIP;
   const stage: Stage = { width, sheet: artHeight - CAST_CLIP, header: header - (span - artHeight) };
   return (
-    <View
-      style={{ width, backgroundColor: tone.ground }}
-      accessibilityElementsHidden={!active}
-      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
-    >
+    <View style={{ width, backgroundColor: tone.ground }} accessibilityElementsHidden={!active}>
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         alwaysBounceVertical={false}

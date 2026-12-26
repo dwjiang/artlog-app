@@ -4,9 +4,16 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalQuery, query, type MutationCtx, type QueryCtx, env } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
-import { appIdHash, verifyAssertion } from "./lib/appAttest";
+import { sha256, verifyAssertion } from "./lib/appAttest";
 import { SERVER_ATTESTATION_REASONS } from "./lib/attestationFailure";
-import { authUserId, findDeviceForUser, requireAuthUserId, requireDevice, requireDeviceFromAction } from "./lib/auth";
+import {
+  anonymousAccountId,
+  authUserId,
+  findDeviceForUser,
+  requireAuthUserId,
+  requireDevice,
+  requireDeviceFromAction,
+} from "./lib/auth";
 import { bytesToBase64Url } from "./lib/base64";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
 import { limitKey } from "./lib/rateLimits";
@@ -14,12 +21,6 @@ import { challengePurpose, devicePlatform } from "./lib/validators";
 import schema from "./schema";
 
 const NEW_DEVICE_TRUST_WEIGHT = 0.5;
-
-const deviceDoc = v.object({
-  _id: v.id("devices"),
-  _creationTime: v.number(),
-  ...schema.tables.devices.validator.fields,
-});
 
 function attestRequired(): boolean {
   return env.APP_ATTEST_REQUIRED === "true";
@@ -75,7 +76,7 @@ export const registerDevice = mutation({
 
 export const getForCaller = internalQuery({
   args: {},
-  returns: v.union(deviceDoc, v.null()),
+  returns: v.union(schema.doc("devices"), v.null()),
   handler: async (ctx) => {
     const userId = await requireAuthUserId(ctx);
     return findDeviceForUser(ctx, userId);
@@ -136,7 +137,7 @@ export async function consumeChallenge(
   ctx: MutationCtx,
   device: Doc<"devices">,
   nonce: string,
-  purpose: "attest" | "assert" | "apple" | "google",
+  purpose: Doc<"attestChallenges">["purpose"],
 ): Promise<void> {
   const now = Date.now();
   const challenge = await ctx.db
@@ -166,20 +167,33 @@ export const takeChallenge = internalMutation({
   },
 });
 
+// An iPhone restored from its backup keeps its identity but not its App Attest key. Replacing the key takes the
+// installation's own secret, because a session token alone must not be able to move a device to another phone's key.
+async function canReplaceKey(
+  ctx: MutationCtx,
+  device: Doc<"devices">,
+  keyId: string,
+  deviceSecret: string | undefined,
+): Promise<boolean> {
+  if (deviceSecret === undefined || isAttested(device, keyId)) return false;
+  const accountId = await anonymousAccountId(deviceSecret);
+  const account = await ctx.db
+    .query("authAccounts")
+    .withIndex("providerAndAccountId", (q) => q.eq("provider", "anonymous").eq("providerAccountId", accountId))
+    .unique();
+  return account !== null && account.userId === device.authUserId;
+}
+
 export const markAttested = internalMutation({
   args: {
-    deviceId: v.id("devices"),
+    deviceSecret: v.optional(v.string()),
     keyId: v.string(),
     publicKeySpkiBase64: v.string(),
-    counter: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const device = await requireDevice(ctx);
-    if (device._id !== args.deviceId) {
-      throw new ConvexError({ code: "device_not_registered" });
-    }
-    if (isAttested(device)) {
+    if (isAttested(device) && !(await canReplaceKey(ctx, device, args.keyId, args.deviceSecret))) {
       throw new ConvexError({ code: "device_already_attested" });
     }
     const keyOwner = await ctx.db
@@ -187,10 +201,10 @@ export const markAttested = internalMutation({
       .withIndex("by_keyId", (q) => q.eq("appAttestKeyId", args.keyId))
       .unique();
     if (keyOwner) throw new ConvexError({ code: "key_already_registered" });
-    await ctx.db.patch("devices", args.deviceId, {
+    await ctx.db.patch("devices", device._id, {
       appAttestKeyId: args.keyId,
       attestPublicKey: args.publicKeySpkiBase64,
-      attestCounter: args.counter,
+      attestCounter: 0,
       attestedAt: Date.now(),
     });
     return null;
@@ -198,12 +212,17 @@ export const markAttested = internalMutation({
 });
 
 export const attestDevice = action({
-  args: { keyId: v.string(), attestationBase64: v.string(), nonce: v.string() },
+  args: {
+    keyId: v.string(),
+    attestationBase64: v.string(),
+    nonce: v.string(),
+    deviceSecret: v.optional(v.string()),
+  },
   returns: v.object({ deviceId: v.id("devices") }),
   handler: async (ctx, args) =>
     withErrorReporting("devices.attestDevice", async () => {
       const device = await requireDeviceFromAction(ctx);
-      if (isAttested(device)) {
+      if (isAttested(device) && args.deviceSecret === undefined) {
         throw new ConvexError({ code: "device_already_attested" });
       }
       if (!env.APP_ATTEST_APP_ID) {
@@ -230,10 +249,9 @@ export const attestDevice = action({
         throw new ConvexError({ code, reason: result.reason });
       }
       await ctx.runMutation(internal.devices.markAttested, {
-        deviceId: device._id,
+        deviceSecret: args.deviceSecret,
         keyId: args.keyId,
         publicKeySpkiBase64: result.publicKeySpkiBase64,
-        counter: result.counter ?? 0,
       });
       return { deviceId: device._id };
     }),
@@ -263,7 +281,7 @@ export async function requireAttestedWrite(ctx: MutationCtx, args: AttestedWrite
     publicKeySpkiBase64: device.attestPublicKey,
     clientData: `${args.nonce}.${args.payload}`,
     assertionBase64: args.assertionBase64,
-    expectedRpIdHash: await appIdHash(appId),
+    expectedRpIdHash: await sha256(appId),
     previousCounter: device.attestCounter,
   });
   if (!result.ok) {
@@ -298,5 +316,3 @@ export const assertSmoke = mutation({
     }
   },
 });
-
-export type DeviceId = Id<"devices">;

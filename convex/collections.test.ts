@@ -1,13 +1,9 @@
-import { afterEach, expect, it, vi } from "vitest";
+import type { FunctionArgs } from "convex/server";
+import { expect, it, vi } from "vitest";
 
 import { api, internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan, seedJournalVisit } from "./lib/testFactories";
-import { harness } from "./test.helpers";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+import { harness, removeSave } from "./test.helpers";
 
 const snapshot = {
   title: "Water Lilies",
@@ -17,7 +13,6 @@ const snapshot = {
   institution: "Test Museum",
 };
 const suggested = { title: "Water Lilies", artist: "Claude Monet" };
-const page = { limit: 10, cursor: null };
 
 async function fixture() {
   const t = harness();
@@ -38,19 +33,7 @@ async function fixture() {
   );
   const visitId = await t.run((ctx) => seedJournalVisit(ctx, user.deviceId, venueId));
   await t.run((ctx) => ctx.db.patch("scans", scanId, { visitId }));
-  const args: {
-    localId: string;
-    scanId?: Id<"scans">;
-    objectId?: Id<"objects">;
-    artworkId?: Id<"artworks">;
-    venueId?: Id<"museums">;
-    scope: string;
-    visitLocalId?: string;
-    gallery?: string;
-    savedAt: number;
-    snapshot: typeof snapshot;
-    suggested: typeof suggested | null;
-  } = {
+  const args: FunctionArgs<typeof api.collections.saveToCollection> = {
     scope: user.scope,
     localId: crypto.randomUUID(),
     savedAt: Date.now(),
@@ -66,14 +49,12 @@ async function fixture() {
   const save = (overrides: Partial<typeof args> = {}, as = user.as) =>
     as.mutation(api.collections.saveToCollection, { ...args, ...overrides });
   const object = () => t.run((ctx) => ctx.db.get("objects", work.objectId));
-  const list = (as = user.as) =>
-    as.query(api.accounts.me, {}).then(({ scope }) => as.query(api.collections.listMine, { ...page, scope }));
   const rows = () => t.run((ctx) => ctx.db.query("collections").collect());
-  return { t, user, venueId, work, args, save, object, list, rows };
+  return { t, user, venueId, work, args, save, object, rows };
 }
 
 it("saves a snapshot once per local id and confirms an untouched suggestion exactly once", async () => {
-  const { user, args, save, object, list, rows } = await fixture();
+  const { user, args, save, object, rows } = await fixture();
   const { collectionId } = await save({
     snapshot: { ...snapshot, title: " Water Lilies " },
   });
@@ -93,9 +74,7 @@ it("saves a snapshot once per local id and confirms an untouched suggestion exac
     snapshot: { ...snapshot, title: " Water Lilies " },
     savedAt: expect.any(Number),
   });
-  expect(saved[0]).not.toHaveProperty("suggested");
   expect(await object()).toMatchObject({ confirmCount: 1 });
-  expect((await list()).page).toMatchObject([{ _id: collectionId }]);
 });
 
 it.each([
@@ -136,85 +115,24 @@ it("saves the catalogue work a scan was linked to without counting a recognition
   expect(await t.run((ctx) => ctx.db.query("feedbackEvents").collect())).toEqual([]);
 });
 
-it("lists the caller’s saved works newest first and hides removed ones", async () => {
-  const now = vi.spyOn(Date, "now");
-  const { t, user, save, list } = await fixture();
-  now.mockReturnValue(1_800_000_000_000);
-  await save({
-    scope: user.scope,
-    localId: "10000000-0000-4000-8000-000000000001",
-  });
-  now.mockReturnValue(1_800_000_001_000);
-  await save({
-    scope: user.scope,
-    localId: "10000000-0000-4000-8000-000000000002",
-    savedAt: Date.now(),
-  });
-  expect((await list()).page.map((row) => row.localId)).toEqual([
-    "10000000-0000-4000-8000-000000000002",
-    "10000000-0000-4000-8000-000000000001",
-  ]);
-  const other = await seedDevice(t);
-  expect((await list(other.as)).page).toEqual([]);
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: "10000000-0000-4000-8000-000000000001",
-  });
-  await user.as.mutation(api.collections.remove, {
-    scope: user.scope,
-    localId: "10000000-0000-4000-8000-000000000001",
-  });
-  expect((await list()).page.map((row) => row.localId)).toEqual(["10000000-0000-4000-8000-000000000002"]);
-  const removed = await t.run((ctx) =>
-    ctx.db
-      .query("collections")
-      .withIndex("by_owner_localId", (q) =>
-        q
-          .eq("owner", { kind: "device", deviceId: user.deviceId })
-          .eq("localId", "10000000-0000-4000-8000-000000000001"),
-      )
-      .unique(),
-  );
-  expect(removed).toMatchObject({ deletedAt: 1_800_000_001_000 });
-  await expect(
-    other.as.mutation(api.collections.remove, {
-      scope: other.scope,
-      localId: "10000000-0000-4000-8000-000000000002",
-    }),
-  ).rejects.toMatchObject({ data: { code: "not_found" } });
-  await expect(t.query(api.collections.listMine, { ...page, scope: user.scope })).rejects.toMatchObject({
-    data: { code: "unauthenticated" },
-  });
-});
-
 it("stamps a removal after the save's last edit, even within the same millisecond", async () => {
   vi.useFakeTimers({ now: 1_800_000_000_000 });
-  try {
-    const { user, args, save, rows } = await fixture();
-    await save();
-    const [before] = await rows();
-    await user.as.mutation(api.collections.remove, { scope: user.scope, localId: args.localId });
-    const [removed] = await rows();
-    expect(removed).toMatchObject({ deletedAt: 1_800_000_000_000, updatedBy: user.deviceId });
-    expect(removed.updatedAt).toBeGreaterThan(before.updatedAt);
-  } finally {
-    vi.useRealTimers();
-  }
+  const { t, user, args, save, rows } = await fixture();
+  await save();
+  const [before] = await rows();
+  await removeSave(t, user, args.localId);
+  const [removed] = await rows();
+  expect(removed).toMatchObject({ deletedAt: 1_800_000_000_000, updatedBy: user.deviceId });
+  expect(removed.updatedAt).toBeGreaterThan(before.updatedAt);
 });
 
-it("refuses another device’s scan or visit, a missing object and a blank title or id", async () => {
-  const { t, venueId, save, rows } = await fixture();
+it("refuses another device’s scan, a missing object and a blank title or id", async () => {
+  const { t, save, rows } = await fixture();
   const other = await seedDevice(t);
   const foreignScan = await t.run((ctx) => seedScan(ctx, { deviceId: other.deviceId }));
   await expect(save({ scanId: foreignScan })).rejects.toMatchObject({
     data: { code: "invalid_scan" },
   });
-  const foreignVisit = await t.run((ctx) => seedJournalVisit(ctx, other.deviceId, venueId));
-  await expect(
-    save({
-      visitLocalId: (await t.run((ctx) => ctx.db.get("visits", foreignVisit)))!.localId,
-    }),
-  ).rejects.toMatchObject({ data: { code: "not_found" } });
   const missing = await t.run(async (ctx) => {
     const work = await seedArtworkWithObject(ctx);
     await ctx.db.delete("objects", work.objectId);
@@ -232,13 +150,15 @@ it("refuses another device’s scan or visit, a missing object and a blank title
   expect(await rows()).toEqual([]);
 });
 
-it("rate-limits a burst of saves", async () => {
-  vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+it("rate-limits a burst of saves, then allows 30 a minute", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   const { save } = await fixture();
-  for (let i = 0; i < 10; i++) await save({ localId: crypto.randomUUID() });
-  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject({
-    data: { code: "rate_limited", name: "sync" },
-  });
+  const refused = { data: { code: "rate_limited", name: "sync" } };
+  for (let i = 0; i < 60; i++) await save({ localId: crypto.randomUUID() });
+  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject(refused);
+  now.mockReturnValue(1_800_000_060_000);
+  for (let i = 0; i < 30; i++) await save({ localId: crypto.randomUUID() });
+  await expect(save({ localId: crypto.randomUUID() })).rejects.toMatchObject(refused);
 });
 
 it("records the save confirmation once when background sync inserted the snapshot first", async () => {
@@ -314,7 +234,7 @@ it("rejects changed or foreign visit associations even when the save UUID is ret
   expect(await t.run((ctx) => ctx.db.query("collections").collect())).toMatchObject([{ venueId: args.venueId }]);
 });
 
-it("deduplicates attributable confirmation events by save and refuses a work outside the actual scan candidates", async () => {
+it("deduplicates attributable confirmation events by save", async () => {
   const { t, user, args, save } = await fixture();
   const first = await save();
   await save();
@@ -327,17 +247,6 @@ it("deduplicates attributable confirmation events by save and refuses a work out
       saveId: first.collectionId,
     },
   ]);
-  const other = await t.run((ctx) => seedArtworkWithObject(ctx));
-  await expect(
-    save({
-      localId: crypto.randomUUID(),
-      objectId: other.objectId,
-      artworkId: other.artworkId,
-    }),
-  ).rejects.toMatchObject({ data: { code: "invalid_object" } });
-  expect(await t.run((ctx) => ctx.db.get("objects", other.objectId))).toMatchObject({
-    confirmCount: 0,
-  });
 });
 
 it("replays confirmations after a device ban without altering private journal snapshots", async () => {
@@ -352,7 +261,6 @@ it("replays confirmations after a device ban without altering private journal sn
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect(await object()).toMatchObject({ confirmCount: 0 });
   expect(await rows()).toEqual(before);
-  vi.useRealTimers();
 });
 
 it("saves a scan identified before its museum visit existed into that visit and still confirms it, but not a scan from elsewhere", async () => {

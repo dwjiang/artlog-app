@@ -67,11 +67,6 @@ export async function visibleCompanions(
   return shown;
 }
 
-/** Companions are listed, notified and credited only while their friends can read the post. */
-function listsCompanions(publication: Doc<"sharedVisits">) {
-  return isListedPublication(publication);
-}
-
 function companionRows(ctx: QueryCtx, publicationId: Id<"sharedVisits">) {
   return ctx.db
     .query("visitCompanions")
@@ -114,14 +109,14 @@ export async function removeCompanionBatch(ctx: MutationCtx, args: Revocation) {
 // write the post, so the rows follow it without each path knowing about companions.
 export function registerVisitCompanions(triggers: Triggers<DataModel>) {
   triggers.register("sharedVisits", async (ctx, { id, newDoc, oldDoc }) => {
-    const visit = newDoc && listsCompanions(newDoc) ? await ctx.db.get("visits", newDoc.visitId) : null;
+    const visit = newDoc && isListedPublication(newDoc) ? await ctx.db.get("visits", newDoc.visitId) : null;
     const rows = await companionRows(ctx, id);
     // Artwork deletion updates many post revisions. Reuse unchanged companions, but still detect museum moves.
     if (
       oldDoc
       && newDoc
       && visit
-      && listsCompanions(oldDoc)
+      && isListedPublication(oldDoc)
       && oldDoc.visitedOn === newDoc.visitedOn
       && JSON.stringify(oldDoc.companionSelections ?? []) === JSON.stringify(newDoc.companionSelections ?? [])
       && rows.every((row) => row.venueId === visit.venueId)

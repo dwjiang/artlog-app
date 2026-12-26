@@ -1,4 +1,4 @@
-import { Image, type ImageSource } from "expo-image";
+import { Image } from "expo-image";
 import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
@@ -303,17 +303,11 @@ function ViewerContent({ uri, label, onClose, actions }: Omit<PhotoViewerProps, 
   );
 }
 
-/** A round control over the full-screen photo. */
 export function PhotoViewerButton({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
   return (
     <MotionPressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}>
       <GlassSurface tone="light" style={styles.button}>
-        <Image
-          source={`sf:${icon}` as ImageSource}
-          tintColor={Gallery.ink}
-          accessible={false}
-          style={styles.buttonIcon}
-        />
+        <Image source={`sf:${icon}`} tintColor={Gallery.ink} accessible={false} style={styles.buttonIcon} />
       </GlassSurface>
     </MotionPressable>
   );

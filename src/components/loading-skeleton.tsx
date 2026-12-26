@@ -1,19 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from "react-native";
-import Animated, { cubicBezier } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { VisitSeparator } from "@/components/social/visit-separator";
-import { Gallery, GroupedPanel, Motion, PanelLayout, Radius, Spacing } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { Gallery, GroupedPanel, PanelLayout, Radius, Spacing } from "@/constants/theme";
 import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 
-const pulse = {
-  "0%": { opacity: 1 },
-  "50%": { opacity: 0.45 },
-  "100%": { opacity: 1 },
-};
-const easeInOut = cubicBezier(...Motion.easeInOut);
+import { PulseView } from "../../modules/loading-motion/src";
 
 export function Ghost({
   width = "100%",
@@ -41,7 +34,6 @@ export function Ghost({
   );
 }
 
-/** A placeholder in the footprint of a 44-point button. */
 export function ButtonGhost() {
   return <Ghost height={44} style={{ borderRadius: Radius.full }} />;
 }
@@ -61,7 +53,6 @@ export function LoadingSkeleton({
   style?: StyleProp<ViewStyle>;
   fill?: boolean;
 }) {
-  const reduced = useReducedMotion();
   return (
     <View
       accessible
@@ -71,23 +62,9 @@ export function LoadingSkeleton({
       pointerEvents="none"
       style={style}
     >
-      <Animated.View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          fill && { height: "100%" },
-          reduced
-            ? undefined
-            : {
-                animationName: pulse,
-                animationDuration: "1400ms",
-                animationTimingFunction: easeInOut,
-                animationIterationCount: "infinite",
-              },
-        ]}
-      >
+      <PulseView accessibilityElementsHidden style={fill && { height: "100%" }}>
         {children}
-      </Animated.View>
+      </PulseView>
     </View>
   );
 }
@@ -105,25 +82,17 @@ export function ParagraphSkeleton({ label = "Loading artwork information…" }: 
   );
 }
 
-export function TextSkeleton({
-  label,
-  width = 120,
-  height = 14,
-}: {
-  label: string;
-  width?: DimensionValue;
-  height?: number;
-}) {
+export function TextSkeleton({ label, width }: { label: string; width: DimensionValue }) {
   return (
     <LoadingSkeleton label={label}>
-      <Ghost width={width} height={height} />
+      <Ghost width={width} />
     </LoadingSkeleton>
   );
 }
 
-export function PhotoStripSkeleton({ label = "Loading photos…" }: { label?: string }) {
+export function PhotoStripSkeleton() {
   return (
-    <LoadingSkeleton label={label}>
+    <LoadingSkeleton label="Loading photos…">
       <View style={{ flexDirection: "row", gap: 12 }}>
         {[0, 1, 2].map((index) => (
           <Ghost key={index} style={{ flex: 1, height: undefined, aspectRatio: 1 }} />
@@ -160,13 +129,11 @@ export function ListSkeleton({
   label,
   rows = 4,
   avatar = false,
-  grouped = false,
   card = false,
 }: {
   label: string;
   rows?: number;
   avatar?: boolean;
-  grouped?: boolean;
   /** Mirrors a `ListRow` card on a grouped page instead of plain rows on paper. */
   card?: boolean;
 }) {
@@ -187,7 +154,6 @@ export function ListSkeleton({
   }
   return (
     <LoadingSkeleton label={label} style={{ paddingHorizontal: 20, paddingVertical: 16 }}>
-      {grouped && <Ghost width="38%" height={20} style={{ marginBottom: 12 }} />}
       {Array.from({ length: rows }, (_, index) => (
         <View key={index} style={styles.row}>
           <Ghost width={avatar ? 44 : 56} height={avatar ? 44 : 56} round={avatar} />

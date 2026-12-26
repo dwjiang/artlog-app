@@ -1,28 +1,12 @@
-import { getNetworkStateAsync } from "expo-network";
-
 import { OfflineError, convexErrorCode, isBackendError, isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
-import type { FactChip, GuideSentence } from "../../../convex/lib/validators";
-import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
-import { playbackDiagnostics } from "./narration-diagnostics";
+import type { GuideSentence } from "../../../convex/lib/validators";
+import { reachedEnd, researchKey, scriptOpening, trackKey, type ListeningTrack } from "./narration";
+import { playbackDiagnostics, reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
-import { DownloadTimeoutError } from "./narration-renderer";
-
-type DiagnosticData = Record<string, string | number | boolean | null | undefined>;
-
-// Streams and downloads also fail when the connection drops, which is not worth an event.
-async function reportWhenOnline(message: string, operation: string, data: DiagnosticData) {
-  try {
-    const network = await getNetworkStateAsync();
-    if (network.isConnected && network.isInternetReachable !== false) {
-      reportError(new Error(message), operation, { data });
-    }
-  } catch {
-    // Diagnostics must not prevent playback recovery when connectivity cannot be checked.
-  }
-}
+import { DownloadTimeoutError, reportPreparationError, type createNarrationRenderer } from "./narration-renderer";
 
 function preparationError(error: unknown) {
   if (error instanceof OfflineError) return "Couldn’t prepare narration while offline.";
@@ -42,6 +26,8 @@ function preparationError(error: unknown) {
 // A guide that finishes preparing this long after the tap, such as one requested just before the connection
 // dropped, waits for the listener instead of starting on its own.
 const LATE_RENDER_MS = 2 * 60_000;
+// Time to download the next guide, about 1 MB, over slow museum cellular; one still arriving when needed is waited for.
+const PREPARE_NEXT_SECONDS = 40;
 
 export type Playback = {
   currentTime: number;
@@ -81,7 +67,6 @@ export type ListeningState = {
   waiting: boolean;
   availableDuration: number;
   rate: number;
-  revision: number;
 };
 
 export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "availableDuration">, position: number) {
@@ -95,20 +80,10 @@ export function canSeekTo(state: Pick<ListeningState, "phase" | "duration" | "av
 
 type Progress = Record<string, { position: number; duration: number; text: string; script: string; renderId?: string }>;
 export type ListeningDependencies = {
-  render(
-    track: ListeningTrack,
-    onStage?: (stage: NarrationPreparationStage) => void,
-  ): Promise<{
-    uri: string;
-    sentences: GuideSentence[];
-    renderId: string;
-    duration?: number;
-    live?: boolean;
-    /** The research the guide was written from, which a work played before it had any learns here. */
-    facts?: FactChip[];
-    researchUpdatedAt?: number;
-  }>;
+  render: ReturnType<typeof createNarrationRenderer>["render"];
   cancel(): void;
+  /** Readies the guide up next without paying for one; without a track, drops the last. */
+  prepare?(track?: ListeningTrack): void;
   invalidate?(renderId: string): void;
   create(uri: string): AudioHandle;
   configure(): Promise<void>;
@@ -125,7 +100,6 @@ export class ListeningController {
     availableDuration: 0,
     waiting: false,
     rate: 1,
-    revision: 0,
   };
   private listeners = new Set<() => void>();
   private player?: AudioHandle;
@@ -147,7 +121,7 @@ export class ListeningController {
     };
   };
   private update(patch: Partial<ListeningState>) {
-    const next = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    const next = { ...this.state, ...patch };
     // A guide waits for the listener only until it plays, including from the lock screen or headphones.
     if (next.playing) next.waiting = false;
     this.state = next;
@@ -265,7 +239,7 @@ export class ListeningController {
       const local = rendered.uri.startsWith("file:");
       const player = this.dependencies.create(rendered.uri);
       this.player = player;
-      this.awaitingLength = rendered.live === true;
+      this.awaitingLength = rendered.live;
       player.setPlaybackRate(this.awaitingLength ? 1 : this.state.rate);
       const nowPlaying = {
         title: track.work.title,
@@ -289,10 +263,8 @@ export class ListeningController {
         }
       }, 15000);
       const { facts = track.work.facts, researchUpdatedAt = track.work.researchUpdatedAt } = rendered;
-      // A script opens with its uncited label line, written from the work's record when it was scripted; a track
-      // queued before that record changed carries the old line.
-      const [first] = rendered.sentences;
-      const opening = first?.section === "hook" && first.factIds.length === 0 ? first.sentence : track.work.opening;
+      // A track queued before the work's record changed carries the old opening.
+      const opening = scriptOpening(rendered.sentences) ?? track.work.opening;
       const current = {
         ...track,
         work: { ...track.work, facts, researchUpdatedAt, opening, renderId: rendered.renderId },
@@ -304,7 +276,7 @@ export class ListeningController {
         current,
         preparationStage: "buffering",
         position,
-        duration: rendered.duration ?? (resume?.renderId === rendered.renderId ? resume?.duration : undefined) ?? 0,
+        duration: resume?.renderId === rendered.renderId ? resume.duration : 0,
         sentences: rendered.sentences,
         renderId: rendered.renderId,
       });
@@ -328,17 +300,16 @@ export class ListeningController {
         this.refreshAvailability(player);
         if (!starting) {
           starting = true;
-          const duration = status.duration || rendered.duration || 0;
-          this.update({ duration });
+          this.update({ duration: status.duration });
           void player
-            .seekTo(duration > 0 ? Math.min(position, duration) : position, 0, 0)
+            .seekTo(status.duration > 0 ? Math.min(position, status.duration) : position, 0, 0)
             .then(() => {
               if (generation !== this.generation) return;
               started = true;
               clearTimeout(this.loadTimeout);
               player.setActiveForLockScreen(true, nowPlaying);
               this.update({ phase: "ready", preparationStage: undefined });
-              this.watchProgress(player, onStatus, rendered.live === true);
+              this.watchProgress(player, onStatus, rendered.live);
               if (this.desiredPlaying) player.play();
               onStatus(player.currentStatus);
             })
@@ -379,9 +350,12 @@ export class ListeningController {
           this.update({ position: status.currentTime, duration, playing: status.playing });
         }
         this.remember();
+        if (status.playing && duration > 0 && duration - status.currentTime < PREPARE_NEXT_SECONDS) {
+          this.dependencies.prepare?.(this.state.queue[0]);
+        }
         if (finished && !status.didJustFinish && status.currentTime < duration - 0.2) {
           finished = false;
-          this.watchProgress(player, onStatus, rendered.live === true);
+          this.watchProgress(player, onStatus, rendered.live);
         }
         if (status.didJustFinish && !finished) {
           finished = true;
@@ -407,18 +381,9 @@ export class ListeningController {
     } catch (error) {
       if (generation !== this.generation) return;
       const stage = this.state.preparationStage;
-      // A timed-out download reads as a dropped connection to the listener, but online it means a stalled server.
-      if (error instanceof DownloadTimeoutError) {
-        void reportWhenOnline("Narration download timed out", "narration.prepare", {
-          artworkId: track.work.artworkId,
-          stage,
-          timeout: error.timeout,
-          received_kb: error.receivedKb,
-          expected_kb: error.expectedKb,
-        });
-      } else if (!isBackendError(error) && !isNetworkError(error)) {
-        // The backend reports its own failures; this covers the download, the transcript check and the player.
-        reportError(error, "narration.prepare", { data: { artworkId: track.work.artworkId, stage } });
+      // The backend reports its own failures; this covers the download, the transcript check and the player.
+      if (error instanceof DownloadTimeoutError || (!isBackendError(error) && !isNetworkError(error))) {
+        reportPreparationError(error, track.work.artworkId, stage);
       }
       this.fail(preparationError(error));
     }
@@ -519,6 +484,7 @@ export class ListeningController {
     this.remember();
     this.generation++;
     this.dependencies.cancel();
+    this.dependencies.prepare?.();
     this.release();
     this.update({
       ...this.listing(undefined, []),

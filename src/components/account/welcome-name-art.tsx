@@ -70,7 +70,13 @@ export function NameArt({ stage, picture }: { stage: Stage; picture: ShownPictur
               },
             ]}
           >
-            <Image source={source} contentFit="cover" accessible={false} style={StyleSheet.absoluteFill} />
+            <Image
+              source={source}
+              cachePolicy="memory"
+              contentFit="cover"
+              accessible={false}
+              style={StyleSheet.absoluteFill}
+            />
           </Animated.View>
         )}
         {/* Her stroke: the canvas's white lifts off from the top, uncovering the picture. */}
@@ -141,7 +147,15 @@ export function PictureFlight({
         },
       ]}
     >
-      {source && <Image source={source} contentFit="cover" accessible={false} style={StyleSheet.absoluteFill} />}
+      {source && (
+        <Image
+          source={source}
+          cachePolicy="memory"
+          contentFit="cover"
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
     </Animated.View>
   );
 }

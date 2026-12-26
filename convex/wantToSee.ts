@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { findExhibitionSave, newestExhibitionSaves } from "./lib/exhibitionSaves";
-import { acceptedRelationships, blockedEitherWay } from "./lib/friendships";
+import { acceptedRelationships, blockedEitherWay, otherSide } from "./lib/friendships";
 import { findMuseumSaves, newestMuseumSaves } from "./lib/museumSaves";
 import { activeProfile, optionalProfile, requireClaimComplete, resolveOwner } from "./lib/ownership";
 import { projectProfile } from "./lib/projections";
@@ -14,6 +14,8 @@ import { limitDevice } from "./lib/rateLimits";
 
 // Per friend, so a full friends list stays within one query's reads; older saves are mostly for closed shows.
 const FRIEND_SAVES = 50;
+// Convex refuses to return a longer array, which 164 friends with 50 saves each would reach.
+const FRIENDS_SAVES = 8192;
 
 const friendSave = v.object({
   exhibitionId: v.id("exhibitions"),
@@ -99,17 +101,22 @@ export const friends = query({
   handler: async (ctx) => {
     const viewer = await optionalProfile(ctx);
     if (!viewer) return [];
-    const saves = [];
-    for (const edge of (await acceptedRelationships(ctx, viewer._id)).slice(0, LIMITS.friends)) {
-      const id = edge.firstProfileId === viewer._id ? edge.secondProfileId : edge.firstProfileId;
-      const person = await activeProfile(ctx, id);
-      if (!person || (await blockedEitherWay(ctx, viewer._id, id))) continue;
-      const theirs = await newestExhibitionSaves(ctx, { kind: "account", accountId: person.accountId }, FRIEND_SAVES);
-      if (theirs.length === 0) continue;
-      const { profileId, name, avatar, photoUrl } = await projectProfile(ctx, person);
-      const friend = { profileId, name, avatar, ...(photoUrl ? { photoUrl } : {}) };
-      for (const { exhibitionId, savedAt } of theirs) saves.push({ exhibitionId, friend, savedAt });
-    }
-    return saves.sort((a, b) => b.savedAt - a.savedAt);
+    const edges = (await acceptedRelationships(ctx, viewer._id)).slice(0, LIMITS.friends);
+    const saves = await Promise.all(
+      edges.map(async (edge) => {
+        const id = otherSide(edge, viewer._id);
+        const [person, blocked] = await Promise.all([activeProfile(ctx, id), blockedEitherWay(ctx, viewer._id, id)]);
+        if (!person || blocked) return [];
+        const theirs = await newestExhibitionSaves(ctx, { kind: "account", accountId: person.accountId }, FRIEND_SAVES);
+        if (theirs.length === 0) return [];
+        const { profileId, name, avatar, photoUrl } = await projectProfile(ctx, person);
+        const friend = { profileId, name, avatar, ...(photoUrl ? { photoUrl } : {}) };
+        return theirs.map(({ exhibitionId, savedAt }) => ({ exhibitionId, friend, savedAt }));
+      }),
+    );
+    return saves
+      .flat()
+      .sort((a, b) => b.savedAt - a.savedAt)
+      .slice(0, FRIENDS_SAVES);
   },
 });

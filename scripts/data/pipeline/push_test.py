@@ -1,7 +1,10 @@
 import json
+from threading import Barrier, Lock
 
 import pytest
 
+from pipeline import push as push_module
+from pipeline.convex_writer import UploadError
 from pipeline.features import file_hash, read_jsonl, write_jsonl
 from pipeline.model_version import EMBEDDING_DIM
 from pipeline.push import (
@@ -11,12 +14,15 @@ from pipeline.push import (
     STAGES,
     BatchSizeReduced,
     Corpus,
+    checkpoint_name,
     main,
     run,
     sample_indices,
     select_objects,
+    verify_sample,
 )
 from pipeline.sources.fetch import write_json
+from pipeline.subset import export
 
 
 class Writer:
@@ -27,24 +33,25 @@ class Writer:
         self.values = {stage: {} for stage in STAGES}
         self.readbacks = []
         self.after_commit = False
+        self.museums = {"museum:1", "museum:2", "museum:3"}
 
     def query(self, name, args=None):
         if name == "vectorSync:status":
             return {"ready": True, "failed": False}
         if name == "ingest:counts":
-            return {"museums": 1, **{s: len(self.stored[s]) for s in STAGES[:-1]}}
+            return {
+                "museums": len(self.museums),
+                **{s: len(self.stored[s]) for s in STAGES[:-1]},
+            }
+        if name == "ingest:exportVenues":
+            return {"page": [{"key": key} for key in sorted(self.museums)], "isDone": True}
         if name == "ingest:countExisting":
             return sum(
                 json.dumps(row, sort_keys=True) in self.stored[args["table"]]
                 for row in args["rows"]
             )
         if name == "ingest:auditThumbnails":
-            return {
-                "checked": len(args["objectKeys"]),
-                "violations": 0,
-                "isDone": True,
-                "continueCursor": "",
-            }
+            return {"checked": len(args["objectKeys"]), "violations": 0}
         raise AssertionError(name)
 
     def action(self, name, args):
@@ -64,9 +71,6 @@ class Writer:
     def mutation(self, name, args):
         assert name not in {"ingest:upsertDescriptors", "ingest:upsertVectors"}
         return self._write(name, args)
-
-    def ingest_features(self, name, args):
-        return self.action(name, args)
 
     def ingest_feature_batches(self, name, batches):
         for batch in batches:
@@ -137,13 +141,11 @@ def test_small_corpus_keeps_views_merge_targets_and_all_references(merged_corpus
 def test_dry_run_defaults_to_small_corpus_without_credentials_or_network(
     merged_corpus, monkeypatch, capsys
 ):
-    from pipeline import push as module
-
     directory = merged_corpus(1002)
     (directory / "penalties.jsonl").unlink()
     (directory / "penalties.summary.json").unlink()
-    monkeypatch.setattr(module, "get_settings", lambda: pytest.fail("dry run read settings"))
-    monkeypatch.setattr(module, "ConvexWriter", lambda *_: pytest.fail("dry run connected"))
+    monkeypatch.setattr(push_module, "get_settings", lambda: pytest.fail("dry run read settings"))
+    monkeypatch.setattr(push_module, "ConvexWriter", lambda *_: pytest.fail("dry run connected"))
     main(["--in", str(directory), "--dry-run"])
     plan = json.loads(capsys.readouterr().out)
     assert plan["limit"] == DEFAULT_CORPUS_LIMIT == 1000
@@ -158,8 +160,6 @@ def test_dry_run_defaults_to_small_corpus_without_credentials_or_network(
 def test_export_is_self_contained_preserves_bytes_and_uploads_through_existing_contract(
     merged_corpus, tmp_path, monkeypatch, capsys
 ):
-    from pipeline import push as module
-
     directory = merged_corpus()
     (directory / "penalties.jsonl").unlink()
     (directory / "penalties.summary.json").unlink()
@@ -167,8 +167,8 @@ def test_export_is_self_contained_preserves_bytes_and_uploads_through_existing_c
     expected = {stage: source.batch(stage, 0, 100) for stage in STAGES}
     source_hashes = {p.name: file_hash(p) for p in directory.iterdir() if p.is_file()}
     out = tmp_path / "small-corpus"
-    monkeypatch.setattr(module, "get_settings", lambda: pytest.fail("export read settings"))
-    monkeypatch.setattr(module, "ConvexWriter", lambda *_: pytest.fail("export connected"))
+    monkeypatch.setattr(push_module, "get_settings", lambda: pytest.fail("export read settings"))
+    monkeypatch.setattr(push_module, "ConvexWriter", lambda *_: pytest.fail("export connected"))
     main(["--in", str(directory), "--limit", "2", "--export", str(out)])
     report = json.loads(capsys.readouterr().out)
     assert report["inputCounts"]["vectors"] == 3
@@ -215,8 +215,6 @@ def test_deferred_hubs_ignore_old_penalty_artifacts(merged_corpus):
 
 
 def test_export_refuses_to_overwrite_an_existing_directory(merged_corpus, tmp_path):
-    from pipeline.subset import export
-
     directory = merged_corpus()
     corpus = Corpus(directory, limit=2)
     for out in (directory, tmp_path / "existing"):
@@ -252,7 +250,7 @@ def test_order_batches_metadata_without_vectors_and_multiview(merged_corpus):
     assert max(len(rows) for stage, rows in writer.calls if stage == "vectors") == 100
     assert result["countsMatch"]
     assert result["actual"] == {
-        "museums": 1,
+        "museums": 3,
         "artworks": 1002,
         "objects": 1003,
         "placements": 1002,
@@ -295,6 +293,30 @@ def test_existing_rows_are_accounted_for_before_mutations(merged_corpus):
     assert report["expected"] == writer.query("ingest:counts")
 
 
+def test_app_activity_during_an_import_passes_its_audit_but_a_lost_row_does_not(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    original = writer.action
+
+    def action(name, args):
+        if name == "ingest:upsertVectors":
+            writer.museums.add("museum:confirmed-in-the-app")
+            writer.stored["artworks"].add("artwork contributed in the app")
+        return original(name, args)
+
+    writer.action = action
+    for _ in ("import", "resume"):
+        report = push(directory, writer)
+        assert not report["countsMatch"]
+        assert report["missingRows"] == {}
+
+    writer.stored["placements"].pop()
+    with pytest.raises(RuntimeError, match="Import audit failed"):
+        push(directory, writer)
+    report = json.loads((directory / "push.report.json").read_text())
+    assert report["missingRows"] == {"placements": 1}
+
+
 def test_changed_inputs_or_destination_cannot_reuse_checkpoint(merged_corpus):
     directory = merged_corpus()
     writer = Writer()
@@ -330,14 +352,17 @@ def test_rights_gate_runs_before_any_write(merged_corpus):
         Corpus(directory)
 
 
-def test_size_error_halves_persisted_batch_and_stops(merged_corpus):
+@pytest.mark.parametrize(
+    "error", [RuntimeError("BadJsonBody: length limit exceeded"), UploadError(413)]
+)
+def test_size_error_halves_persisted_batch_and_stops(merged_corpus, error):
     directory = merged_corpus()
     writer = Writer()
     original = writer.action
 
     def action(name, args):
         if name == "ingest:upsertVectors":
-            raise RuntimeError("BadJsonBody: length limit exceeded")
+            raise error
         return original(name, args)
 
     writer.action = action
@@ -447,6 +472,28 @@ def test_readback_samples_each_source_and_does_not_repeat_on_resume(merged_corpu
     assert full["readback"]["stages"]["vectors"]["checked"] == len(corpus.rows["vectors"])
 
 
+def test_readback_accepts_only_the_title_convex_keeps_over_an_item_id(merged_corpus):
+    directory = merged_corpus()
+    path = directory / "artworks.jsonl"
+    path.write_text(path.read_text().replace("Painting 0", "Q100055151"))
+    stats = json.loads((directory / "stats.json").read_text())
+    stats["files"]["artworks.jsonl"] = file_hash(path)
+    write_json(directory / "stats.json", stats)
+    corpus = Corpus(directory)
+    writer = Writer()
+    push(directory, writer)
+    stored = writer.values["artworks"]
+    named, retitled = ('{"key": "art:1"}', '{"key": "art:0"}')
+    stored[retitled] = {**stored[retitled], "title": "Retrato"}
+    assert verify_sample(corpus, writer, 1)["matches"]
+
+    stored[retitled] = {**stored[retitled], "artist": "Someone else"}
+    stored[named] = {**stored[named], "title": "Retrato"}
+    report = verify_sample(corpus, writer, 1)
+    assert not report["matches"]
+    assert report["stages"]["artworks"]["mismatches"] == [{"key": "art:0"}, {"key": "art:1"}]
+
+
 @pytest.mark.parametrize("stage", STAGES)
 def test_readback_detects_corruption_without_rewriting_on_resume(merged_corpus, stage):
     directory = merged_corpus()
@@ -490,8 +537,6 @@ def test_pinecone_sync_failure_does_not_complete_import(merged_corpus):
 
 
 def test_preflight_overlaps_reads_and_finishes_before_first_write(merged_corpus):
-    from threading import Barrier, Lock
-
     directory = merged_corpus(2002)
     writer = Writer()
     original = writer.query
@@ -569,6 +614,17 @@ def test_preflight_resume_refuses_changed_baseline_before_any_write(merged_corpu
     assert writer.calls == []
 
 
+def test_missing_museums_are_named_before_any_write_and_the_push_resumes_once_seeded(merged_corpus):
+    directory = merged_corpus()
+    writer = Writer()
+    writer.museums.remove("museum:1")
+    with pytest.raises(ValueError, match="museum:1"):
+        push(directory, writer)
+    assert writer.calls == []
+    writer.museums.add("museum:1")
+    assert push(directory, writer)["countsMatch"]
+
+
 def test_additions_import_after_checking_the_imported_rows_they_point_at(delta_package, tmp_path):
     out, _ = delta_package()
     corpus = Corpus(out)
@@ -606,8 +662,6 @@ def test_a_sample_of_additions_needs_no_imported_rows(delta_package):
 def test_exported_additions_exclude_groups_with_imported_artworks(
     delta_package, tmp_path, external_artwork_on_alias
 ):
-    from pipeline.subset import export
-
     artwork = {"title": "Harbor", "artist": "Cy Printer", "rightsStatus": "public_domain"}
     objects = [
         {
@@ -654,3 +708,7 @@ def test_exported_additions_exclude_groups_with_imported_artworks(
         deployment_url="https://dev.test",
     )
     assert report["countsMatch"] and report["readback"]["matches"]
+
+
+def test_small_and_full_imports_keep_separate_checkpoints():
+    assert len({checkpoint_name(limit) for limit in (None, 25, 1000)}) == 3

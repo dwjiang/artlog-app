@@ -54,7 +54,6 @@ it("double-tap zooms in on the tapped spot within the edges, and back out when z
   expect(zoomed.scale).toBe(DOUBLE_TAP_ZOOM);
   expect(zoomed.offset.x).toBe(-100 * (DOUBLE_TAP_ZOOM - 1));
   expect(zoomed.offset.y).toBe(0);
-  // A tap near the picture's edge zooms only as far as the edge allows.
   const edge = doubleTapZoom(1, { x: 200, y: 300 }, fitted, screen);
   expect(edge.offset).toEqual({ x: -300, y: 0 });
   expect(doubleTapZoom(2, { x: 100, y: 0 }, fitted, screen)).toEqual({ scale: 1, offset: { x: 0, y: 0 } });

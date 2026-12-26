@@ -54,7 +54,7 @@ export async function assertUnderCap(ctx: QueryCtx | MutationCtx, kind: SpendKin
   }
 }
 
-export type SpendDelta = { tokenFactoryCalls?: number; tavilyCredits?: number };
+type SpendDelta = { tokenFactoryCalls?: number; tavilyCredits?: number };
 
 function requireAmount(amount: number): void {
   if (!Number.isFinite(amount) || amount < 0) {
@@ -76,12 +76,6 @@ async function adjustSpend(ctx: MutationCtx, day: string, delta: SpendDelta): Pr
   };
   if (row) await ctx.db.patch("dailySpend", row._id, next);
   else await ctx.db.insert("dailySpend", { day, shard, ...next });
-}
-
-export async function recordSpend(ctx: MutationCtx, delta: SpendDelta): Promise<void> {
-  requireAmount(delta.tokenFactoryCalls ?? 0);
-  requireAmount(delta.tavilyCredits ?? 0);
-  await adjustSpend(ctx, utcDay(), delta);
 }
 
 export async function addSpend(ctx: MutationCtx, kind: SpendKind, amount: number): Promise<string> {

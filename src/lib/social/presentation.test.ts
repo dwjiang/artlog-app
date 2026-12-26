@@ -1,5 +1,4 @@
-import { friendshipActions, initials, notificationAge, peopleSearch, suggestionReasonText } from "./presentation";
-import type { Relationship } from "./types";
+import { initials, notificationAge, suggestionReasonText } from "./presentation";
 
 it("ages notifications in the largest whole unit and switches to the date after a week", () => {
   const now = Date.UTC(2026, 9, 1, 12);
@@ -14,35 +13,6 @@ it("uses first and last initials without inventing a photo", () => {
   expect(initials("  Alex River Chen ")).toBe("AC");
   expect(initials("李")).toBe("李");
   expect(initials("")).toBe("?");
-});
-
-it("enforces existing search limits before sending a request", () => {
-  expect(peopleSearch(" ")).toBeUndefined();
-  expect(peopleSearch("A")).toBe("a");
-  expect(peopleSearch("a".repeat(201))).toBeUndefined();
-  expect(peopleSearch(Array(17).fill("word").join(" "))).toBeUndefined();
-  expect(peopleSearch(" Alex  Chen ")).toBe("alex chen");
-});
-
-it.each([
-  ["none", null, false, ["request"]],
-  ["pending", "me", false, ["cancel"]],
-  ["pending", "other", false, ["accept", "decline"]],
-  ["accepted", "other", false, ["remove"]],
-  ["none", null, true, []],
-] as const)("offers the allowed actions for %s / %s / blocked %s", (state, requesterId, blocked, actions) => {
-  expect(
-    friendshipActions(
-      {
-        state,
-        requesterId,
-        blocked,
-        revision: 2,
-        blockRevision: 0,
-      } as Relationship,
-      "me",
-    ),
-  ).toEqual(actions);
 });
 
 it("explains each suggestion in one line, naming mutual friends by first name", () => {

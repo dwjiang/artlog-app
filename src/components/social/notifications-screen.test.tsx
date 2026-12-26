@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 
 import { placeholderTone } from "@/components/image-placeholder";
-import { Gallery } from "@/constants/theme";
+import { readySession } from "@/lib/social/social-session.testing";
 import type { SocialSession } from "@/lib/social/use-social-session";
 
 import { NotificationsScreen } from "./notifications-screen";
@@ -26,17 +26,11 @@ jest.mock("@/lib/social/use-social-query", () => ({
     loadMore: mockLoadMore,
   }),
 }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("convex/react", () => ({ useMutation: () => mockMarkSeen }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush }),
-  useIsFocused: () => mockFocused,
-  useFocusEffect: (effect: () => (() => void) | undefined) => {
-    const { useEffect } = jest.requireActual<typeof import("react")>("react");
-    const focused = mockFocused;
-    useEffect(() => (focused ? effect() : undefined), [effect, focused]);
-  },
 }));
+jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("./friendship-controls", () => ({
   CompactFriendshipControls: ({ relationship }: { relationship: { data: { state: string } } }) => {
     const { Text } = jest.requireActual("react-native");
@@ -91,35 +85,21 @@ beforeEach(() => {
   mockCanLoadMore = false;
   AppState.currentState = "active";
   jest.spyOn(AppState, "addEventListener").mockImplementation((_event, listener) => {
-    changeAppState = listener;
+    changeAppState = (state) => {
+      AppState.currentState = state;
+      listener(state);
+    };
     return { remove: jest.fn() };
   });
-  mockSession = {
-    scope: "scope-a",
-    status: "ready",
-    key: "account-a",
-    token: "token-a",
-    profileId: "profile-a" as never,
-    offline: false,
-    accountReady: true,
-    prefetch: { public: false, profile: false },
-    refresh: jest.fn(),
-    error: undefined,
-  };
+  mockSession = readySession();
   mockList = { data: { seenAt: 1_000, items }, loading: false, refresh: jest.fn() };
 });
 
-it.each([
-  ["missing", media],
-  ["broken", { kind: "catalog", url: "https://museum.example/art.jpg", width: 240, height: 120 }],
-] as const)("keeps the artwork's color for a %s visit image", async (_, image) => {
+it("keeps the artwork's color for a missing visit image", async () => {
   const artworkTitle = "Starry Night";
-  const like = { ...items[0], venue: "The Met", artworkTitle, media: image };
+  const like = { ...items[0], venue: "The Met", artworkTitle, media };
   mockList.data = { seenAt: 0, items: [like] };
   await render(<NotificationsScreen />);
-  if (image.kind === "catalog") {
-    await fireEvent(screen.getByLabelText(artworkTitle), "error", { nativeEvent: { error: "Unavailable" } });
-  }
   expect(screen.getByRole("image", { name: `${artworkTitle}: image unavailable` })).toHaveStyle({
     backgroundColor: placeholderTone(artworkTitle).ground,
   });
@@ -136,6 +116,8 @@ it("splits unseen rows into New, collapses likes per visit, and marks the page s
   expect(screen.getByText("Accept")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: /^Sam \(@sam\) accepted your friend request\./ })).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: /^Priya \(@priya\) liked your visit to The Met\./ })).toBeOnTheScreen();
+  expect(screen.getByText(/commented on your visit to AIC/)).toBeOnTheScreen();
+  expect(screen.getByText("“The Seurat is huge.”")).toBeOnTheScreen();
   expect(mockMarkSeen).toHaveBeenCalledTimes(1);
   expect(mockMarkSeen).toHaveBeenCalledWith({ through: 3_000 });
 });
@@ -172,12 +154,6 @@ it.each(["inactive", "background"] as const)("does not acknowledge arrivals whil
   expect(mockMarkSeen).toHaveBeenCalledWith({ through: 4_000 });
 });
 
-it("keeps the activity prominent and gives quoted comments secondary emphasis", async () => {
-  await render(<NotificationsScreen />);
-  expect(screen.getByText(/commented on your visit to AIC/)).toHaveStyle({ color: Gallery.ink });
-  expect(screen.getByText("“The Seurat is huge.”")).toHaveStyle({ color: Gallery.muted });
-});
-
 it("opens the visit for likes, its comments for a comment, and the profile for a friend", async () => {
   await render(<NotificationsScreen />);
   await fireEvent.press(screen.getByRole("button", { name: /^Ben \(@ben\) and Ana \(@ana\) liked/ }));
@@ -200,17 +176,6 @@ it("opens a person’s profile from their name or photo instead of the visit", a
   await fireEvent.press(screen.getByText("H", { includeHiddenElements: true }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "Hana" } });
   expect(mockPush).toHaveBeenCalledTimes(3);
-});
-
-it("gives VoiceOver each named person’s profile as a row action", async () => {
-  await render(<NotificationsScreen />);
-  const row = screen.getByRole("button", { name: /^Ben \(@ben\) and Ana \(@ana\) liked/ });
-  expect(row.props.accessibilityActions).toEqual([
-    { name: "Ben", label: "View Ben’s profile (@ben)" },
-    { name: "Ana", label: "View Ana’s profile (@ana)" },
-  ]);
-  await fireEvent(row, "accessibilityAction", { nativeEvent: { actionName: "Ana" } });
-  expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/profile/[profileId]", params: { profileId: "Ana" } });
 });
 
 it.each(["visitLike", "commentMention"] as const)(

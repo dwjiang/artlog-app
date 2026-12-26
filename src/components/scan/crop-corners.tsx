@@ -150,7 +150,14 @@ function Corner({
           scheduleOnRN(onChange, next);
         })
         .onFinalize((_event, success) => {
-          if (!success) live.set(start.get());
+          if (!success) {
+            // Releasing another corner meanwhile reported all four, this one's unfinished move included. So put back
+            // only this corner, and report the result.
+            const point = start.get()[index];
+            const next = moveCropCorner(live.get(), index, point[0], point[1]);
+            live.set(next);
+            scheduleOnRN(onChange, next);
+          }
           if (onDragEnd) scheduleOnRN(onDragEnd);
         }),
     [disabled, height, index, live, onChange, onDragEnd, onDragStart, start, width],

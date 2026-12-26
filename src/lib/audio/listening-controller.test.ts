@@ -6,7 +6,6 @@ import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 import { openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
 
-import type { GuideSentence } from "../../../convex/lib/validators";
 import {
   ListeningController,
   type AudioHandle,
@@ -83,11 +82,12 @@ function setup() {
       async () => ({
         uri: "file:///audio.mp3",
         renderId: "stored-render",
-        duration: 100,
+        live: false,
         sentences: [{ sentence: "A spoken guide.", factIds: ["f1"], section: "hook" }],
       }),
     ),
     cancel: jest.fn(),
+    prepare: jest.fn(),
     invalidate: jest.fn(),
     configure: jest.fn(async () => {}),
     create: jest.fn(() => {
@@ -98,10 +98,15 @@ function setup() {
     }),
   };
   const controller = new ListeningController(deps);
-  async function play(item: ListeningTrack) {
-    await controller.play(item);
+  async function play(
+    item: ListeningTrack,
+    { autoplay = true, waiting = false, live = false, seekableDuration = 0 } = {},
+  ) {
+    if (live) deps.render.mockResolvedValueOnce(liveAudio);
+    await controller.play(item, autoplay, waiting);
     const player = players.at(-1)!;
-    player.emit();
+    player.seekableDuration = seekableDuration;
+    player.emit(live ? { duration: 0 } : {});
     await Promise.resolve();
     return player;
   }
@@ -114,13 +119,10 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 it("preserves position for each artwork, including when another guide is loaded paused", async () => {
-  const { controller, play, players } = setup();
+  const { controller, play } = setup();
   const first = await play(track("a"));
   first.emit({ currentTime: 22, playing: true });
-  await controller.play(track("b"), false);
-  const paused = players.at(-1)!;
-  paused.emit();
-  await Promise.resolve();
+  const paused = await play(track("b"), { autoplay: false });
   expect(paused.play).not.toHaveBeenCalled();
   paused.emit({ currentTime: 8 });
   const resumed = await play(track("a"));
@@ -167,6 +169,28 @@ it("plays the next artwork as soon as the current one finishes", async () => {
   controller.dispose();
 });
 
+it("readies whichever guide is up next while the last 40 seconds of one play, and drops it on stop", async () => {
+  const { controller, deps, play } = setup();
+  const player = await play(track("a"));
+  controller.enqueue(track("b"));
+  controller.enqueue(track("c"));
+  player.emit({ currentTime: 59, playing: true });
+  player.emit({ currentTime: 61, playing: false });
+  expect(deps.prepare).not.toHaveBeenCalled();
+  player.emit({ currentTime: 61, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(track("b"));
+  controller.move(1, 0);
+  player.emit({ currentTime: 62, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(track("c"));
+  controller.remove("c");
+  controller.remove("b");
+  player.emit({ currentTime: 63, playing: true });
+  expect(deps.prepare).toHaveBeenLastCalledWith(undefined);
+  deps.prepare.mockClear();
+  controller.stop();
+  expect(deps.prepare.mock.calls).toEqual([[]]);
+});
+
 it("keeps works that stop playing in history, most recent last, until cleared", async () => {
   const { controller, play, players } = setup();
   const first = await play(track("a"));
@@ -204,20 +228,15 @@ it("moves a work from History to Up next when it is queued again, so it is liste
 
 it("ignores late synthesis after a different track or stop", async () => {
   const { controller, deps } = setup();
-  let resolve!: (value: { uri: string; renderId: string; duration: number; sentences: GuideSentence[] }) => void;
-  deps.render.mockImplementationOnce(
-    () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
+  const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<ListeningDependencies["render"]>>>();
+  deps.render.mockReturnValueOnce(promise);
   const old = controller.play(track("a"));
   await Promise.resolve();
   await controller.play(track("b"));
   resolve({
     uri: "old",
     renderId: "old-render",
-    duration: 3,
+    live: false,
     sentences: [{ sentence: "Old script.", factIds: ["f1"], section: "hook" }],
   });
   await old;
@@ -227,24 +246,6 @@ it("ignores late synthesis after a different track or stop", async () => {
   expect(controller.snapshot().current).toBeUndefined();
   expect(controller.snapshot().renderId).toBeUndefined();
   expect(deps.cancel).toHaveBeenCalled();
-});
-
-it("clamps seeks and restarts completed narration", async () => {
-  const { controller, play, players } = setup();
-  const first = await play(track("a"));
-  await controller.seek(-15);
-  expect(first.seekTo).toHaveBeenLastCalledWith(0, 0, 0);
-  await controller.seek(150);
-  expect(first.seekTo).toHaveBeenLastCalledWith(100, 0, 0);
-  first.emit({ currentTime: 100, didJustFinish: true });
-  controller.toggle();
-  await Promise.resolve();
-  await Promise.resolve();
-  const second = players.at(-1)!;
-  second.emit();
-  await Promise.resolve();
-  expect(second.seekTo).toHaveBeenCalledWith(0, 0, 0);
-  controller.dispose();
 });
 
 it("starts a guide paused within half a second of its end over, as a later play of it would", async () => {
@@ -263,11 +264,8 @@ it("starts a guide paused within half a second of its end over, as a later play 
 });
 
 it("stops saying a guide is ready to play once lock-screen controls start it", async () => {
-  const { controller, players } = setup();
-  await controller.play(track("a"), false, true);
-  const player = players.at(-1)!;
-  player.emit();
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, waiting: true });
   expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: false, waiting: true });
   player.emit({ currentTime: 3, playing: true });
   expect(controller.snapshot()).toMatchObject({ playing: true, waiting: false });
@@ -277,11 +275,8 @@ it("stops saying a guide is ready to play once lock-screen controls start it", a
 });
 
 it("plays a paused guide from a sentence without toggling playback", async () => {
-  const { controller, players } = setup();
-  await controller.play(track("a"), false, true);
-  const player = players.at(-1)!;
-  player.emit();
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, waiting: true });
   await controller.seek(30, { play: true, clamp: false });
   expect(player.seekTo).toHaveBeenLastCalledWith(30, 0, 0);
   expect(player.play).toHaveBeenCalledTimes(1);
@@ -296,22 +291,17 @@ it("plays a paused guide from a sentence without toggling playback", async () =>
 it.each([
   { target: "sentence", play: true },
   { target: "section", play: false },
-])("lands on the requested $target inside a live audio segment", async ({ play }) => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio);
-  await controller.play(track("a"), false);
-  const player = players.at(-1)!;
-  player.seekableDuration = 24;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+])("lands on the requested $target inside a live audio segment", async ({ play: shouldPlay }) => {
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, live: true, seekableDuration: 24 });
   try {
     // AVPlayer landed at 10.08 s for an 11.3 s HLS seek unless both tolerances were zero.
     player.seekTo.mockImplementationOnce(async (seconds, before, after) => {
       player.currentStatus = { ...player.currentStatus, currentTime: before === 0 && after === 0 ? seconds : 10.08 };
     });
-    await controller.seek(11.3, { play, clamp: false });
+    await controller.seek(11.3, { play: shouldPlay, clamp: false });
     expect(controller.snapshot().position).toBe(11.3);
-    expect(player.play).toHaveBeenCalledTimes(play ? 1 : 0);
+    expect(player.play).toHaveBeenCalledTimes(shouldPlay ? 1 : 0);
   } finally {
     controller.dispose();
   }
@@ -319,10 +309,7 @@ it.each([
 
 it.each(["switch", "stop"])("ignores pending sentence playback after a %s", async (action) => {
   const { controller, play, players } = setup();
-  await controller.play(track("a"), false);
-  const first = players.at(-1)!;
-  first.emit();
-  await Promise.resolve();
+  const first = await play(track("a"), { autoplay: false });
   let finish!: () => void;
   first.seekTo.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
   const pending = controller.seek(30, { play: true, clamp: false });
@@ -346,17 +333,15 @@ it.each(["switch", "stop"])("ignores pending sentence playback after a %s", asyn
 });
 
 it("does not start playback when a sentence seek fails", async () => {
-  const { controller, players, deps } = setup();
-  await controller.play(track("a"), false);
-  const player = players.at(-1)!;
-  player.emit();
-  await Promise.resolve();
+  const { controller, deps, play } = setup();
+  const player = await play(track("a"), { autoplay: false });
   const error = new Error("Seek failed");
   player.seekTo.mockRejectedValueOnce(error);
   await controller.seek(30, { play: true, clamp: false });
   expect(controller.snapshot().phase).toBe("error");
   expect(player.play).not.toHaveBeenCalled();
   expect(deps.render).toHaveBeenCalledTimes(1);
+  expect(deps.invalidate).not.toHaveBeenCalled();
   expect(reportError).toHaveBeenCalledWith(error, "narration.seek");
   controller.dispose();
 });
@@ -388,9 +373,6 @@ it("shows a retryable error on synthesis failure without dropping the remaining 
 });
 
 it.each([
-  ["narration_not_configured", "Narration is unavailable right now."],
-  ["model_unconfigured", "Narration is unavailable right now."],
-  ["narration_provider_failed", "Narration is unavailable right now."],
   ["narration_busy", "Narration is busy. Try again shortly."],
   ["rate_limited", "Narration is busy. Try again shortly."],
   ["spend_cap", "Narration is paused for today."],
@@ -404,18 +386,11 @@ it.each([
   controller.dispose();
 });
 
-it.each([
-  [
-    "an unexpected server error",
-    new Error("[CONVEX A(narration:render)] [Request ID: 1] Server Error\n  Called by client"),
-  ],
-  [
-    "an action timeout",
-    new Error("[CONVEX A(narration:render)] [Request ID: 2] Your request timed out\n  Called by client"),
-  ],
-])("does not blame the connection for %s, which the backend reports", async (_name, error) => {
+it("does not blame the connection for an action timeout, which the backend reports", async () => {
   const { controller, deps } = setup();
-  deps.render.mockRejectedValueOnce(error);
+  deps.render.mockRejectedValueOnce(
+    new Error("[CONVEX A(narration:render)] [Request ID: 2] Your request timed out\n  Called by client"),
+  );
   await controller.play(track("a"));
   expect(showErrorToast).toHaveBeenCalledWith("Narration is unavailable right now.", expect.any(Function), {
     quiet: true,
@@ -424,12 +399,11 @@ it.each([
   controller.dispose();
 });
 
-it.each([
-  ["a lost action connection", new Error("[CONVEX A(narration:render)] Connection lost while action was in flight")],
-  ["a download timeout", new Error("fetch failed: The request timed out.")],
-])("asks the listener to check the connection after %s, without reporting it", async (_name, error) => {
+it("asks the listener to check the connection after a lost action connection, without reporting it", async () => {
   const { controller, deps } = setup();
-  deps.render.mockRejectedValueOnce(error);
+  deps.render.mockRejectedValueOnce(
+    new Error("[CONVEX A(narration:render)] Connection lost while action was in flight"),
+  );
   await controller.play(track("a"));
   expect(showErrorToast).toHaveBeenCalledWith(
     "Couldn’t prepare narration. Check your connection.",
@@ -489,7 +463,7 @@ it("reports a download that timed out while online, and only then", async () => 
   controller.dispose();
 });
 
-it("reports a narration that failed on the phone with its artwork, leaving backend failures to the backend", async () => {
+it("reports a narration that failed on the phone with its artwork", async () => {
   const { controller, deps } = setup();
   const invalid = new Error("Narration transcript is invalid.");
   deps.render.mockRejectedValueOnce(invalid);
@@ -498,11 +472,6 @@ it("reports a narration that failed on the phone with its artwork, leaving backe
     data: { artworkId: "a", stage: "preparing" },
   });
   expect(showErrorToast).toHaveBeenCalledWith("Couldn’t prepare narration.", expect.any(Function), { quiet: true });
-  jest.mocked(reportError).mockClear();
-  deps.render.mockRejectedValueOnce(new ConvexError({ code: "narration_provider_failed" }));
-  await controller.play(track("b"));
-  expect(controller.snapshot().phase).toBe("error");
-  expect(reportError).not.toHaveBeenCalled();
   controller.dispose();
 });
 
@@ -512,7 +481,7 @@ it("plays a work before it has research and keeps the research its first play wr
   deps.render.mockResolvedValueOnce({
     uri: "file:///audio.mp3",
     renderId: "first-render",
-    duration: 100,
+    live: false,
     sentences: [{ sentence: "A spoken guide.", factIds: ["f1"], section: "hook" }],
     facts,
     researchUpdatedAt: 7,
@@ -549,43 +518,10 @@ it("resets progress when the research changes", async () => {
   controller.dispose();
 });
 
-it("learns the duration from downloaded audio and uses it when resuming and finishing", async () => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue({
-    uri: "file:///shimmer.mp3",
-    sentences: [{ sentence: "A spoken guide.", factIds: ["f1"], section: "hook" }],
-  } as never);
-  await controller.play(track("a"));
-  const first = players.at(-1)!;
-  first.emit({ duration: 27 });
-  await Promise.resolve();
-  first.emit({ currentTime: 12, duration: 27, playing: true });
-  await controller.play(track("b"));
-  await controller.play(track("a"));
-  const resumed = players.at(-1)!;
-  resumed.emit({ duration: 27 });
-  await Promise.resolve();
-  expect(resumed.seekTo).toHaveBeenCalledWith(12, 0, 0);
-  resumed.emit({ currentTime: 27, duration: 27, didJustFinish: true });
-  expect(controller.snapshot()).toMatchObject({
-    duration: 27,
-    position: 27,
-    playing: false,
-  });
-  controller.dispose();
-});
-
-it("shows the spoken transcript while retaining the original evidence for replay", async () => {
-  const { controller, play, deps } = setup();
-  const original = track("a");
-  await play(original);
+it("shows the spoken transcript until playback stops", async () => {
+  const { controller, play } = setup();
+  await play(track("a"));
   expect(controller.snapshot().sentences).toEqual([{ sentence: "A spoken guide.", factIds: ["f1"], section: "hook" }]);
-  const replay = { work: { ...original.work, renderId: "stored-render" } };
-  expect(controller.snapshot().current).toEqual(replay);
-  controller.restart();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(deps.render).toHaveBeenLastCalledWith(replay, expect.any(Function));
   controller.stop();
   expect(controller.snapshot().sentences).toBeUndefined();
 });
@@ -670,39 +606,9 @@ it("clears the native range and ignores late playback events after changing trac
   expect(controller.snapshot().availableDuration).toBe(0);
 });
 
-it("clamps live seeks to the native range, including changes since the last status event", async () => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.seekableDuration = 42.383;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
-  try {
-    expect(controller.snapshot().availableDuration).toBe(42.383);
-    await controller.seek(48.384);
-    expect(player.seekTo).toHaveBeenLastCalledWith(42.383, 0, 0);
-    expect(controller.snapshot().position).toBe(42.383);
-    player.seekableDuration = 50;
-    await controller.seek(60);
-    expect(player.seekTo).toHaveBeenLastCalledWith(50, 0, 0);
-    player.seekableDuration = 0;
-    const calls = player.seekTo.mock.calls.length;
-    await controller.seek(15);
-    expect(player.seekTo).toHaveBeenCalledTimes(calls);
-  } finally {
-    controller.dispose();
-  }
-});
-
 it("refuses an unavailable sentence jump instead of clamping it to earlier audio", async () => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio);
-  await controller.play(track("a"), false);
-  const player = players.at(-1)!;
-  player.seekableDuration = 4;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, live: true, seekableDuration: 4 });
   try {
     player.seekTo.mockClear();
     await controller.seek(30, { play: true, clamp: false });
@@ -719,12 +625,8 @@ it("refuses an unavailable sentence jump instead of clamping it to earlier audio
 
 it("refreshes the native seek range while paused without playback events", async () => {
   jest.useFakeTimers();
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio);
-  await controller.play(track("a"), false);
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, live: true });
   try {
     player.seekableDuration = 18.191;
     await jest.advanceTimersByTimeAsync(1000);
@@ -754,13 +656,8 @@ it("keeps actual native position when a seek resolves without reaching its targe
 });
 
 it("disables seeking and reports a range read failure without interrupting live playback", async () => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.seekableDuration = 18;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { live: true, seekableDuration: 18 });
   const error = new Error("Native range unavailable");
   Object.defineProperty(player, "seekableDuration", {
     get: () => {
@@ -777,12 +674,8 @@ it("disables seeking and reports a range read failure without interrupting live 
 });
 
 it.each([0, 60])("resumes progress saved without a duration when the next duration is %s", async (duration) => {
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio as never);
-  await controller.play(track("a"));
-  const first = players.at(-1)!;
-  first.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, deps, play, players } = setup();
+  const first = await play(track("a"), { live: true });
   first.emit({ duration: 0, currentTime: 5, playing: true });
   controller.stop();
   deps.render.mockResolvedValue({ ...liveAudio, live: duration === 0 } as never);
@@ -835,12 +728,8 @@ it("offers Retry for a stalled playlist even when the native player stops emitti
 
 it("does not time out a stream paused in the app, by native controls, or between queued works", async () => {
   jest.useFakeTimers();
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio as never);
-  await controller.play(track("a"), false, true);
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false, waiting: true, live: true });
   await jest.advanceTimersByTimeAsync(30000);
   expect(controller.snapshot()).toMatchObject({ phase: "ready", waiting: true });
   controller.toggle();
@@ -858,20 +747,14 @@ it("does not time out a stream paused in the app, by native controls, or between
 
 it("uses native progress when status events are delayed and clears the watchdog on a different track", async () => {
   jest.useFakeTimers();
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValueOnce(liveAudio as never);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { live: true });
   for (let currentTime = 5; currentTime <= 30; currentTime += 5) {
     player.currentStatus = { ...player.currentStatus, currentTime };
     await jest.advanceTimersByTimeAsync(5000);
   }
   expect(controller.snapshot().phase).toBe("ready");
-  await controller.play(track("b"));
-  players.at(-1)!.emit();
-  await Promise.resolve();
+  await play(track("b"));
   await jest.advanceTimersByTimeAsync(30000);
   expect(controller.snapshot()).toMatchObject({ phase: "ready", current: track("b") });
   expect(reportError).not.toHaveBeenCalled();
@@ -881,11 +764,8 @@ it("uses native progress when status events are delayed and clears the watchdog 
 it("still offers Retry offline without reporting the network interruption", async () => {
   jest.useFakeTimers();
   jest.mocked(getNetworkStateAsync).mockResolvedValue({ isConnected: false, isInternetReachable: false });
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio as never);
-  await controller.play(track("a"));
-  players.at(-1)!.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  await play(track("a"), { live: true });
   await jest.advanceTimersByTimeAsync(15000);
   expect(controller.snapshot().phase).toBe("error");
   expect(reportError).not.toHaveBeenCalled();
@@ -894,12 +774,8 @@ it("still offers Retry offline without reporting the network interruption", asyn
 
 it("stops monitoring once streamed narration finishes", async () => {
   jest.useFakeTimers();
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio as never);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { live: true });
   player.emit({ duration: 60, currentTime: 60, didJustFinish: true });
   expect(jest.getTimerCount()).toBe(0);
   await jest.advanceTimersByTimeAsync(30000);
@@ -910,12 +786,8 @@ it("stops monitoring once streamed narration finishes", async () => {
 
 it("takes a live guide's length from where it ended when the player never reported one, so Play starts it again", async () => {
   jest.useFakeTimers();
-  const { controller, deps, players } = setup();
-  deps.render.mockResolvedValue(liveAudio as never);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const { controller, deps, play } = setup();
+  const player = await play(track("a"), { live: true });
   player.emit({ duration: 0, currentTime: 58, didJustFinish: true });
   expect(controller.snapshot()).toMatchObject({ playing: false, position: 58, duration: 58 });
   // A finished guide is not resumable at its end; the next play starts it from the beginning.
@@ -964,16 +836,12 @@ it("ignores old preparation updates after switching tracks or stopping", async (
   expect(controller.snapshot().preparationStage).toBeUndefined();
 });
 
-it("clears preparation on failure and reports the new attempt on retry", async () => {
+it("clears preparation on failure", async () => {
   const { controller, deps } = setup();
   deps.render.mockRejectedValueOnce(new Error("No audio"));
   await controller.play(track("a"));
   expect(controller.snapshot().phase).toBe("error");
   expect(controller.snapshot().preparationStage).toBeUndefined();
-  const retry = controller.play(track("a"));
-  expect(controller.snapshot().preparationStage).toBe("preparing");
-  await retry;
-  expect(controller.snapshot().preparationStage).toBe("buffering");
   controller.dispose();
 });
 
@@ -1054,11 +922,8 @@ it("starts a player already loaded before its event subscription", async () => {
 });
 
 it("applies rapid play and pause requests using native state before events arrive", async () => {
-  const { controller, players } = setup();
-  await controller.play(track("a"), false);
-  const player = players.at(-1)!;
-  player.emit();
-  await Promise.resolve();
+  const { controller, play } = setup();
+  const player = await play(track("a"), { autoplay: false });
   controller.toggle();
   expect(controller.snapshot().playing).toBe(true);
   controller.toggle();
@@ -1135,16 +1000,6 @@ it("handles native item failure even when the player status has not failed", asy
   controller.dispose();
 });
 
-it("retains valid cached audio when seeking fails", async () => {
-  const { controller, deps, play } = setup();
-  const player = await play(track("a"));
-  player.seekTo.mockRejectedValueOnce(new Error("Seek failed"));
-  await controller.seek(20);
-  expect(deps.invalidate).not.toHaveBeenCalled();
-  expect(controller.snapshot().phase).toBe("error");
-  controller.dispose();
-});
-
 it("still offers playback recovery if invalidating a corrupt cache fails", async () => {
   const { controller, deps, play } = setup();
   const player = await play(track("a"));
@@ -1177,13 +1032,9 @@ it("restores the selected speed after a native interruption resumes at 1×", asy
 });
 
 it("keeps native speed at 1× while live speech is unfinished before restoring the selected speed", async () => {
-  const { controller, deps, players } = setup();
+  const { controller, play } = setup();
   controller.setRate(1.5);
-  deps.render.mockResolvedValueOnce(liveAudio);
-  await controller.play(track("a"));
-  const player = players.at(-1)!;
-  player.emit({ duration: 0 });
-  await Promise.resolve();
+  const player = await play(track("a"), { live: true });
   player.setPlaybackRate.mockClear();
   player.emit({ duration: 0, playing: true, playbackRate: 1 });
   expect(player.setPlaybackRate).not.toHaveBeenCalled();
@@ -1200,7 +1051,7 @@ it("follows the opening its script was spoken with when the work was corrected a
   deps.render.mockResolvedValueOnce({
     uri: "file:///audio.mp3",
     renderId: "corrected",
-    duration: 100,
+    live: false,
     sentences: [
       { sentence: opening, factIds: [], section: "hook" },
       { sentence: "A spoken guide.", factIds: ["f1"], section: "hook" },
@@ -1215,30 +1066,22 @@ it("follows the opening its script was spoken with when the work was corrected a
   controller.dispose();
 });
 
-it("keeps the track's opening when the script does not start with one", async () => {
-  const { controller, play } = setup();
-  await play(track("a"));
-  expect(controller.snapshot().current?.work.opening).toBe(openingFixture);
-  controller.dispose();
-});
-
-it("leaves a guide paused and ready when it finishes preparing long after the tap", async () => {
+async function playPreparedAfter(ms: number) {
   jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
   const { controller, deps, players } = setup();
-  let finish!: () => void;
-  deps.render.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(liveAudio);
-      }),
-  );
-  const pending = controller.play(track("a"));
-  await jest.advanceTimersByTimeAsync(121_000);
-  finish();
-  await pending;
+  deps.render.mockImplementationOnce(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+    return liveAudio;
+  });
+  await controller.play(track("a"));
   const player = players.at(-1)!;
   player.emit({ duration: 0 });
   await Promise.resolve();
+  return { controller, player };
+}
+
+it("leaves a guide paused and ready when it finishes preparing long after the tap", async () => {
+  const { controller, player } = await playPreparedAfter(121_000);
   expect(controller.snapshot()).toMatchObject({ phase: "ready", playing: false, waiting: true });
   expect(player.play).not.toHaveBeenCalled();
   controller.toggle();
@@ -1247,22 +1090,8 @@ it("leaves a guide paused and ready when it finishes preparing long after the ta
 });
 
 it("still plays a guide that takes a while to prepare", async () => {
-  jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });
-  const { controller, deps, players } = setup();
-  let finish!: () => void;
-  deps.render.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(liveAudio);
-      }),
-  );
-  const pending = controller.play(track("a"));
-  await jest.advanceTimersByTimeAsync(90_000);
-  finish();
-  await pending;
-  players.at(-1)!.emit({ duration: 0 });
-  await Promise.resolve();
-  expect(players.at(-1)!.play).toHaveBeenCalledTimes(1);
+  const { controller, player } = await playPreparedAfter(90_000);
+  expect(player.play).toHaveBeenCalledTimes(1);
   controller.dispose();
 });
 

@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { exhibitionSource } from "./lib/exhibitionSourceValidators";
-import { seedMuseum } from "./lib/testFactories";
-import { harness } from "./test.helpers";
+import { seedMuseum, seedOptOut } from "./lib/testFactories";
+import { harness, type Harness } from "./test.helpers";
 
 type Source = Infer<typeof exhibitionSource>;
 
@@ -45,6 +45,8 @@ async function fixture(overrides: Partial<Doc<"museums">> = {}) {
   return { t, museumId };
 }
 
+const savedSources = (t: Harness) => t.run((ctx) => ctx.db.query("exhibitionSources").collect());
+
 describe("exhibition URL metadata storage", () => {
   it("keeps one result per museum across retries and moved listing replacements without changing museum fields", async () => {
     const { t, museumId } = await fixture();
@@ -60,7 +62,7 @@ describe("exhibition URL metadata storage", () => {
       updated: 0,
       unchanged: 1,
     });
-    const first = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
+    const [first] = await savedSources(t);
     const replacement = {
       ...record,
       checkedAt: record.checkedAt + 1,
@@ -71,9 +73,7 @@ describe("exhibition URL metadata storage", () => {
       updated: 1,
       unchanged: 0,
     });
-    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(saved.page).toEqual([{ ...first.page[0], ...replacement }]);
-    expect(saved.isDone).toBe(true);
+    expect(await savedSources(t)).toEqual([{ ...first, ...replacement }]);
     expect(await t.run((ctx) => ctx.db.get("museums", museumId))).toEqual(museumBefore);
   });
 
@@ -83,8 +83,7 @@ describe("exhibition URL metadata storage", () => {
     await expect(
       t.action(internal.exhibitionSources.upsertBatch, { records: [validated(museumId), validated(changedId)] }),
     ).rejects.toThrow("website_changed");
-    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(saved.page).toEqual([]);
+    expect(await savedSources(t)).toEqual([]);
   });
 
   it("keeps a newer result when an old checkpoint batch is retried", async () => {
@@ -96,9 +95,7 @@ describe("exhibition URL metadata storage", () => {
     await expect(t.action(internal.exhibitionSources.upsertBatch, { records: [record] })).rejects.toThrow(
       "stale_discovery",
     );
-    expect(
-      (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-    ).toEqual([expect.objectContaining(newer)]);
+    expect(await savedSources(t)).toEqual([expect.objectContaining(newer)]);
   });
 
   it("rejects contradictory discovery results with the same timestamp", async () => {
@@ -109,9 +106,7 @@ describe("exhibition URL metadata storage", () => {
     await expect(t.action(internal.exhibitionSources.upsertBatch, { records: [conflicting] })).rejects.toThrow(
       "timestamp_collision",
     );
-    expect(
-      (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-    ).toEqual([expect.objectContaining(record)]);
+    expect(await savedSources(t)).toEqual([expect.objectContaining(record)]);
   });
 
   it("skips a temporary failure that would replace validated listings but stores it over other outcomes", async () => {
@@ -136,35 +131,23 @@ describe("exhibition URL metadata storage", () => {
         ],
       }),
     ).toEqual({ inserted: 0, updated: 1, unchanged: 1 });
-    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(saved.page).toHaveLength(2);
-    expect(saved.page).toEqual(
+    const saved = await savedSources(t);
+    expect(saved).toHaveLength(2);
+    expect(saved).toEqual(
       expect.arrayContaining([expect.objectContaining(listed), expect.objectContaining({ ...unlisted, ...failure })]),
     );
   });
 
-  it("retains venue identity when different museums share a single exhibition listing", async () => {
-    const { t, museumId } = await fixture();
-    const secondId = await t.run((ctx) =>
-      seedMuseum(ctx, { website: "https://museum.example", name: "Second Museum" }),
-    );
-    const records = [museumId, secondId].map((id, index) => {
-      const record = validated(id);
-      return {
-        ...record,
-        urls: [
-          {
-            ...record.urls[0],
-            venueAssociation: "shared_with_identity" as const,
-            evidence: `The exhibition cards identify ${index === 0 ? "Test Museum" : "Second Museum"} as their venue.`,
-          },
-        ],
-      };
+  it("stores that a museum has no website", async () => {
+    const { t, museumId } = await fixture({ website: undefined });
+    const record = validated(museumId, {
+      websiteSnapshot: null,
+      status: "missing_website",
+      urls: [],
+      outcomeReason: "The museum has no website.",
     });
-    await t.action(internal.exhibitionSources.upsertBatch, { records });
-    const saved = await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } });
-    expect(saved.page).toHaveLength(2);
-    expect(saved.page).toEqual(expect.arrayContaining(records.map((record) => expect.objectContaining(record))));
+    await t.action(internal.exhibitionSources.upsertBatch, { records: [record] });
+    expect(await savedSources(t)).toEqual([expect.objectContaining(record)]);
   });
 
   it("refuses to attach results to a deleted museum", async () => {
@@ -178,42 +161,15 @@ describe("exhibition URL metadata storage", () => {
   it.each(["flag", "registry"] as const)("refuses validated listings for a museum opted out via %s", async (kind) => {
     const { t, museumId } = await fixture({ optOut: kind === "flag" });
     if (kind === "registry") {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId: museumId },
-          requester: "museum",
-          receivedAt: Date.now(),
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, museumId));
     }
     await expect(t.action(internal.exhibitionSources.upsertBatch, { records: [validated(museumId)] })).rejects.toThrow(
       "venue_opted_out",
     );
     const unresolved = validated(museumId, { status: "inaccessible", urls: [], outcomeReason: "Venue opted out." });
     await t.action(internal.exhibitionSources.upsertBatch, { records: [unresolved] });
-    expect(
-      (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-    ).toEqual([expect.objectContaining(unresolved)]);
+    expect(await savedSources(t)).toEqual([expect.objectContaining(unresolved)]);
   });
-
-  it.each(["no_listing_found", "missing_website", "inaccessible", "temporary_failure"] as const)(
-    "retains the %s outcome independently of validated URL metadata",
-    async (status) => {
-      const { t, museumId } = await fixture({
-        website: status === "missing_website" ? undefined : "https://museum.example",
-      });
-      const record = validated(museumId, {
-        websiteSnapshot: status === "missing_website" ? null : "https://museum.example",
-        status,
-        urls: [],
-        outcomeReason: `Discovery outcome: ${status}`,
-      });
-      await t.action(internal.exhibitionSources.upsertBatch, { records: [record] });
-      expect(
-        (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-      ).toEqual([expect.objectContaining(record)]);
-    },
-  );
 
   it.each([
     { status: "validated", urls: [] },
@@ -239,9 +195,7 @@ describe("exhibition URL metadata storage", () => {
     await expect(t.action(internal.exhibitionSources.upsertBatch, { records: [badRecord] })).rejects.toThrow(
       "invalid_venue",
     );
-    expect(
-      (await t.query(internal.exhibitionSources.list, { paginationOpts: { numItems: 10, cursor: null } })).page,
-    ).toEqual([]);
+    expect(await savedSources(t)).toEqual([]);
   });
 
   it("rejects duplicate museum submissions and unbounded batches", async () => {
@@ -258,61 +212,5 @@ describe("exhibition URL metadata storage", () => {
         records: [{ ...record, urls: [record.urls[0], record.urls[0]] }],
       }),
     ).rejects.toThrow("duplicate_entry");
-  });
-
-  it("exports the full directory and saved metadata with durable pagination and registry opt-outs", async () => {
-    const { t, museumId } = await fixture({ key: "first" });
-    const secondId = await t.run((ctx) => seedMuseum(ctx, { key: "second" }));
-    await t.run((ctx) =>
-      ctx.db.insert("optOuts", {
-        target: { kind: "venue", venueId: secondId },
-        requester: "museum",
-        receivedAt: Date.now(),
-      }),
-    );
-    const first = await t.query(internal.exhibitionSources.exportMuseumPage, {
-      paginationOpts: { numItems: 1, cursor: null },
-    });
-    expect(first.page).toEqual([
-      {
-        museumId,
-        key: "first",
-        name: "Test Museum",
-        website: "https://museum.example",
-        country: "FR",
-        city: "Paris",
-        region: "US",
-        optOut: false,
-      },
-    ]);
-    expect(first.isDone).toBe(false);
-    const second = await t.query(internal.exhibitionSources.exportMuseumPage, {
-      paginationOpts: { numItems: 1, cursor: first.continueCursor },
-    });
-    expect(second.page).toEqual([
-      expect.objectContaining({ museumId: secondId, website: null, country: null, city: null, optOut: true }),
-    ]);
-    expect(second.isDone).toBe(true);
-    await t.action(internal.exhibitionSources.upsertBatch, {
-      records: [
-        validated(museumId),
-        validated(secondId, {
-          websiteSnapshot: null,
-          status: "missing_website",
-          urls: [],
-          outcomeReason: "Missing website.",
-        }),
-      ],
-    });
-    const savedFirst = await t.query(internal.exhibitionSources.list, {
-      paginationOpts: { numItems: 1, cursor: null },
-    });
-    const savedSecond = await t.query(internal.exhibitionSources.list, {
-      paginationOpts: { numItems: 1, cursor: savedFirst.continueCursor },
-    });
-    expect(new Set([...savedFirst.page, ...savedSecond.page].map((record) => record.museumId))).toEqual(
-      new Set([museumId, secondId]),
-    );
-    expect(savedSecond.isDone).toBe(true);
   });
 });

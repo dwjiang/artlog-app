@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ConvexError } from "convex/values";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { r2 } from "./lib/r2";
 import { eligibleVector, recognitionPartition } from "./lib/recognitionEligibility";
 import { seedArtworkWithObject, seedDevice, seedMuseum, seedScan, seedVector, testVector } from "./lib/testFactories";
 import { readVector } from "./lib/vectorStore";
@@ -11,10 +13,6 @@ import { harness } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 const snapshot = { title: "Water Lilies", artist: "Claude Monet" };
@@ -96,8 +94,7 @@ it("never lends a primary vector to a linked work verified only by another crop"
 });
 
 it("lends nothing when the work already holds the same photo or a full set of visitor views", async () => {
-  const { t, work, save, views } = await fixture();
-  const addView = (vector: number[]) =>
+  const addView = ({ t, work }: Awaited<ReturnType<typeof fixture>>, vector: number[]) =>
     t.run((ctx) =>
       seedVector(ctx, {
         objectId: work.objectId,
@@ -107,24 +104,37 @@ it("lends nothing when the work already holds the same photo or a full set of vi
         vector,
       }),
     );
-  await addView(testVector(0.8));
-  await save();
-  expect(await views()).toHaveLength(1);
+  const held = await fixture();
+  await addView(held, testVector(0.8));
+  await held.save();
+  expect(await held.views()).toHaveLength(1);
 
   const crowded = await fixture({ similarity: 0.7 });
-  for (let i = 0; i < MAX_VISITOR_VIEWS; i++) {
-    await crowded.t.run((ctx) =>
+  for (let i = 0; i < MAX_VISITOR_VIEWS; i++) await addView(crowded, testVector(0.3));
+  await crowded.save();
+  expect(await crowded.views()).toHaveLength(MAX_VISITOR_VIEWS);
+});
+
+it.each([
+  { damaged: "after the view that already holds the photo", at: 3, failure: null },
+  { damaged: "before it", at: 1, failure: "vector_archive_missing" },
+])("compares visitor views in order when an archive $damaged cannot be read", async ({ at, failure }) => {
+  const { t, work, scanId, views } = await fixture();
+  for (let i = 0; i < 5; i++) {
+    const vectorId = await t.run((ctx) =>
       seedVector(ctx, {
-        objectId: crowded.work.objectId,
+        objectId: work.objectId,
         modelVersion: model.modelVersion,
         source: "user_scan",
         partition: recognitionPartition(model.modelVersion),
-        vector: testVector(0.3),
+        vector: testVector(i === 2 ? 0.8 : 0.3),
       }),
     );
+    if (i === at) await r2.remove((await t.run((ctx) => ctx.db.get("vectors", vectorId)))!.archiveId);
   }
-  await crowded.save();
-  expect(await crowded.views()).toHaveLength(MAX_VISITOR_VIEWS);
+  const learned = t.action(internal.linkedViews.learn, { scanId });
+  expect(await learned.catch((error: ConvexError<{ code: string }>) => error.data.code)).toBe(failure);
+  expect((await views()).some((row) => row.scanId === scanId)).toBe(false);
 });
 
 it("withdraws the lent photo once the scan names another work, and never serves a stale one", async () => {

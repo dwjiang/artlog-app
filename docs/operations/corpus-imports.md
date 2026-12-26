@@ -42,8 +42,9 @@ Preflight counts must remain unchanged until writes begin. Ordered commits
 advance resumable offsets; file reservation/completion batches contain at most
 100 rows. Matching archives are reused after validating hashes.
 
-A successful run requires matching counts, zero thumbnail-rights violations,
-deterministic source/stage readback, and a ready Pinecone sync queue.
+A successful run requires empty `missingRows`, zero thumbnail-rights violations,
+deterministic source/stage readback, and a ready Pinecone sync queue. App activity
+during the import may leave `countsMatch` false.
 `--verify-fraction 1` verifies every imported row; the default 2% sample does not.
 Sampled verification cannot establish camera accuracy or device attestation.
 Use authenticated recognition checks for known references, missing geometry,
@@ -67,7 +68,7 @@ data, weaken assertions, raise spending limits, or retrain a calibrator to force
 success. Revoke temporary import credentials and delete their private files when
 the job and verification finish.
 
-After importing, rebuild museum picks and refresh search fields, artist covers,
-and popular tags as described in [production operations](production.md).
-Regenerate the venue asset from the selected deployment and refresh affected
-[museum packages](museum-downloads.md).
+After importing, replace titles that are item IDs, then rebuild museum picks and
+refresh search fields, artist covers, and popular tags as described in
+[production operations](production.md#derived-catalog-data).
+Regenerate the venue asset from the selected deployment.

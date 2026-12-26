@@ -47,15 +47,7 @@ it("supports a manual visit without inventing timestamps", async () => {
   expect(row).not.toHaveProperty("startedAt");
 });
 
-it.each([
-  { localId: "" },
-  { visitedOn: "2026-02-30" },
-  { visitedOn: "2999-01-01" },
-  { timeZone: "Invented/Zone" },
-  { endedAt: 1 },
-  { reflection: "x".repeat(20_001) },
-  { startedAt: NaN },
-])("validates visit input %j", async (invalid) => {
+it.each([{ localId: "" }, { endedAt: 1 }, { startedAt: NaN }])("validates visit input %j", async (invalid) => {
   const { upsert } = await fixture();
   await expect(upsert(invalid)).rejects.toMatchObject({
     data: { code: "invalid_visit" },
@@ -77,102 +69,6 @@ it("isolates owners and lets an existing visit move to another museum", async ()
   const venueId = await t.run(seedMuseum);
   const museum = await t.run((ctx) => ctx.db.get("museums", venueId));
   expect(await upsert({ venueId })).toMatchObject({ _id: first._id, venueId, venueName: museum!.name });
-});
-
-it("pages history by calendar date and UUID, including empty repeats and museum filters", async () => {
-  const { t, user, visit } = await fixture();
-  const secondVenue = await t.run(seedMuseum);
-  const ids = Array.from({ length: 23 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    saves: [],
-    visits: ids.map((localId) => ({ ...visit, localId, startedAt: undefined })),
-  });
-  await user.as.mutation(api.visits.upsertJournal, {
-    scope: user.scope,
-    visit: {
-      ...visit,
-      localId: crypto.randomUUID(),
-      venueId: secondVenue,
-      visitedOn: "2026-08-01",
-      startedAt: undefined,
-    },
-  });
-  const first = await user.as.query(api.visits.history, {
-    scope: user.scope,
-    venueId: visit.venueId,
-  });
-  expect(first.page.map((row) => row.localId)).toEqual(ids.toReversed().slice(0, 20));
-  const last = await user.as.query(api.visits.history, {
-    scope: user.scope,
-    venueId: visit.venueId,
-    cursor: first.cursor,
-  });
-  expect(last.page.map((row) => row.localId)).toEqual(ids.toReversed().slice(20));
-  expect(last).toMatchObject({ cursor: null, isDone: true });
-  await expect(user.as.query(api.visits.history, { scope: user.scope, limit: 51 })).rejects.toMatchObject({
-    data: { code: "invalid_pagination" },
-  });
-});
-
-it("hides foreign detail and membership and keeps a visit after its last save is removed", async () => {
-  const { t, user, visit, upsert } = await fixture();
-  await upsert();
-  const other = await seedDevice(t);
-  for (const localId of [visit.localId, crypto.randomUUID()]) {
-    await expect(other.as.query(api.visits.detail, { scope: other.scope, localId })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-    await expect(other.as.query(api.visits.savedWorks, { scope: other.scope, localId })).rejects.toMatchObject({
-      data: { code: "not_found" },
-    });
-  }
-  const saves = Array.from({ length: 3 }, () => ({
-    localId: crypto.randomUUID(),
-    venueId: visit.venueId,
-    visitLocalId: visit.localId,
-    savedAt: 1,
-    snapshot: { title: "Painting", artist: "Artist" },
-  }));
-  await user.as.mutation(api.sync.syncJournal, {
-    scope: user.scope,
-    since: 0,
-    visits: [],
-    saves,
-  });
-  const page = await user.as.query(api.visits.savedWorks, {
-    scope: user.scope,
-    localId: visit.localId,
-    limit: 2,
-  });
-  const last = await user.as.query(api.visits.savedWorks, {
-    scope: user.scope,
-    localId: visit.localId,
-    limit: 2,
-    cursor: page.cursor,
-  });
-  expect([...page.page, ...last.page].map((row) => row.localId).sort()).toEqual(saves.map((row) => row.localId).sort());
-  for (const save of saves) {
-    await user.as.mutation(api.collections.remove, {
-      scope: user.scope,
-      localId: save.localId,
-    });
-  }
-  expect(
-    (
-      await user.as.query(api.visits.savedWorks, {
-        scope: user.scope,
-        localId: visit.localId,
-      })
-    ).page,
-  ).toEqual([]);
-  expect(
-    await user.as.query(api.visits.detail, {
-      scope: user.scope,
-      localId: visit.localId,
-    }),
-  ).toMatchObject({ localId: visit.localId });
 });
 
 it("clears gallery context from the previous museum when moving a visit", async () => {

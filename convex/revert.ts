@@ -2,7 +2,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalQuery, type MutationCtx } from "./_generated/server";
+import { type ActionCtx, internalAction, internalQuery, type MutationCtx } from "./_generated/server";
 import { removeContribution } from "./contributionRemoval";
 import { clearDocent, holdFactSheet } from "./docent";
 import { feedbackChanged } from "./feedbackReplay";
@@ -13,7 +13,6 @@ import { revokeContributionMedia } from "./lib/displayMedia";
 import { fileStorage } from "./lib/fileStorage";
 import { patchObjectDetails, readObjectDetails, readObjectOrb } from "./lib/objectDetails";
 import { reportBackendError, withErrorReporting } from "./lib/observability";
-import { deleteOrbIfUnreferenced } from "./lib/orbStorage";
 import { evidenceDeviceIds, loadProposalEvidence } from "./lib/proposalEvidence";
 import { deleteVector } from "./lib/vectorStore";
 import { dropLinkedView } from "./linkedViews";
@@ -45,9 +44,6 @@ export async function beginRevert(ctx: MutationCtx, object: Doc<"objects">, reas
     thumbnailStorageId: undefined,
     ...(details?.thumbnailStorageId ? { imageRef: undefined } : {}),
   });
-  if (details?.thumbnailStorageId && (await fileStorage.getMetadata(ctx, details.thumbnailStorageId))) {
-    await fileStorage.delete(ctx, details.thumbnailStorageId);
-  }
   // Convex runs a scheduled mutation exactly once, so cleanup does not depend on the caller surviving.
   await ctx.scheduler.runAfter(0, internal.revert.cleanupObjectPage, { objectId: object._id });
 }
@@ -103,7 +99,7 @@ async function cleanupPage(
       const reference = await readObjectOrb(ctx, object);
       if (reference) {
         await patchObjectDetails(ctx, object, { orb: undefined });
-        await deleteOrbIfUnreferenced(ctx, reference.storageId);
+        await fileStorage.delete(ctx, reference.storageId);
         await bumpCounter(ctx, "descriptors", -1);
       }
       return null;
@@ -169,29 +165,35 @@ export const objectRevertPosition = internalQuery({
 
 // Waits for the scheduled chain rather than cleaning pages itself: a second writer would conflict with the chain on
 // every page, and this action's mutations get only bounded conflict retries.
+// Actions call this directly: ctx.runAction rebuilds errors, so an outer reporter would send a reported stall again.
+async function revertAndWait(ctx: ActionCtx, objectId: Id<"objects">, reason: string): Promise<void> {
+  await ctx.runMutation(internal.revert.beginObjectRevert, {
+    objectId,
+    reason,
+  });
+  let position: string | null = null;
+  let movedAt = Date.now();
+  for (let delay = REVERT_POLL_MS; ; delay = Math.min(delay * 2, REVERT_POLL_MAX_MS)) {
+    const next = await ctx.runQuery(internal.revert.objectRevertPosition, { objectId });
+    if (next === null) return;
+    if (next !== position) {
+      position = next;
+      movedAt = Date.now();
+    } else if (Date.now() - movedAt > REVERT_STALL_MS) {
+      const stalled = new ConvexError({ code: "object_revert_stalled" });
+      await reportBackendError(stalled, "revert.revertObjectById");
+      throw stalled;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
 export const revertObjectById = internalAction({
   args: { objectId: v.id("objects"), reason: v.string() },
   returns: v.null(),
   handler: async (ctx, { objectId, reason }) => {
-    await ctx.runMutation(internal.revert.beginObjectRevert, {
-      objectId,
-      reason,
-    });
-    let position: string | null = null;
-    let movedAt = Date.now();
-    for (let delay = REVERT_POLL_MS; ; delay = Math.min(delay * 2, REVERT_POLL_MAX_MS)) {
-      const next = await ctx.runQuery(internal.revert.objectRevertPosition, { objectId });
-      if (next === null) return null;
-      if (next !== position) {
-        position = next;
-        movedAt = Date.now();
-      } else if (Date.now() - movedAt > REVERT_STALL_MS) {
-        const stalled = new ConvexError({ code: "object_revert_stalled" });
-        await reportBackendError(stalled, "revert.revertObjectById");
-        throw stalled;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
+    await revertAndWait(ctx, objectId, reason);
+    return null;
   },
 });
 
@@ -301,19 +303,11 @@ export const revertDevice = internalMutation({
 });
 
 export const cleanupDevicePage = internalMutation({
-  // A pass without a revision continues the current chain.
-  args: { jobId: v.id("deviceRemovals"), revision: v.optional(v.number()) },
+  args: { jobId: v.id("deviceRemovals"), revision: v.number() },
   returns: v.null(),
   handler: async (ctx, { jobId, revision }) => {
     const job = await ctx.db.get("deviceRemovals", jobId);
-    if (
-      !job
-      || job.phase === "complete"
-      || job.phase === "stalled"
-      || (revision !== undefined && revision !== job.resumeRevision)
-    ) {
-      return null;
-    }
+    if (!job || job.phase === "complete" || job.phase === "stalled" || revision !== job.resumeRevision) return null;
     const device = await ctx.db.get("devices", job.deviceId);
     if (!device?.banned) throw new ConvexError({ code: "device_not_banned" });
     const { deviceId } = job;
@@ -641,8 +635,6 @@ const rightsTarget = v.union(
 );
 type RightsTarget = Infer<typeof rightsTarget>;
 type RightsStep = NonNullable<Doc<"optOuts">["progress"]>["step"];
-// A step without a revision belongs to the request's first chain.
-const revisionArg = v.optional(v.number());
 // Longer than an action's 10-minute limit, so a page of objects still being reverted is never re-driven.
 const RIGHTS_STALL_MS = 15 * 60_000;
 const MAX_RIGHTS_REDRIVES = 3;
@@ -654,15 +646,11 @@ async function loadRightsRequest(ctx: MutationCtx, target: RightsTarget) {
 }
 
 // The revision a step may advance the request with, or null once the request is applied or a resume retired the step.
-async function rightsRevision(
-  ctx: MutationCtx,
-  target: RightsTarget,
-  revision: number | undefined,
-): Promise<number | null> {
+async function rightsRevision(ctx: MutationCtx, target: RightsTarget, revision: number): Promise<number | null> {
   const request = await loadRightsRequest(ctx, target);
   if (!request || request.appliedAt !== undefined) return null;
   const current = request.progress?.revision ?? 0;
-  return (revision ?? 0) === current ? current : null;
+  return revision === current ? current : null;
 }
 
 // Every cascade step goes through here: record the step about to run, or mark the request applied.
@@ -748,9 +736,9 @@ export const watchRightsObjects = internalMutation({
 
 // Ends a page of reverted objects: continues at `cursor`, or marks the request applied when no page is left.
 export const completeRightsRequest = internalMutation({
-  args: { target: rightsTarget, cursor: v.optional(cursorArg), revision: revisionArg },
+  args: { target: rightsTarget, cursor: cursorArg, revision: v.number() },
   returns: v.null(),
-  handler: async (ctx, { target, cursor = null, revision }) => {
+  handler: async (ctx, { target, cursor, revision }) => {
     const current = await rightsRevision(ctx, target, revision);
     if (current === null) return null;
     await advanceRights(ctx, target, current, cursor === null ? null : { step: "objects", cursor });
@@ -795,7 +783,7 @@ export const revertRightsObjects = internalAction({
     proposalIds: v.array(v.id("placementProposals")),
     target: rightsTarget,
     cursor: cursorArg,
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   // Actions are not retried; a failure leaves the request at this page until watchRightsObjects re-runs it.
@@ -806,10 +794,7 @@ export const revertRightsObjects = internalAction({
         await ctx.runMutation(internal.placements.revertMove, { proposalId });
       }
       for (const objectId of objectIds) {
-        await ctx.runAction(internal.revert.revertObjectById, {
-          objectId,
-          reason,
-        });
+        await revertAndWait(ctx, objectId, reason);
       }
       await ctx.runMutation(internal.revert.completeRightsRequest, { target, cursor, revision });
       return null;
@@ -833,13 +818,14 @@ export const applyOptOut = internalMutation({
   },
 });
 
+const venueStepArgs = {
+  venueId: v.id("museums"),
+  optOutId: v.id("optOuts"),
+  cursor: cursorArg,
+  revision: v.number(),
+};
 export const revertVenueFeedback = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: revisionArg,
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -866,12 +852,7 @@ export const revertVenueFeedback = internalMutation({
 });
 
 export const revertVenueLinkedViews = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: cursorArg,
-    revision: revisionArg,
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const target = { kind: "venue", venueId, optOutId } as const;
@@ -893,12 +874,7 @@ export const revertVenueLinkedViews = internalMutation({
 });
 
 export const revertVenueObjects = internalMutation({
-  args: {
-    venueId: v.id("museums"),
-    optOutId: v.id("optOuts"),
-    cursor: v.union(v.string(), v.null()),
-    revision: revisionArg,
-  },
+  args: venueStepArgs,
   returns: v.null(),
   handler: async (ctx, { venueId, optOutId, cursor, revision }) => {
     const current = await rightsRevision(ctx, { kind: "venue", venueId, optOutId }, revision);
@@ -979,7 +955,7 @@ export const revertArtworkObjects = internalMutation({
     artworkId: v.id("artworks"),
     takedownId: v.id("takedowns"),
     cursor: v.union(v.string(), v.null()),
-    revision: revisionArg,
+    revision: v.number(),
   },
   returns: v.null(),
   handler: async (ctx, { artworkId, takedownId, cursor, revision }) => {

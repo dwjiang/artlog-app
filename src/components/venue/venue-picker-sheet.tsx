@@ -26,12 +26,12 @@ import { shownVenueSearch, useVenueSearch, type VenueSearchAnswer } from "@/lib/
 import { venueOptionKey, type VenueOption } from "@/lib/venue/venue-reducer";
 import { socialErrorMessage } from "@/shared/social/errors";
 
-import { MuseumMap, useOptionCoordinates } from "./museum-map";
+import { MuseumMap } from "./museum-map";
 import { MuseumSearchField } from "./museum-search-field";
 import { MuseumSearchResults, museumSearchEmptyDetail, museumSearchFailure } from "./museum-search-results";
 
 function optionDistance(option: VenueOption, units: MeasurementUnits | undefined): string | undefined {
-  return (units && formatDistance(option.distanceM ?? Number.NaN, units)) || undefined;
+  return units && option.distanceM !== undefined ? formatDistance(option.distanceM, units) : undefined;
 }
 
 function optionCategory(option: VenueOption): string | undefined {
@@ -54,7 +54,7 @@ function nearbyEmptyTitle({ status, failure }: Pick<VenueView, "status" | "failu
 /**
  * One sheet for the venue pill, the open visit's Change Museum, Start visit and the location prompt. `mode=change` offers
  * to keep the open visit rather than leave the museum; a museum chosen from the prompt (`mode=choose`) or after Start
- * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt takes a swipe away as "Not here".
+ * visit (`mode=start`) starts a visit there, ending one paused elsewhere. Only the prompt counts a swipe as a decline.
  */
 export function VenuePickerSheet() {
   const router = useRouter();
@@ -92,7 +92,6 @@ function ChooserSheet({
   const [selectedKey, setSelectedKey] = useState<string | undefined>(
     () => view.options[0] && venueOptionKey(view.options[0]),
   );
-  const coordinates = useOptionCoordinates(picking ? options : []);
   const [location, requestLocation] = Location.useForegroundPermissions();
   const [query, setQuery] = useState("");
   // The fitted sheet resizes to its content, so the last matches, or the nearby list (or map) before the first answer,
@@ -201,25 +200,66 @@ function ChooserSheet({
       onPress={keepVisit ?? notHere}
     />
   );
+  const nearbyPlaceholder = locating ? (
+    <LoadingRing accessibilityLabel="Locating your museum" />
+  ) : (
+    <EmptyState
+      inset={false}
+      title={nearbyEmptyTitle(view)}
+      detail={status !== "denied" ? emptyDetail : `Allow location in Settings to find nearby museums. ${emptyDetail}`}
+      visual={<EmptyMap />}
+    >
+      <ActionStack
+        textActions={
+          <>
+            {status === "denied" && (
+              <GalleryButton
+                label="Open Settings"
+                fullWidth
+                onPress={() => {
+                  void Linking.openSettings().catch((cause) => {
+                    reportError(cause, "venue.open-settings", {
+                      level: "warning",
+                    });
+                    setFailure("Could not open Settings.");
+                  });
+                }}
+              />
+            )}
+            {leaveButton}
+          </>
+        }
+      >
+        <GalleryButton label="Search museums" variant="filled" fullWidth onPress={() => searchInput.current?.focus()} />
+      </ActionStack>
+    </EmptyState>
+  );
+  const failureNote = failure && (
+    <ThemedText selectable themeColor="error" accessibilityRole="alert">
+      {failure}
+    </ThemedText>
+  );
   if (picking) {
     // A new fix can drop the selected museum from the list; the nearest one is selected again, as when the sheet opened.
     const selected = options.find((option) => venueOptionKey(option) === selectedKey) ?? options[0];
     const selectedOptionKey = selected && venueOptionKey(selected);
     const pins = options.flatMap((option) => {
-      const key = venueOptionKey(option);
-      const coordinate = coordinates.get(key);
-      return coordinate ? [{ key, name: option.name, ...coordinate }] : [];
+      const { name, lat, lng } = option;
+      return lat === undefined || lng === undefined ? [] : [{ key: venueOptionKey(option), name, lat, lng }];
     });
     const center = fix ?? pins[0];
-    // Large text would leave the pinned actions little room to list museums above them.
-    const pinned = fontScale <= 1.4;
-    const actions = (
+    const nearness =
+      options.length > 1
+        ? "More than one museum is within a short walk."
+        : options.length === 1 && "The nearest museum is a short walk away.";
+    const intro = [nearness, endsVisit].filter(Boolean).join(" ");
+    // Large text would leave the pinned actions little room to list museums above them. The empty state has its own.
+    const pinned = fontScale <= 1.4 && !nearbyEmpty;
+    const actions = nearbyEmpty ? (
+      failureNote
+    ) : (
       <>
-        {failure && (
-          <ThemedText selectable themeColor="error" accessibilityRole="alert">
-            {failure}
-          </ThemedText>
-        )}
+        {failureNote}
         <ActionStack
           textActions={
             // Stays live while a confirmation is pending: it cancels that confirmation, like the list's exit does.
@@ -249,6 +289,7 @@ function ChooserSheet({
           accessibilityLabel="Nearby museums"
           style={styles.pickerScroll}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[styles.content, pinned && styles.pinnedContent]}
           bounces={false}
@@ -256,15 +297,12 @@ function ChooserSheet({
           <ThemedText type="title" accessibilityRole="header">
             Start a visit?
           </ThemedText>
-          <ThemedText themeColor="textSecondary">
-            {options.length > 1
-              ? "More than one museum is within a short walk."
-              : "The nearest museum is a short walk away."}
-            {endsVisit && ` ${endsVisit}`}
-          </ThemedText>
+          {intro && <ThemedText themeColor="textSecondary">{intro}</ThemedText>}
           {searchField}
           {results || searching ? (
             matches
+          ) : options.length === 0 ? (
+            nearbyPlaceholder
           ) : (
             <>
               {center && (
@@ -303,6 +341,7 @@ function ChooserSheet({
     <SafeAreaScrollView
       style={sheetStyle}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentInsetAdjustmentBehavior="automatic"
       bounces={false}
       contentContainerStyle={styles.content}
@@ -314,46 +353,8 @@ function ChooserSheet({
       {searchField}
       {results || searching ? (
         matches
-      ) : locating ? (
-        <LoadingRing accessibilityLabel="Locating your museum" />
-      ) : options.length === 0 ? (
-        <EmptyState
-          inset={false}
-          title={nearbyEmptyTitle(view)}
-          detail={
-            status !== "denied" ? emptyDetail : `Allow location in Settings to find nearby museums. ${emptyDetail}`
-          }
-          visual={<EmptyMap />}
-        >
-          <ActionStack
-            textActions={
-              <>
-                {status === "denied" && (
-                  <GalleryButton
-                    label="Open Settings"
-                    fullWidth
-                    onPress={() => {
-                      void Linking.openSettings().catch((cause) => {
-                        reportError(cause, "venue.open-settings", {
-                          level: "warning",
-                        });
-                        setFailure("Could not open Settings.");
-                      });
-                    }}
-                  />
-                )}
-                {leaveButton}
-              </>
-            }
-          >
-            <GalleryButton
-              label="Search museums"
-              variant="filled"
-              fullWidth
-              onPress={() => searchInput.current?.focus()}
-            />
-          </ActionStack>
-        </EmptyState>
+      ) : locating || nearbyEmpty ? (
+        nearbyPlaceholder
       ) : (
         <ListSection title="Nearby">
           {options.map((option, index) => (
@@ -375,11 +376,7 @@ function ChooserSheet({
           ))}
         </ListSection>
       )}
-      {failure && (
-        <ThemedText selectable themeColor="error" accessibilityRole="alert">
-          {failure}
-        </ThemedText>
-      )}
+      {failureNote}
       {!nearbyEmpty && leaveButton}
     </SafeAreaScrollView>
   );
@@ -424,7 +421,14 @@ function SearchMatches({
       busyKey={busy}
       disabled={!!busy}
       onChooseVenue={(row) =>
-        onChoose({ kind: "seeded", venueId: row.id, name: row.name, manual: museumDay(row, Date.now()) })
+        onChoose({
+          kind: "seeded",
+          venueId: row.id,
+          name: row.name,
+          lat: row.lat,
+          lng: row.lng,
+          manual: museumDay(row, Date.now()),
+        })
       }
       onChoosePlace={onChoose}
     />

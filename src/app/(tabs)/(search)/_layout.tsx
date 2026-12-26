@@ -1,20 +1,14 @@
 import { Stack } from "expo-router/stack";
 
 import { VisitBand } from "@/components/visits/visit-band";
-import { LargeTitleHeader, NavigationTheme } from "@/constants/theme";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
-
-export const unstable_settings = {
-  anchor: "search",
-};
+import { LargeTitleHeader } from "@/constants/theme";
+import { useStackScreenOptions } from "@/hooks/use-stack-screen-options";
 
 export default function SearchLayout() {
-  const reduced = useReducedMotion();
+  const screenOptions = useStackScreenOptions();
   return (
     <>
-      <Stack
-        screenOptions={{ ...NavigationTheme, animation: reduced ? "fade" : "default", animationMatchesGesture: true }}
-      >
+      <Stack screenOptions={screenOptions}>
         <Stack.Screen name="search" options={{ ...LargeTitleHeader, title: "Search" }} />
       </Stack>
       <VisitBand />

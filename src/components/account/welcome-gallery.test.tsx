@@ -10,18 +10,13 @@ jest.mock("../../../assets/audio/story-mona-lisa.m4a", () => 103);
 jest.mock("../../../assets/audio/story-sunflowers.m4a", () => 104);
 jest.mock("../../../assets/audio/story-great-wave.m4a", () => 105);
 
-jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
 jest.mock("react-native-reanimated", () => ({
-  ...jest.requireMock("react-native-reanimated/mock"),
+  ...jest.requireActual("react-native-reanimated/mock"),
   cubicBezier: () => "ease-out",
 }));
 jest.mock("@/hooks/use-reduced-motion", () => ({ useReducedMotion: () => false }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 54, bottom: 34, left: 0, right: 0 }),
-}));
-jest.mock("@shopify/react-native-skia", () => ({
-  Canvas: jest.requireActual("react-native").View,
-  Path: jest.requireActual("react-native").View,
 }));
 
 type Status = { playing: boolean; currentTime: number; duration: number };
@@ -125,12 +120,8 @@ it("switches to another painting's story, and starts a finished one over", async
 it("honors Play on the newly selected painting while its audio session is still configuring", async () => {
   await render(gallery());
   await fireEvent.press(screen.getByRole("button", { name: "Mona Lisa" }));
-  let resolve!: () => void;
-  mockConfigure.mockReturnValueOnce(
-    new Promise<void>((done) => {
-      resolve = done;
-    }),
-  );
+  const { promise, resolve } = Promise.withResolvers<void>();
+  mockConfigure.mockReturnValueOnce(promise);
   await fireEvent.press(screen.getByRole("button", { name: "Sunflowers" }));
   await fireEvent.press(screen.getByRole("button", { name: "Play Sunflowers" }));
   await act(async () => resolve());

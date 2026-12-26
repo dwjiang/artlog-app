@@ -8,36 +8,36 @@ import { ImageSkeleton } from "@/components/loading-skeleton";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, Spacing } from "@/constants/theme";
 import { useCropDownloadFailed } from "@/lib/account/crop-download-failures";
+import type { PixelSize } from "@/lib/files/image-header";
 import { captureFileUri } from "@/lib/files/photos";
 import { isOffline } from "@/lib/network-state";
 import { reportError } from "@/lib/observability";
+import { drawnPhotoProps } from "@/lib/ui/drawn-photo";
+import { knownImageSize } from "@/lib/ui/image-sizes";
 
-export function SavedWorkImage({
-  path,
-  title,
-  style,
-  contain = false,
-  syncing,
-  blurRadius,
-  onLoad,
-  onError,
-}: {
+type Props = {
   path: string | null;
   title: string;
-  style: StyleProp<ViewStyle>;
   contain?: boolean;
   /** The server crop this phone is still downloading. */
   syncing?: string | false | null;
   blurRadius?: number;
   onLoad?: (size: { width: number; height: number }) => void;
   onError?: () => void;
-}) {
+} & (
+  | { thumbnail?: false; style: StyleProp<ViewStyle> }
+  /** Decodes a whole photo at the size of a slot that keeps its size, not at the file's. `onLoad` reports that size. */
+  | { thumbnail: true; style: PixelSize }
+);
+
+export function SavedWorkImage(props: Props) {
+  const { path, title, style, contain = false, syncing, blurRadius, onLoad, onError } = props;
   const downloadFailed = useCropDownloadFailed((!path && syncing) || null);
   const [failedPath, setFailedPath] = useState<string>();
   const [loadedPath, setLoadedPath] = useState<string>();
   const [size, setSize] = useState<{ width: number; height: number }>();
   const { fontScale } = useWindowDimensions();
-  const frame = StyleSheet.flatten(style);
+  const frame = StyleSheet.flatten(style as StyleProp<ViewStyle>);
   const width = size?.width ?? (typeof frame?.width === "number" ? frame.width : 0);
   const height =
     size?.height
@@ -46,6 +46,8 @@ export function SavedWorkImage({
       : typeof frame?.aspectRatio === "number"
         ? width / frame.aspectRatio
         : 0);
+  const uri = path ? captureFileUri(path) : undefined;
+  const photo = uri && props.thumbnail ? knownImageSize(uri) : undefined;
   const compact = width < 120 * fontScale || height < 96 * fontScale;
   return (
     <View
@@ -58,7 +60,7 @@ export function SavedWorkImage({
       {path && failedPath !== path ? (
         <Image
           cachePolicy="memory"
-          source={captureFileUri(path)}
+          source={uri}
           contentFit={contain ? "contain" : "cover"}
           blurRadius={blurRadius}
           onLoad={({ source }) => {
@@ -66,7 +68,7 @@ export function SavedWorkImage({
             if (source.width > 0 && source.height > 0) onLoad?.(source);
           }}
           onError={(event) => {
-            reportError(new Error(event?.error || "Saved artwork photo could not load"), "collection.photo.load", {
+            reportError(new Error(event.error || "Saved artwork photo could not load"), "collection.photo.load", {
               level: "warning",
             });
             setFailedPath(path);
@@ -74,6 +76,7 @@ export function SavedWorkImage({
           }}
           accessibilityLabel={`Your photo of ${title}`}
           style={StyleSheet.absoluteFill}
+          {...(props.thumbnail && photo && drawnPhotoProps(photo, props.style, contain ? "contain" : "cover"))}
         />
       ) : !path && syncing && !downloadFailed ? (
         <PhotoDownload title={title} compact={compact} />

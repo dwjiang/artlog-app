@@ -11,7 +11,6 @@ export function venueLocation(venue: VenueRow) {
   return {
     country,
     regionName: region?.name,
-    regionKey: region ? `region:${venue.region}` : undefined,
     location: [...new Set([venue.city || region?.name, countryName(country)].filter(Boolean))].join(", "),
   };
 }

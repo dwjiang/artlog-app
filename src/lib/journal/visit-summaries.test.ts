@@ -2,7 +2,7 @@ import type { ArtworkEncounter, Visit, SavedWork } from "@/db/schema";
 import type { VenueRow } from "@/lib/venue/resolve";
 
 import { groupHistoryByMonth } from "./history";
-import { searchVisitSummaries, visitSummaries, visitsAtPlace } from "./visit-summaries";
+import { searchVisitSummaries, visitSummaries } from "./visit-summaries";
 
 const visit = (localId: string, visitedOn: string, venueId = "museum"): Visit =>
   ({
@@ -23,7 +23,6 @@ const work = (localId: string, visitLocalId: string | null, extra = {}): SavedWo
     title: "Water Lilies",
     artist: "Claude Monet",
     savedAt: 1,
-    deletedAt: null,
     ...extra,
   }) as SavedWork;
 const metadata = new Map<string, VenueRow>([
@@ -32,32 +31,21 @@ const metadata = new Map<string, VenueRow>([
     {
       region: "paris",
       city: "Paris",
-      cityKey: "paris",
       country: "FR",
       lat: 48.86,
       lng: 2.32,
     } as VenueRow,
   ],
 ]);
+const link = (savedLocalId: string, extra = {}) =>
+  ({ owner: "a", savedLocalId, visitLocalId: "old", ...extra }) as ArtworkEncounter;
 const summaries = () =>
   visitSummaries(
     [visit("old", "2024-01-01"), visit("repeat", "2024-02-29"), visit("new", "2024-02-29", "unmapped")],
-    [
-      work("painting", "old"),
-      work("import", null),
-      work("foreign", "old", { owner: "b" }),
-      work("deleted", "old", { deletedAt: 1 }),
-    ],
+    [work("painting", "old"), work("foreign", "old", { owner: "b" })],
     metadata,
     "a",
-    [
-      {
-        owner: "a",
-        savedLocalId: "painting",
-        visitLocalId: "old",
-        deletedAt: null,
-      } as ArtworkEncounter,
-    ],
+    [link("painting"), link("foreign")],
   );
 
 it("sorts repeat and empty visits newest first and groups calendar months", () => {
@@ -65,6 +53,26 @@ it("sorts repeat and empty visits newest first and groups calendar months", () =
   expect(rows.map((row) => row.localId)).toEqual(["repeat", "new", "old"]);
   expect(rows.map((row) => row.works.length)).toEqual([0, 0, 1]);
   expect(groupHistoryByMonth(rows).map((group) => group.title)).toEqual(["February 2024", "January 2024"]);
+});
+
+it("lists a visit's artworks newest first and ignores links it cannot follow", () => {
+  const [older, tieB, tieA, first, repeated] = [
+    work("older", null),
+    work("tie-b", null, { savedAt: 2 }),
+    work("tie-a", null, { savedAt: 2 }),
+    work("repeated", null, { savedAt: 3 }),
+    work("repeated", null, { savedAt: 4 }),
+  ];
+  const [row] = visitSummaries([visit("old", "2024-01-01")], [older, tieB, tieA, first, repeated], metadata, "a", [
+    link("older"),
+    link("tie-b"),
+    link("tie-a"),
+    link("repeated"),
+    link("missing"),
+    link("older", { owner: "b" }),
+  ]);
+  expect(row.works).toHaveLength(4);
+  for (const [index, expected] of [first, tieA, tieB, older].entries()) expect(row.works[index]).toBe(expected);
 });
 
 it("searches museum, country, place, date, and saved art while retaining whole visits", () => {
@@ -76,8 +84,7 @@ it("searches museum, country, place, date, and saved art while retaining whole v
   expect(searchVisitSummaries(summaries(), "x")).toEqual([]);
 });
 
-it("finds a place's visits and keeps visits without place metadata", () => {
-  expect(visitsAtPlace(summaries(), "paris")).toHaveLength(2);
+it("keeps visits without place metadata", () => {
   expect(summaries()).toHaveLength(3);
 });
 
@@ -93,6 +100,5 @@ it("uses bundled region labels when a museum has no city metadata", () => {
     "a",
   );
   expect(rows[0].location).toBe("New York, United States");
-  expect(visitsAtPlace(rows, "region:new-york")).toHaveLength(1);
   expect(searchVisitSummaries(rows, "new york")).toHaveLength(1);
 });

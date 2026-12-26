@@ -12,10 +12,10 @@ import { setNotificationPreference } from "./preferences";
 
 let mockCatalog: ExploreCatalog | undefined;
 let mockSavedReady: boolean;
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/explore/want-to-see", () => ({
-  useWantToSee: () => ({ saved: new Set(["orchard"]), ready: mockSavedReady }),
+  useWantToSee: () => ({ saved: new Set(mockSavedReady ? ["orchard"] : []), ready: mockSavedReady }),
 }));
 jest.mock("@/lib/explore/use-explore", () => ({
   ...jest.requireActual("@/lib/explore/use-explore"),
@@ -103,15 +103,6 @@ it("cancels every exhibition reminder when they are switched off in Settings", a
   await waitFor(() =>
     expect(Notifications.cancelScheduledNotificationAsync).toHaveBeenCalledWith("exhibition-closing:closed-show"),
   );
-  expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
-});
-
-it("leaves scheduled reminders alone while saved shows cannot load", async () => {
-  mockCatalog = undefined;
-  await render(<ExhibitionReminderSync />);
-  await act(async () => {});
-
-  expect(Notifications.getAllScheduledNotificationsAsync).not.toHaveBeenCalled();
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
 });
 

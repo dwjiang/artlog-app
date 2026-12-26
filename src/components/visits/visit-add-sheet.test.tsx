@@ -12,13 +12,9 @@ const mockToast = jest.fn();
 let mockVenue: VenueView["venue"];
 let mockVisit: VenueView["visit"];
 jest.mock("expo-router", () => ({ router: { back: () => mockBack(), replace: (to: string) => mockReplace(to) } }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: (message: string) => mockToast(message) }));
 jest.mock("@/lib/ui/haptics");
 jest.mock("@/lib/settings/use-measurement-units", () => ({ useMeasurementUnits: () => ({ units: "metric" }) }));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
 jest.mock("@/lib/venue/use-venue", () => ({
   useVenue: () => ({ venue: mockVenue, visit: mockVisit, startVisit: mockStartVisit }),
 }));

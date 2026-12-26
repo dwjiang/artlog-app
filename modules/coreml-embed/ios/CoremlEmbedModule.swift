@@ -1,19 +1,12 @@
 import ExpoModulesCore
 
 enum ModelBundle {
-  /// The pod is a static framework, so CocoaPods copies the model into the app bundle; keep the
-  /// `Bundle(for:)` lookup first in case the linkage changes.
-  private static func url(_ name: String, _ ext: String) -> URL? {
-    Bundle(for: CoremlEmbedModule.self).url(forResource: name, withExtension: ext)
-      ?? Bundle.main.url(forResource: name, withExtension: ext)
-  }
-
   static func embedder() throws -> Embedder {
-    guard let manifestURL = url("model-manifest", "json") else {
+    guard let manifestURL = Bundle.main.url(forResource: "model-manifest", withExtension: "json") else {
       throw EmbedError.modelMissing("model-manifest.json is not bundled; run `git lfs pull` and rebuild")
     }
     let manifest = try ModelManifest.load(from: manifestURL)
-    guard let modelURL = url(manifest.modelName, "mlmodelc") else {
+    guard let modelURL = Bundle.main.url(forResource: manifest.modelName, withExtension: "mlmodelc") else {
       throw EmbedError.modelMissing("\(manifest.modelName).mlmodelc is not bundled; run `git lfs pull` and rebuild")
     }
     return Embedder(modelURL: modelURL, manifest: manifest)
@@ -30,17 +23,12 @@ public final class CoremlEmbedModule: Module {
 
     Constants {
       let manifest = try? self.embedder.get().manifest
-      return [
-        "modelVersion": manifest?.modelVersion,
-        "inputSize": manifest?.inputSize,
-        "embeddingDim": manifest?.embeddingDim,
-        "weightsSha256": manifest?.weightsSha256,
-      ]
+      return ["modelVersion": manifest?.modelVersion]
     }
 
     AsyncFunction("warmUp") { () -> [String: Any] in
       let result = try self.run { try $0.warmUp() }
-      return ["loadMs": result.loadMs, "predictMs": result.predictMs, "alreadyLoaded": result.alreadyLoaded]
+      return ["loadMs": result.loadMs, "predictMs": result.predictMs]
     }.runOnQueue(inferenceQueue)
 
     AsyncFunction("embed") { (path: String) -> [Float] in

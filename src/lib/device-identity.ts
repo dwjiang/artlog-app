@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { APP_ATTEST_KEY_ID, getAppAttest } from "@/lib/app-attest";
 import { forgetDeviceAuthSecret, getDeviceAuthSecret } from "@/lib/device-credentials";
 import { installationStorage } from "@/lib/installation-storage";
+import { createListeners } from "@/lib/listeners";
 import { rateLimitRetryAfterMs } from "@/lib/network-error";
 import { addBreadcrumb, reportError } from "@/lib/observability";
 import { reportIfStalled } from "@/lib/stall-report";
@@ -41,7 +42,7 @@ async function registerAndAttest(fns: DeviceFunctions, progress: SetupProgress):
   });
   const appAttest = getAppAttest();
   // Every backend this phone signs in to shares the saved key id, so attesting on one can overwrite the id another
-  // already holds. The server attests one key per device, and that key remains on the phone.
+  // already holds. The server attests one key per device; signing replaces it if the phone no longer holds that key.
   if (result.attestedKeyId !== undefined && result.attestedKeyId !== storedKeyId) {
     progress.step = "save_key";
     await installationStorage.setItem(APP_ATTEST_KEY_ID, result.attestedKeyId);
@@ -169,24 +170,18 @@ function startRegistration(fns: DeviceFunctions): NonNullable<typeof registratio
 
 // Erasing the installation holds identity setup so the retired secret is not signed straight back in.
 let suspended = false;
-const suspensionListeners = new Set<() => void>();
+const suspensionListeners = createListeners();
 
 function setSuspended(value: boolean): void {
   suspended = value;
-  for (const listener of suspensionListeners) listener();
+  suspensionListeners.emit();
 }
 
 export const suspendDeviceIdentity = () => setSuspended(true);
 export const resumeDeviceIdentity = () => setSuspended(false);
 
 function useSuspended(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      suspensionListeners.add(listener);
-      return () => suspensionListeners.delete(listener);
-    },
-    () => suspended,
-  );
+  return useSyncExternalStore(suspensionListeners.subscribe, () => suspended);
 }
 
 /** The next sign-in creates a new secret and App Attest key, as on a fresh install. */

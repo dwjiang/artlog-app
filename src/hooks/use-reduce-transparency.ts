@@ -1,19 +1,25 @@
 import { useEffect, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 
-/** Whether Reduce Transparency is on, following changes while mounted. */
+// iOS answers only asynchronously, so a surface mounted later starts from the last answer instead of as glass.
+let lastKnown = false;
+
 export function useReduceTransparency(): boolean {
-  const [reduceTransparency, setReduceTransparency] = useState(false);
+  const [reduceTransparency, setReduceTransparency] = useState(lastKnown);
   useEffect(() => {
+    const update = (enabled: boolean) => {
+      lastKnown = enabled;
+      setReduceTransparency(enabled);
+    };
     let active = true;
     let receivedChange = false;
     void (async () => {
       const enabled = await AccessibilityInfo.isReduceTransparencyEnabled();
-      if (active && !receivedChange) setReduceTransparency(enabled);
+      if (active && !receivedChange) update(enabled);
     })();
     const subscription = AccessibilityInfo.addEventListener("reduceTransparencyChanged", (enabled) => {
       receivedChange = true;
-      setReduceTransparency(enabled);
+      update(enabled);
     });
     return () => {
       active = false;

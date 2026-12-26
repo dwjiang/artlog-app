@@ -1,7 +1,7 @@
 import type { JournalOwner, JournalSave, JournalVisit } from "../../shared/journal/contracts";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { isUsableProfile } from "./ownership";
+import { findProfile, isUsableProfile } from "./ownership";
 
 /** The visibility every score row of the profile's account mirrors: an unusable profile shows on no board. */
 export const effectiveLeaderboardVisibility = (profile: Doc<"profiles"> | null | undefined) =>
@@ -18,10 +18,7 @@ async function increment(ctx: MutationCtx, accountId: Id<"accounts">, metric: "v
       score: Math.max(0, score.score + amount),
     });
   } else if (amount > 0) {
-    const profile = await ctx.db
-      .query("profiles")
-      .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
-      .unique();
+    const profile = await findProfile(ctx, accountId);
     await ctx.db.insert("leaderboardScores", {
       visibility: effectiveLeaderboardVisibility(profile),
       accountId,
@@ -42,10 +39,7 @@ async function museumDayEntries(ctx: MutationCtx, accountId: Id<"accounts">, { v
     )) {
     if (visit.deletedAt === undefined && ++own === 2) return 2;
   }
-  const profile = await ctx.db
-    .query("profiles")
-    .withIndex("by_accountId", (q) => q.eq("accountId", accountId))
-    .unique();
+  const profile = await findProfile(ctx, accountId);
   const named = profile
     ? await ctx.db
         .query("visitCompanions")

@@ -14,7 +14,8 @@ const storageKey = "appCompatibility";
 const cacheUri = () => `${Paths.document.uri.replace(/\/$/, "")}/app-compatibility.json`;
 const deployment = process.env.EXPO_PUBLIC_CONVEX_URL!;
 
-export type AppPolicy = FunctionReturnType<typeof api.appCompatibility.check>;
+// Older servers and saved answers have no list, and a bad one must not block the app, so feature-switch.ts checks it.
+export type AppPolicy = Omit<FunctionReturnType<typeof api.appCompatibility.check>, "off"> & { off?: unknown };
 export const checkArgs = { modelVersion: model.modelVersion };
 
 function validMinimum(value: unknown): value is string | null {
@@ -44,6 +45,7 @@ export async function readCachedPolicy(): Promise<AppPolicy | undefined> {
     return {
       minimum: cached.minimum,
       modelSupported: !sameModel || !("modelSupported" in cached) || cached.modelSupported !== false,
+      off: "off" in cached ? cached.off : undefined,
     };
   } catch (cause) {
     reportError(cause, "app-update.read-cache");

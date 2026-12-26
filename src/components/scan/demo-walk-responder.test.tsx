@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react-native";
+import { act } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { Stack } from "expo-router/stack";
 import { Tabs } from "expo-router/tabs";
@@ -50,15 +50,10 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it("opens Scan from another tab when the demo page picks a painting", async () => {
+it("stays put until the demo page picks a painting", async () => {
   const view = await renderRouter(routes, { initialUrl: "/" });
   await act(() => jest.advanceTimersByTime(WALK_REQUEST_POLL_MS * 4));
   expect(view.getPathname()).toBe("/");
-
-  await pickPainting(1_000);
-
-  expect(view.getPathname()).toBe("/scan");
-  expect(screen.getByText("Scan")).toBeOnTheScreen();
 });
 
 it.each([

@@ -1,5 +1,3 @@
-import { router } from "expo-router";
-
 import { ArtworkSkeleton } from "@/components/loading-skeleton";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
@@ -13,7 +11,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { PublishedArtwork } from "./published-artwork";
 import { ReportToolbar } from "./report-toolbar";
-import { SocialGate, SocialState } from "./social-state";
+import { SocialGate, SocialState, UnavailableState } from "./social-state";
 import { socialStyles } from "./social-styles";
 
 export function ArtworkScreen({ kind, itemId, postId }: { kind: string; itemId: string; postId?: string }) {
@@ -56,15 +54,7 @@ export function ArtworkScreen({ kind, itemId, postId }: { kind: string; itemId: 
         {session.offline || (shared && !sessionReady) ? (
           <SocialGate session={session} />
         ) : unavailable ? (
-          <SocialState
-            action="Back to Home"
-            onAction={() => {
-              router.dismissAll();
-              router.navigate("/");
-            }}
-            title="Artwork unavailable."
-            detail="This artwork is no longer shared."
-          />
+          <UnavailableState title="Artwork unavailable." detail="This artwork is no longer shared." />
         ) : result.error ? (
           <SocialState
             title="Couldn’t load this artwork."

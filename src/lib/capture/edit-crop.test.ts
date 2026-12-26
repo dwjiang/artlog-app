@@ -1,10 +1,9 @@
 import { db } from "@/db/client";
-import { addArtworkPhoto } from "@/db/repos/artwork-album";
+import { addArtworkPhoto } from "@/db/repos/artwork-album.testing";
 import { enqueuePendingScan, getPendingScan, markIdentified, recordAttemptFailure } from "@/db/repos/pending-scans";
 import { getSavedWork, insertSavedWork } from "@/db/repos/saved-works";
 import { artworkPhotos, savedWorks, pendingScans, settings } from "@/db/schema";
 import { failureDetails } from "@/lib/failure-step";
-import { recognizeOfflineCapture } from "@/lib/museum-downloads/recognize-capture";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { getVisionRect } from "../../../modules/vision-rect/src";
@@ -12,20 +11,11 @@ import { saveEditedArtworkCrop, saveEditedScanCrop, snapScanCrop, type EditedCro
 import { readPhotoSession, updatePhotoSession } from "./photo-draft";
 import type { IdentifyResponse, Quad } from "./stages";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("../../../modules/vision-rect/src", () => ({
   getVisionRect: jest.fn(),
 }));
 jest.mock("@/lib/embed/embedder", () => ({ embedder: {} }));
-jest.mock("@/lib/museum-downloads/recognize-capture", () => ({
-  recognizeOfflineCapture: jest.fn(async () => {}),
-}));
-let mockReachable: boolean | undefined = true;
-jest.mock("expo-network", () => ({
-  getNetworkStateAsync: async () => ({ isInternetReachable: mockReachable }),
-}));
 const mockFeatures = jest.fn();
 jest.mock("./features", () => ({
   extractFeatures: (...args: unknown[]) => mockFeatures(...args),
@@ -56,7 +46,7 @@ jest.mock("expo-file-system", () => {
   return {
     File: Node,
     Directory: Node,
-    Paths: { document: "file:///documents" },
+    Paths: { document: { uri: "file:///documents" } },
   };
 });
 jest.mock("expo-crypto", () => ({ randomUUID: () => "new-crop-id" }));
@@ -104,8 +94,6 @@ beforeEach(() => {
   }
   mockFiles.clear();
   mockFailCopy = false;
-  mockReachable = true;
-  jest.mocked(recognizeOfflineCapture).mockClear();
   for (const path of [
     crop.modelUri,
     crop.previewUri,
@@ -133,6 +121,17 @@ async function seedScan(savedPhotoLocalId?: string) {
     scanId: "old-scan" as Id<"scans">,
   });
 }
+function seedWork(overrides: Partial<Parameters<typeof insertSavedWork>[0]>) {
+  return insertSavedWork({
+    localId: "work",
+    title: "Painting",
+    artist: "",
+    savedAt: 1,
+    photoPath: "full.jpg",
+    cropPath: "old.preview.jpg",
+    ...overrides,
+  });
+}
 
 it("keeps an edited legacy capture in the unsaved queue instead of inheriting its album link", async () => {
   await seedScan("legacy-photo");
@@ -141,15 +140,7 @@ it("keeps an edited legacy capture in the unsaved queue instead of inheriting it
 });
 
 it("updates only the collection crop and its corners, preserves the original album photo, and queues an upload", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "full.jpg",
-    cropPath: "old.preview.jpg",
-    cropStorageId: "cloud" as string,
-  });
+  await seedWork({ cropStorageId: "cloud" as string });
   await saveEditedArtworkCrop("work", crop, owner);
   const work = await getSavedWork("work");
   expect(work).toMatchObject({
@@ -165,15 +156,7 @@ it("updates only the collection crop and its corners, preserves the original alb
 });
 
 it("keeps a crop linked to its source when it is cut from another album photo", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    photoPath: "full.jpg",
-    cropPath: "old.preview.jpg",
-    cropCorners: crop.corners,
-  });
+  await seedWork({ cropCorners: crop.corners });
   addArtworkPhoto(
     { localId: "detail-photo", savedLocalId: "work", path: "detail.jpg", kind: "detail", capturedAt: 2 },
     owner,
@@ -187,13 +170,7 @@ it("keeps a crop linked to its source when it is cut from another album photo", 
 });
 
 it("keeps the previous saved crop if writing the new file fails, and can retry the same preview", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    cropPath: "old.preview.jpg",
-  });
+  await seedWork({ photoPath: undefined });
   mockFailCopy = true;
   const failure = await saveEditedArtworkCrop("work", crop, owner).catch((error: unknown) => error);
   expect(failure).toEqual(new Error("copy failed"));
@@ -205,13 +182,7 @@ it("keeps the previous saved crop if writing the new file fails, and can retry t
 });
 
 it("refuses a crop save for another owner or a dismissed editor", async () => {
-  await insertSavedWork({
-    localId: "work",
-    title: "Painting",
-    artist: "",
-    savedAt: 1,
-    cropPath: "old.preview.jpg",
-  });
+  await seedWork({ photoPath: undefined });
   await expect(saveEditedArtworkCrop("work", crop, "someone-else")).rejects.toThrow("Artwork unavailable");
   await expect(saveEditedArtworkCrop("work", crop, owner, () => false)).rejects.toThrow("Crop edit cancelled");
   expect((await getSavedWork("work"))?.cropPath).toBe("old.preview.jpg");
@@ -248,23 +219,6 @@ it("recomputes scan features, preserves draft photos and context, and isolates l
     status: "failed",
     attempts: 0,
   });
-});
-
-it("matches the new crop against downloaded museums only when the queue cannot send it", async () => {
-  await seedScan();
-  expect(await saveEditedScanCrop("scan", crop, owner)).toBe("new-crop-id");
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(recognizeOfflineCapture).not.toHaveBeenCalled();
-});
-
-it("matches the new crop against downloaded museums while offline, after the editor has its new scan id", async () => {
-  mockReachable = false;
-  await seedScan();
-  await saveEditedScanCrop("scan", crop, owner);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(recognizeOfflineCapture).toHaveBeenCalledWith(
-    expect.objectContaining({ ...features, owner, localId: "new-crop-id" }),
-  );
 });
 
 it("leaves the old scan intact when extraction fails or the editor closes during extraction", async () => {
@@ -368,13 +322,6 @@ describe("snapping a recognized scan's crop to the painting", () => {
     expect(warpAndLetterbox).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps legacy crops without model geometry", async () => {
-    db.update(pendingScans).set({ modelCropGeometry: null }).run();
-    await snapScanCrop("scan", match, owner);
-    expect(mockThumbnail).not.toHaveBeenCalled();
-    expect(warpAndLetterbox).not.toHaveBeenCalled();
-  });
-
   it("keeps the boundary chosen in the crop editor after queued recognition", async () => {
     const editedId = await saveEditedScanCrop("scan", crop, owner);
     expect((await getPendingScan(editedId))?.modelCropGeometry).toBeNull();
@@ -385,15 +332,7 @@ describe("snapping a recognized scan's crop to the painting", () => {
   it.each(["old.preview.jpg", "manually-edited.jpg"])(
     "updates an offline save only while it still uses the original preview: %s",
     async (savedCrop) => {
-      await insertSavedWork({
-        localId: "saved",
-        title: "Work",
-        artist: "Artist",
-        savedAt: 1,
-        photoPath: "full.jpg",
-        cropPath: savedCrop,
-        cropCorners: identified,
-      });
+      await seedWork({ localId: "saved", cropPath: savedCrop, cropCorners: identified });
       await snapScanCrop("scan", match, owner);
       const saved = await getSavedWork("saved", owner);
       const scan = (await getPendingScan("scan", owner))!;

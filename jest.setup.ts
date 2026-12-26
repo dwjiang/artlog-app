@@ -5,6 +5,7 @@ import { initializeOwner, switchOwner } from "./src/lib/account/owner-store";
 // Frame geometry has pure tests; native texture rendering is checked on iOS.
 jest.mock("@shopify/react-native-skia", () => ({
   Canvas: jest.requireActual("react-native").View,
+  Path: jest.requireActual("react-native").View,
   Picture: jest.requireActual("react-native").View,
   useImage: () => null,
 }));
@@ -33,8 +34,6 @@ jest.mock("@sentry/react-native", () => ({
 jest.mock("react-native-reanimated", () => ({
   ...jest.requireActual("react-native-reanimated/mock"),
   __esModule: true,
-  createAnimatedComponent: (component: unknown) => component,
-  cubicBezier: (...points: number[]) => points,
   default: {
     createAnimatedComponent: (component: unknown) => component,
     View: jest.requireActual("react-native").View,
@@ -45,19 +44,10 @@ jest.mock("react-native-reanimated", () => ({
   getUseOfValueInStyleWarning: () => "",
   useAnimatedRef: () => jest.requireActual("react").useRef(null),
   useAnimatedStyle: () => ({}),
-  LayoutAnimationConfig: ({ children }: { children: unknown }) => children,
 }));
 
 // expo-router/testing-library swaps in Reanimated's official mock, which needs Worklets' mock to load.
 jest.mock("react-native-worklets", () => jest.requireActual("react-native-worklets/lib/module/mock"));
-
-// Router tests replace the mock above; the upstream mock omits these Reanimated 4 exports.
-jest.mock("react-native-reanimated/mock", () => ({
-  ...jest.requireActual("react-native-reanimated/mock"),
-  createAnimatedComponent: (component: unknown) => component,
-  cubicBezier: (...points: number[]) => points,
-  LayoutAnimationConfig: ({ children }: { children: unknown }) => children,
-}));
 
 // The keyboard accessory's native view config is missing under the test renderer; its children render in place.
 jest.mock("react-native/Libraries/Components/TextInput/InputAccessoryView", () => ({
@@ -95,7 +85,6 @@ jest.mock("expo-media-library", () => ({
 jest.mock("expo-notifications", () => ({
   IosAuthorizationStatus: { NOT_DETERMINED: 0, DENIED: 1, AUTHORIZED: 2, PROVISIONAL: 3, EPHEMERAL: 4 },
   SchedulableTriggerInputTypes: { DATE: "date" },
-  DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
   getPermissionsAsync: jest.fn(async () => ({ status: "undetermined", granted: false, ios: { status: 0 } })),
   requestPermissionsAsync: jest.fn(async () => ({ status: "denied", granted: false, ios: { status: 1 } })),
   getExpoPushTokenAsync: jest.fn(async () => ({ type: "expo", data: "ExponentPushToken[test]" })),

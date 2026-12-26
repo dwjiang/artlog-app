@@ -25,11 +25,13 @@ images into `artifacts/images/`, verifies cached bytes, and writes hashed raw RG
 buffers to `artifacts/calibration-512/`. Requests are spaced at least one second
 apart; temporary failures have bounded retries and respect `Retry-After`.
 Reruns reuse verified source images and keep the shared calibration references unchanged.
+An image that fails its hash is deleted, so the next run downloads it again. If the source
+now serves different bytes for good, copy the pinned files from an existing data-pipeline
+cache (`$SCRATCH_DIR/calibration/`, same file names) into `artifacts/images/`.
 
 Pixels use the calibration reference's EXIF handling, bicubic resize and centered
 black padding. They isolate model numerics; they do not test the production
-camera's mean-color, bilinear preprocessing. The existing reference embeddings
-and report remain together under `scripts/data/calibration/`.
+camera's mean-color, bilinear preprocessing.
 
 ## Build and run on an iPhone
 
@@ -61,6 +63,19 @@ samples. Use a nominal thermal state for comparisons. Process memory samples
 are not a guaranteed peak and do not include all Neural Engine service memory.
 Compute-plan preferences are not an execution trace. These measurements do not
 establish camera recognition accuracy or performance on unmeasured devices.
+
+## Refresh the drift-check reference
+
+The index build's drift check compares the job model with the vectors in
+`scripts/data/calibration/`. After a new export, run the 512-input benchmark above
+with `cpuAndNeuralEngine`, then copy its embeddings and report and commit them together:
+
+```sh
+cp artifacts/iphone/run-001/CRadioV3B-cpuAndNeuralEngine-embeddings.json \
+  ../../data/calibration/iphone-embeddings.json
+cp artifacts/iphone/run-001/CRadioV3B-cpuAndNeuralEngine-report.json \
+  ../../data/calibration/iphone-report.json
+```
 
 ## Local checks
 

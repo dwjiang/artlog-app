@@ -1,12 +1,10 @@
-import { useLiveQuery } from "drizzle-orm/expo-sqlite";
-import { useEffect } from "react";
-
 import { selectArtworkEncounters } from "@/db/repos/artwork-album";
 import { listSavedWorks } from "@/db/repos/saved-works";
 import { listVisits } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useRemovedWorkIds } from "@/lib/collection/pending-removals";
-import { reportError } from "@/lib/observability";
 
 import { useVenueMetadata } from "./use-venue-metadata";
 import { visitSummaries } from "./visit-summaries";
@@ -22,9 +20,7 @@ export function useVisits() {
     owner,
   );
   const error = visits.error ?? works.error ?? encounters.error;
-  useEffect(() => {
-    if (error) reportError(error, "journal.visits.load");
-  }, [error]);
+  useReportError(error, "journal.visits.load");
   return {
     owner,
     visits: visitSummaries(

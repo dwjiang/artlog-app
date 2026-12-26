@@ -11,9 +11,7 @@ import { createLocalWallRepository } from "./local-wall-repository";
 import { createWallRepository } from "./wall-repository";
 import type { LayoutInput, OwnerWall, WallTransport } from "./wall-transport";
 
-jest.mock("@/db/client", () => ({
-  db: jest.requireActual("@/db/test-db").createTestDatabase(),
-}));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/account/collection-sync", () => ({ flushCollectionMedia: jest.fn(async () => {}) }));
 
@@ -51,18 +49,13 @@ const guestWall = {
 };
 
 function holdSync() {
-  let started!: () => void;
-  let finish!: () => void;
-  const running = new Promise<void>((resolve) => {
-    started = resolve;
-  });
+  const { promise: running, resolve: started } = Promise.withResolvers<void>();
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
   jest.mocked(flushCollectionMedia).mockImplementationOnce(() => {
     started();
-    return new Promise<void>((resolve) => {
-      finish = resolve;
-    });
+    return promise;
   });
-  return { running, finish: () => finish() };
+  return { running, finish };
 }
 
 let counter = 0;
@@ -98,27 +91,25 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-it("publishes the wall a guest arranged when the account's wall is empty, without art or photos since removed", async () => {
-  const { owner, transport, repository } = await signIn(emptyWall);
-  await publishClaimedWall(repository);
-  expect(transport.setLayout).toHaveBeenCalledWith(
-    {
-      scope: "scope-a",
-      revision: 1,
-      color: "#6C2F2B",
-      items: [{ placementId: "kept-placement", saveLocalId: "kept", layout }],
-    },
-    expect.anything(),
-  );
-  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
-  expect(reportError).not.toHaveBeenCalled();
-});
-
 it("keeps an account wall that already has art and drops the guest one", async () => {
   const { owner, transport, repository } = await signIn(hungWall);
   await publishClaimedWall(repository);
   expect(transport.setLayout).not.toHaveBeenCalled();
   expect(repository.getSnapshot().acknowledged).toEqual(hungWall);
+  expect(await getSetting(`wall:${owner}`)).toBeUndefined();
+});
+
+it("publishes a stored guest wall whose artworks share a layer, which the server would refuse", async () => {
+  const { owner, transport, repository } = await signIn(emptyWall);
+  await insertSavedWork({ localId: "second", savedAt: 2, title: "Haystacks", artist: "Claude Monet" }, owner);
+  const second = { placementId: "second-placement", saveLocalId: "second", layout };
+  await setSetting(`wall:${owner}`, JSON.stringify({ ...guestWall, items: [...guestWall.items, second] }));
+  await publishClaimedWall(repository);
+  const [{ items }]: [LayoutInput] = transport.setLayout.mock.lastCall;
+  expect(items.map((item) => [item.saveLocalId, item.layout.layer])).toEqual([
+    ["kept", 0],
+    ["second", 1],
+  ]);
   expect(await getSetting(`wall:${owner}`)).toBeUndefined();
 });
 

@@ -12,7 +12,7 @@ it("keeps a person's default painting stable and spreads similar profile IDs acr
   const ids = Array.from({ length: 720 }, (_, index) => `j57a9c${index.toString(36).padStart(4, "0")}xk2`);
   const counts = new Map<string, number>();
   for (const id of ids) counts.set(defaultAvatar(id), (counts.get(defaultAvatar(id)) ?? 0) + 1);
-  expect(defaultAvatar(ids[0])).toBe(defaultAvatar(ids[0]));
+  expect(defaultAvatar(ids[0])).toBe("pareja");
   expect(counts.size).toBe(AVATARS.length);
   expect(Math.max(...counts.values())).toBeLessThan((ids.length / AVATARS.length) * 2);
 });

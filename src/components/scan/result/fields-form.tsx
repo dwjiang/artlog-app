@@ -17,7 +17,6 @@ export const FIELD_LABELS: Record<SnapshotField, string> = {
 export type FieldsFormProps = {
   inputRef?: (field: SnapshotField, input: FieldInputRef | null) => void;
   draft: Omit<SnapshotDraft, "institution"> & { institution?: string };
-  maxLength?: number;
   editable: boolean;
   onChange: (field: SnapshotField, value: string) => void;
   onFocus?: () => void;
@@ -49,14 +48,7 @@ export function useFieldsForm<T extends FieldsFormProps["draft"]>(initial: T, on
   return { draft, readDraft, formProps: { draft, inputRef, onChange } };
 }
 
-export function FieldsForm({
-  inputRef,
-  draft,
-  editable,
-  onChange,
-  onFocus,
-  maxLength = LIMITS.typedDetail,
-}: FieldsFormProps) {
+export function FieldsForm({ inputRef, draft, editable, onChange, onFocus }: FieldsFormProps) {
   const fields = SNAPSHOT_FIELDS.filter((field) => draft[field] !== undefined);
   return (
     <View style={{ ...GroupedPanel, paddingVertical: Spacing.one }}>
@@ -65,12 +57,11 @@ export function FieldsForm({
           key={field}
           ref={(input) => inputRef?.(field, input)}
           label={FIELD_LABELS[field]}
-          variant="row"
           last={index === fields.length - 1}
           defaultValue={draft[field] ?? ""}
           editable={editable}
           autoCapitalize={field === "date" ? "none" : "words"}
-          maxLength={maxLength}
+          maxLength={LIMITS.typedDetail}
           onFocus={onFocus}
           onChangeText={(value) => onChange(field, value)}
         />

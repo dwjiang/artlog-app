@@ -18,8 +18,8 @@ public extension TextLine {
   /**
    * Create a new instance of `TextLine`.
    */
-  init(text: String, confidence: Double, x: Double, y: Double, width: Double, height: Double) {
-    self.init(std.string(text), confidence, x, y, width, height)
+  init(text: String, confidence: Double) {
+    self.init(std.string(text), confidence)
   }
 
   @inline(__always)
@@ -30,25 +30,5 @@ public extension TextLine {
   @inline(__always)
   var confidence: Double {
     return self.__confidence
-  }
-  
-  @inline(__always)
-  var x: Double {
-    return self.__x
-  }
-  
-  @inline(__always)
-  var y: Double {
-    return self.__y
-  }
-  
-  @inline(__always)
-  var width: Double {
-    return self.__width
-  }
-  
-  @inline(__always)
-  var height: Double {
-    return self.__height
   }
 }

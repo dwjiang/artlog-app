@@ -70,7 +70,6 @@ export function EmptyState({
   );
 }
 
-/** An empty state's primary button with an optional text button flush beneath it. */
 export function EmptyActions({ action, secondaryAction }: { action?: EmptyAction; secondaryAction?: EmptyAction }) {
   return (
     <ActionStack
@@ -224,9 +223,6 @@ const styles = StyleSheet.create({
     marginTop: Spacing.compact,
   },
   symbol: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
     // Avatar blue, not fill, so the circle still shows on grouped (gray) pages.
     backgroundColor: Gallery.avatar,
     alignItems: "center",

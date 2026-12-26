@@ -2,9 +2,8 @@ import * as Sentry from "@sentry/react-native";
 import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "expo-router/react-navigation";
 import { useEffect, useRef, useState } from "react";
-import { AppState, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { usePhotoOutput } from "react-native-vision-camera";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
@@ -16,18 +15,22 @@ import { MotionPressable } from "@/components/motion-pressable";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { ThemedText } from "@/components/themed-text";
 import { Gallery, GroupedPanel, PanelLayout, Spacing } from "@/constants/theme";
-import { saveArtworkSession } from "@/db/repos/artwork-album";
+import { saveArtworkSession, selectArtworkPhotos } from "@/db/repos/artwork-album";
 import { getPendingScan } from "@/db/repos/pending-scans";
 import { getSavedWork, listSavedWorks } from "@/db/repos/saved-works";
 import { getVisit } from "@/db/repos/visits";
+import { useLiveQuery } from "@/db/use-live-query";
+import { useReportError } from "@/hooks/use-report-error";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
-import { removePhotoFile } from "@/lib/account/photo-transfer";
 import { checkAlbumPhoto } from "@/lib/capture/check-album-photo";
 import { extractCaptureMeta } from "@/lib/capture/exif";
 import {
+  changePhotoDraft,
   clearPhotoDraft,
   hasUnreviewedPhotos,
   keepPhoto,
+  onPhotoDraftChange,
   readPhotoDraft,
   readPhotoSession,
   settleInterruptedCheck,
@@ -38,10 +41,12 @@ import {
 import { captureVisitChoice } from "@/lib/capture/visit-choice";
 import { keepPhotos, shrinkLibraryPhoto } from "@/lib/files/kept-photos";
 import { captureFileUri, persistArtworkPhoto } from "@/lib/files/photos";
+import { removeUnreferencedPhotos } from "@/lib/files/unreferenced-photos";
 import { SHARING_NOTICE } from "@/lib/label/contribute";
 import { reportError } from "@/lib/observability";
 import { useDisclosedContribution } from "@/lib/result/use-disclosed-contribution";
 import { useSaveResult } from "@/lib/result/use-save-result";
+import { useSafeAreaWidth } from "@/lib/ui/safe-area";
 import { showToast } from "@/lib/ui/toast";
 import { withEndVisitPrompt } from "@/lib/venue/end-visit-prompt";
 import { visitForSave } from "@/lib/venue/use-venue";
@@ -58,34 +63,23 @@ const MAX_CHECKS_PER_BATCH = 5;
 
 type PhotoOperation = "camera" | "library" | "saving" | "separating";
 
-export function AddPhotosScreen() {
-  const params = useLocalSearchParams<{
-    draftId: string;
-    title?: string;
-    savedId?: string;
-    visitId?: string;
-    objectId?: string;
-  }>();
-  const owner = useLocalOwner();
-  return <PhotoSession key={`${owner}:${params.draftId}`} {...params} owner={owner} />;
-}
-function PhotoSession({
-  draftId,
-  title,
-  savedId,
-  visitId,
-  objectId,
-  owner,
-}: {
+type PhotoSessionParams = {
   draftId: string;
   title?: string;
   savedId?: string;
   visitId?: string;
   objectId?: string;
-  owner: string;
-}) {
+};
+
+export function AddPhotosScreen() {
+  const params = useLocalSearchParams<PhotoSessionParams>();
+  const owner = useLocalOwner();
+  return <PhotoSession key={`${owner}:${params.draftId}`} {...params} owner={owner} />;
+}
+function PhotoSession({ draftId, title, savedId, visitId, objectId, owner }: PhotoSessionParams & { owner: string }) {
   const router = useRouter();
   const { fontScale } = useWindowDimensions();
+  const width = useSafeAreaWidth();
   const [target, setTarget] = useState<Awaited<ReturnType<typeof getSavedWork>>>();
   useEffect(() => {
     let current = true;
@@ -105,6 +99,12 @@ function PhotoSession({
   }, [savedId, owner]);
   const input = readPhotoSession(owner, draftId).saveInput;
   const [photos, setPhotos] = useState(() => readPhotoDraft(owner, draftId));
+  useEffect(() => onPhotoDraftChange(owner, draftId, setPhotos), [owner, draftId]);
+  const album = useLiveQuery(selectArtworkPhotos(savedId ?? "", owner), [savedId, owner]);
+  useReportError(album.error, "capture.load_album");
+  // An artwork holds 100 photos, and a new one starts with its scan. A photo just saved is in the album and the draft.
+  const unstored = photos.filter((photo) => !album.data.some((stored) => stored.localId === photo.localId));
+  const room = 100 - (savedId ? album.data.length : 1) - unstored.length;
   const newArtwork = useSaveResult();
   const [kind, setKind] = useState<PhotoKind>("detail");
   const [selected, setSelected] = useState<string | undefined>(
@@ -115,7 +115,6 @@ function PhotoSession({
   const camera = useCameraSession();
   const [error, setError] = useState<string>();
   const busy = operation !== undefined;
-  const focused = useIsFocused();
   // The ref holds the lock between a press and the render that disables the buttons.
   const busyRef = useRef(false);
   const begin = (next: PhotoOperation) => {
@@ -129,11 +128,6 @@ function PhotoSession({
     busyRef.current = false;
     setOperation(undefined);
   };
-  const [appState, setAppState] = useState(AppState.currentState);
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", setAppState);
-    return () => subscription.remove();
-  }, []);
   // A removed photo stays on disk only while Undo is offered; leaving the screen discards its file.
   const removedRef = useRef<DraftPhoto>(undefined);
   useEffect(() => {
@@ -141,17 +135,19 @@ function PhotoSession({
   }, [removed]);
   useEffect(
     () => () => {
-      if (removedRef.current) removePhotoFile(removedRef.current.path);
+      if (removedRef.current) void removeUnreferencedPhotos([removedRef.current.path]);
     },
     [],
   );
-  const active = focused && appState === "active";
+  const active = useScreenActive();
   const output = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
   const currentPhoto = photos.find((photo) => photo.localId === selected);
   const addingLabel = photos.some((photo) => photo.review === "checking") ? "Checking added photos…" : "Adding photos…";
-  function update(next: DraftPhoto[]) {
-    writePhotoDraft(owner, draftId, next);
-    setPhotos(next);
+  function update(change: (stored: DraftPhoto[]) => DraftPhoto[]) {
+    changePhotoDraft(owner, draftId, change);
+  }
+  function updatePhoto(localId: string, change: (photo: DraftPhoto) => DraftPhoto) {
+    update((stored) => stored.map((photo) => (photo.localId === localId ? change(photo) : photo)));
   }
   async function acquire(source: "camera" | "library") {
     if (!begin(source)) return;
@@ -168,7 +164,7 @@ function PhotoSession({
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ["images"],
           allowsMultipleSelection: true,
-          selectionLimit: Math.max(1, 99 - photos.length),
+          selectionLimit: Math.max(1, room),
           orderedSelection: true,
           exif: true,
           quality: 1,
@@ -182,7 +178,6 @@ function PhotoSession({
           );
         }
       }
-      const next = [...photos];
       let checks = 0;
       for (const { uri, capturedAt } of sources) {
         if (!session.isOwnerCurrent()) return;
@@ -198,19 +193,18 @@ function PhotoSession({
           capturedAt,
           ...(kind === "full" ? { review: check ? "checking" : "uncertain" } : {}),
         };
-        const index = next.push(photo) - 1;
         // Persist each photo before asking the camera for another one.
-        update([...next]);
+        update((stored) => [...stored, photo]);
         if (check) {
           checks++;
           const target = savedId ? await getSavedWork(savedId, owner) : undefined;
           const result = await checkAlbumPhoto(photo, target?.objectId ?? objectId);
           if (!session.isOwnerCurrent()) return;
-          next[index] = { ...photo, ...result };
-          update([...next]);
+          // Keeping the photo or changing its type meanwhile settled the review.
+          updatePhoto(localId, (current) => (current.review ? { ...current, ...result } : current));
         }
       }
-      setSelected(next.find((photo) => photo.review)?.localId);
+      setSelected(readPhotoDraft(owner, draftId).find((photo) => photo.review)?.localId);
     } catch (error) {
       reportError(error, "capture.add_photo", { data: { source } });
       setError("Could not add this photo. Try again.");
@@ -244,7 +238,7 @@ function PhotoSession({
     });
   }
   async function done() {
-    if (busyRef.current || newArtwork.completion) return;
+    if (busyRef.current || newArtwork.savedId) return;
     if (hasUnreviewedPhotos(photos)) {
       setError("Review the unconfirmed photos before saving.");
       return;
@@ -253,7 +247,6 @@ function PhotoSession({
     const session = captureOwner();
     try {
       if (savedId) {
-        if (photos.length === 0) return;
         const selected = await sessionVisit();
         if (!selected) return;
         const selectedVisitId = selected.id;
@@ -270,7 +263,12 @@ function PhotoSession({
           selectedVisitId,
           owner,
         );
-        clearPhotoDraft(owner, draftId);
+        // An import started before this session may have added photos during the save.
+        const unsaved = readPhotoDraft(owner, draftId).filter(
+          (stored) => !photos.some((photo) => photo.localId === stored.localId),
+        );
+        if (unsaved.length > 0) writePhotoDraft(owner, draftId, unsaved);
+        else clearPhotoDraft(owner, draftId);
         void keepPhotos(photos);
         showToast(photos.length === 1 ? "Photo added." : `${photos.length} photos added.`);
         router.back();
@@ -343,7 +341,7 @@ function PhotoSession({
         owner,
       );
       void keepPhotos([photo]);
-      update(photos.filter((row) => row.localId !== photo.localId));
+      update((stored) => stored.filter((row) => row.localId !== photo.localId));
       setSelected(undefined);
     } catch (error) {
       reportError(error, "capture.save_separate_photo");
@@ -399,18 +397,15 @@ function PhotoSession({
         value={currentPhoto?.kind ?? kind}
         disabled={busy}
         onChange={(value) =>
-          currentPhoto
-            ? update(
-                photos.map((photo) => (photo.localId === currentPhoto.localId ? withPhotoKind(photo, value) : photo)),
-              )
-            : setKind(value)
+          currentPhoto ? updatePhoto(currentPhoto.localId, (photo) => withPhotoKind(photo, value)) : setKind(value)
         }
       />
       {currentPhoto ? (
         <LoadingImage
           uri={captureFileUri(currentPhoto.path)}
           label="Selected artwork photo"
-          style={styles.preview}
+          thumbnail
+          style={{ width: width - 2 * PanelLayout.paddingHorizontal, height: 200 }}
           contentFit="contain"
         />
       ) : (
@@ -419,7 +414,7 @@ function PhotoSession({
           onImport={() => void acquire("library")}
           importBusy={operation === "library"}
           importBusyLabel={addingLabel}
-          importDisabled={busy || photos.length >= 99}
+          importDisabled={busy || room <= 0}
           loading={active && !camera.ready && !camera.error && !busy}
         >
           <Sentry.Mask style={styles.camera}>
@@ -445,7 +440,7 @@ function PhotoSession({
             fullWidth
             busy={operation === "camera"}
             busyLabel={addingLabel}
-            disabled={!camera.ready || busy || photos.length >= 99}
+            disabled={!camera.ready || busy || room <= 0}
             onPress={() => {
               void acquire("camera");
             }}
@@ -476,9 +471,7 @@ function PhotoSession({
               <GalleryButton
                 label="Keep with this artwork"
                 disabled={busy}
-                onPress={() =>
-                  update(photos.map((photo) => (photo.localId === currentPhoto.localId ? keepPhoto(photo) : photo)))
-                }
+                onPress={() => updatePhoto(currentPhoto.localId, keepPhoto)}
               />
               <GalleryButton
                 label="Save as a separate artwork"
@@ -495,9 +488,7 @@ function PhotoSession({
             compact
             editable={!busy}
             value={currentPhoto.caption ?? ""}
-            onChangeText={(caption) =>
-              update(photos.map((photo) => (photo.localId === currentPhoto.localId ? { ...photo, caption } : photo)))
-            }
+            onChangeText={(caption) => updatePhoto(currentPhoto.localId, (photo) => ({ ...photo, caption }))}
           />
           <View style={[styles.row, fontScale >= 1.5 && styles.stacked]}>
             <GalleryButton label="Back to camera" disabled={busy} onPress={() => setSelected(undefined)} />
@@ -506,9 +497,9 @@ function PhotoSession({
               disabled={busy}
               destructive
               onPress={() => {
-                if (removed) removePhotoFile(removed.path);
+                if (removed) void removeUnreferencedPhotos([removed.path]);
                 setRemoved(currentPhoto);
-                update(photos.filter((photo) => photo.localId !== currentPhoto.localId));
+                update((stored) => stored.filter((photo) => photo.localId !== currentPhoto.localId));
                 setSelected(undefined);
               }}
             />
@@ -540,8 +531,8 @@ function PhotoSession({
                 <LoadingImage
                   uri={captureFileUri(photo.path)}
                   label={`${photo.kind} photo`}
+                  thumbnail
                   style={{ width: 58, height: 58 }}
-                  contentFit="cover"
                 />
                 <ThemedText type="small" style={styles.thumbLabel}>
                   {photo.kind}
@@ -554,15 +545,19 @@ function PhotoSession({
           </ThemedText>
         </View>
       )}
-      {photos.length >= 99 && (
-        <ThemedText themeColor="warning">Photo limit reached. Remove a photo to add another.</ThemedText>
+      {room <= 0 && (
+        <ThemedText themeColor="warning">
+          {room < 0 && photos.length > 0
+            ? `An artwork holds 100 photos. Remove ${-room} to save.`
+            : "Photo limit reached. Remove a photo to add another."}
+        </ThemedText>
       )}
       {removed && (
         <GalleryButton
           label="Photo removed · Undo"
           disabled={busy}
           onPress={() => {
-            update([...photos, removed]);
+            update((stored) => [...stored, removed]);
             setRemoved(undefined);
           }}
         />
@@ -579,7 +574,7 @@ function PhotoSession({
           fullWidth
           busy={operation === "saving"}
           busyLabel="Saving photos…"
-          disabled={busy || !photoCount || hasUnreviewedPhotos(photos)}
+          disabled={busy || room < 0 || hasUnreviewedPhotos(photos)}
           onPress={() => {
             void done();
           }}
@@ -605,7 +600,6 @@ const styles = StyleSheet.create({
   },
   filmstrip: { flexDirection: "row", alignItems: "center", gap: Spacing.two, flexWrap: "wrap" },
   hint: { color: Gallery.muted },
-  preview: { width: "100%", height: 200 },
   camera: {
     width: "100%",
     aspectRatio: 1,

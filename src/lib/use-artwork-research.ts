@@ -25,7 +25,6 @@ export function useArtworkResearch(artworkId: Id<"artworks">): ArtworkResearch {
   const start = useMutation(api.artworks.research);
   const asked = useRef(false);
   const [requestedGeneration, setRequestedGeneration] = useState<number>();
-  // A run this page saw end without a story failed; the backend releases a stale claim the same way.
   const [followed, setFollowed] = useState(false);
   // The backend declined a Try again: the work can't be researched again, so there is nothing to retry.
   const [declined, setDeclined] = useState(false);

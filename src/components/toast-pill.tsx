@@ -9,12 +9,13 @@ import { LoadingRing } from "./loading-ring";
 import { MotionPressable } from "./motion-pressable";
 import { ThemedText } from "./themed-text";
 
-const easeOut = Easing.bezier(0.23, 1, 0.32, 1);
+const easeOut = Easing.bezier(...Motion.easeOut);
 const enter = FadeInDown.duration(Motion.enter).easing(easeOut).reduceMotion(ReduceMotion.System);
 const exit = FadeOutDown.duration(Motion.exit).easing(easeOut).reduceMotion(ReduceMotion.System);
 const fadeIn = FadeIn.duration(Motion.state).easing(easeOut).reduceMotion(ReduceMotion.Never);
 const fadeOut = FadeOut.duration(Motion.press).easing(easeOut).reduceMotion(ReduceMotion.Never);
 
+/** Only draws the message: whoever owns it announces it, since several layers can show the same toast. */
 export function ToastPill({
   message,
   actions,
@@ -33,7 +34,6 @@ export function ToastPill({
       entering={reduced ? fadeIn : enter}
       exiting={reduced ? fadeOut : exit}
       style={[styles.pill, fontScale >= 1.5 && styles.stacked, busy && styles.busy]}
-      accessibilityLiveRegion="polite"
       accessibilityState={{ busy }}
     >
       {image && !busy && <Image source={image} cachePolicy="memory" contentFit="cover" style={styles.image} />}

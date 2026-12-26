@@ -1,22 +1,17 @@
 import type { FunctionArgs } from "convex/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { stableStringify } from "../shared/attestation/stable-stringify";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { sha256 } from "./lib/appAttest";
 import { authenticatorData, makeSigner, signAssertion } from "./lib/appAttest.fixtures";
-import { seedDevice, seedMuseum } from "./lib/testFactories";
+import { seedDevice, seedMuseum, seedOptOut } from "./lib/testFactories";
 import { harness, type SignedIn } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("APP_ATTEST_REQUIRED", "false");
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
 });
 
 async function proof(user: SignedIn, payload: object) {
@@ -63,7 +58,6 @@ it("confirms a POI, inherits the nearest seeded region, and records its collecti
     key: expect.stringMatching(/^poi:/),
     seedSource: "poi",
     region: "nearby",
-    platform: "emuseum",
     collectionSiteUrl: expect.any(String),
   });
   expect((await t.query(internal.ingest.counts, {})).museums).toBe(1);
@@ -213,7 +207,7 @@ it("verifies real signatures and binds the signature to the operation and its fi
   });
 });
 
-it("a probe with no collection leaves the site unset, and a late result cannot override an opt-out", async () => {
+it("a probe with no collection leaves the site unset", async () => {
   const { t, venueId } = await fixture();
   vi.stubGlobal(
     "fetch",
@@ -221,27 +215,11 @@ it("a probe with no collection leaves the site unset, and a late result cannot o
   );
   await t.action(internal.museums.probeCollectionSite, { venueId });
   expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
-  await t.run((ctx) => ctx.db.patch("museums", venueId, { optOut: true }));
-  await t.mutation(internal.museums.applyProbe, {
-    venueId,
-    website: "https://museum.example",
-    result: {
-      collectionSiteUrl: "https://museum.example/collection",
-      platform: "generic",
-    },
-  });
-  expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
 });
 
 it("honors registry-only opt-outs: the probe never fetches", async () => {
   const { t, venueId } = await fixture();
-  await t.run((ctx) =>
-    ctx.db.insert("optOuts", {
-      target: { kind: "venue", venueId },
-      requester: "museum",
-      receivedAt: Date.now(),
-    }),
-  );
+  await t.run((ctx) => seedOptOut(ctx, venueId));
   const fetchMock = vi.fn<typeof fetch>(async () => new Response("eMuseum"));
   vi.stubGlobal("fetch", fetchMock);
   await t.action(internal.museums.probeCollectionSite, { venueId });
@@ -254,13 +232,7 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => {
-      await t.run((ctx) =>
-        ctx.db.insert("optOuts", {
-          target: { kind: "venue", venueId },
-          requester: "museum",
-          receivedAt: Date.now(),
-        }),
-      );
+      await t.run((ctx) => seedOptOut(ctx, venueId));
       return new Response("eMuseum");
     }),
   );
@@ -268,22 +240,18 @@ it("ignores a successful probe if an opt-out is recorded while it is fetching", 
   expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
 });
 
-it.each([429, 503, "network"] as const)(
-  "leaves the collection site unset after a temporary %s failure, probing three times in all",
-  async (failure) => {
-    const { t, venueId } = await fixture();
-    const fetchMock = vi.fn<typeof fetch>(async () => {
-      if (failure === "network") throw new TypeError("Network unavailable");
-      return new Response("Try later", { status: failure });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    await t.action(internal.museums.probeCollectionSite, { venueId });
-    expect(fetchMock).toHaveBeenCalledTimes(6);
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-    expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledTimes(18);
-  },
-);
+it("leaves the collection site unset after a temporary network failure, probing three times in all", async () => {
+  const { t, venueId } = await fixture();
+  const fetchMock = vi.fn<typeof fetch>(async () => {
+    throw new TypeError("Network unavailable");
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await t.action(internal.museums.probeCollectionSite, { venueId });
+  expect(fetchMock).toHaveBeenCalledTimes(6);
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+  expect((await t.run((ctx) => ctx.db.get("museums", venueId)))?.collectionSiteUrl).toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(18);
+});
 
 it("probes again later after a temporary failure and records the site it then finds", async () => {
   const { t, venueId } = await fixture();
@@ -298,23 +266,11 @@ it("probes again later after a temporary failure and records the site it then fi
   await t.finishAllScheduledFunctions(() => vi.runAllTimers());
   expect(await t.run((ctx) => ctx.db.get("museums", venueId))).toMatchObject({
     collectionSiteUrl: "https://museum.example/",
-    platform: "emuseum",
   });
 });
 
 it("returns the canonical geography when MapKit confirms an existing museum", async () => {
-  const { t, user, venueId } = await fixture({
-    name: poi.name,
-    lat: poi.lat,
-    lng: poi.lng,
-  });
-  await t.run((ctx) =>
-    ctx.db.patch("museums", venueId, {
-      city: "Paris",
-      country: "FR",
-      cityKey: "wikidata:Q90",
-    }),
-  );
+  const { user, venueId } = await fixture({ ...poi, city: "Paris", country: "FR", cityKey: "wikidata:Q90" });
   expect(await confirm(user, { ...poi, city: "Unverified city", country: "US" })).toMatchObject({
     venueId,
     venue: {

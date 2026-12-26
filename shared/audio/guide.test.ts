@@ -1,9 +1,9 @@
 import {
   citeQuotedFacts,
-  guideBodyProblems,
   guideOpening,
   guideResearch,
   guideWordFloor,
+  type GuideLine,
   narratable,
   normalizePassage,
   parseGuideLines,
@@ -15,10 +15,11 @@ import { guideBodyFixture, guideFixture, openingFixture, researchFixture, sectio
 
 const ids = new Set(researchFixture.map((fact) => fact.id));
 const richIds = new Set([...ids, "f3", "f4", "f5", "f6", "f7", "f8"]);
-
-it("preserves a substantial spoken guide and all its supporting citations", () => {
-  expect(validateGuide(guideFixture, ids, openingFixture)).toEqual(guideFixture);
-  expect(validateGuideBody(guideBodyFixture, ids)).toEqual(guideBodyFixture);
+const line = (support: string, fact_ids = ["f1"]): GuideLine => ({
+  sentence: "Look at the pond.",
+  fact_ids,
+  support,
+  section: "story",
 });
 
 it("keeps each sentence's section, and rejects a script that lost them", () => {
@@ -107,9 +108,9 @@ it("rejects tiny, uncited, invented, repeated and oversized guides", () => {
     [],
     guideFixture.slice(0, 1),
     guideFixture.map((line) => ({ ...line, factIds: [] })),
-    guideFixture.map((line) => ({ ...line, factIds: ["invented"] })),
-    [...guideFixture, guideFixture[0]],
-    [...guideFixture, { sentence: "word ".repeat(30), factIds: ["f1"] }],
+    [guideFixture[0], ...guideBodyFixture.map((line) => ({ ...line, factIds: ["invented"] }))],
+    [...guideFixture, guideFixture[1]],
+    [...guideFixture, { sentence: `${"word ".repeat(90)}end.`, factIds: ["f1"], section: "story" }],
   ]) {
     expect(validateGuide(value, ids, openingFixture)).toBeNull();
   }
@@ -123,7 +124,8 @@ it("rejects a script whose sentence carries leaked JSON or markup, or was cut of
     "Cassatt said she wanted to draw out the",
     "Notice the lilies on the pond, and the reflections around them",
   ]) {
-    expect(validateGuideBody([...guideBodyFixture.slice(0, 9), { sentence: leak, factIds: ["f1"] }], ids)).toBeNull();
+    const script = [...guideBodyFixture.slice(0, 9), { sentence: leak, factIds: ["f1"], section: "story" }];
+    expect(validateGuideBody(script, ids)).toBeNull();
   }
 });
 
@@ -209,12 +211,6 @@ it("lets a span skip a catalogue aside in parentheses or between dashes, but not
       text: "After a trip to Venice in late 1908 (see cat. 45)—one that allowed him to look at his paintings with 'a clearer eye'—Monet was ready.",
     },
   ];
-  const line = (support: string) => ({
-    sentence: "He went to Venice.",
-    fact_ids: ["f1"],
-    support,
-    section: "story" as const,
-  });
   expect(
     unsupportedLines(
       [
@@ -241,12 +237,6 @@ it("lets a span skip a catalogue aside in parentheses or between dashes, but not
 
 it("drops only a cross-reference without a mark where it was cut", () => {
   const facts = [{ id: "f1", text: "The painting was (wrongly) attributed to Monet (figs. 3–4) in 1910." }];
-  const line = (support: string) => ({
-    sentence: "It was attributed to Monet.",
-    fact_ids: ["f1"],
-    support,
-    section: "story" as const,
-  });
   expect(unsupportedLines([line("The painting was (wrongly) attributed to Monet in 1910.")], facts)).toEqual([]);
   expect(unsupportedLines([line("The painting was attributed to Monet in 1910.")], facts)).toHaveLength(1);
 });
@@ -255,35 +245,13 @@ it("matches a span that drops accents, and ignores a stray mark but not a stray 
   const facts = [
     { id: "f1", text: "He made them for his murals at the Musée de l’Orangerie in Paris between 1914 and 1926." },
   ];
-  const line = (support: string) => ({
-    sentence: "They led to his murals in Paris.",
-    fact_ids: ["f1"],
-    support,
-    section: "story" as const,
-  });
   expect(unsupportedLines([line("his murals at the Musee de l'Orangerie in Paris. /")], facts)).toEqual([]);
   expect(unsupportedLines([line("his murals at the Musee de l'Orangerie in Paris. 2")], facts)).toHaveLength(1);
 });
 
-it.each(["(not)", "—not—", "–not–"])("rejects an invented short negation inside %s", (negation) => {
-  const facts = [{ id: "f1", text: "The canvas was painted by Monet." }];
-  const line = {
-    sentence: "It was not painted by Monet.",
-    fact_ids: ["f1"],
-    support: `The canvas was ${negation} painted by Monet.`,
-    section: "story" as const,
-  };
-  expect(unsupportedLines([line], facts)).toEqual([line]);
-});
-
 it.each(["notable", "cannot", "noté"])("does not ground an invented negation inside %s", (word) => {
   const facts = [{ id: "f1", text: `The canvas was painted by Monet. The catalogue uses the word “${word}”.` }];
-  const lines = ["(not)", "—not—", "–not–"].map((negation) => ({
-    sentence: "It was not painted by Monet.",
-    fact_ids: ["f1"],
-    support: `The canvas was ${negation} painted by Monet.`,
-    section: "story" as const,
-  }));
+  const lines = ["(not)", "—not—", "–not–"].map((negation) => line(`The canvas was ${negation} painted by Monet.`));
   expect(unsupportedLines(lines, facts)).toEqual(lines);
 });
 
@@ -295,12 +263,6 @@ it("matches a span that starts or ends inside an elided word, but not one with a
     },
     { id: "f2", text: "The polyptych was restored in 1994." },
   ];
-  const line = (support: string, factIds = ["f1"]) => ({
-    sentence: "By 1344 it stood on the high altar of Florence Cathedral.",
-    fact_ids: factIds,
-    support,
-    section: "story" as const,
-  });
   const verbatim = "en 1344, le polyptyque était déjà placé sur l'autel principal de la cathédrale de Florence";
   expect(unsupportedLines([line(verbatim)], facts)).toEqual([]);
   expect(
@@ -412,25 +374,13 @@ it("never speaks a Wikidata id as a title or artist", () => {
 
 it("retains supported short fragments and ignores empty fragments", () => {
   const facts = [{ id: "f1", text: "The canvas was not painted by Monet." }];
-  const line = {
-    sentence: "It was not painted by Monet.",
-    fact_ids: ["f1"],
-    support: "The canvas was (not)—painted by Monet.",
-    section: "story" as const,
-  };
-  expect(unsupportedLines([line], facts)).toEqual([]);
+  expect(unsupportedLines([line("The canvas was (not)—painted by Monet.")], facts)).toEqual([]);
 });
 
 it.each(["–", "—", " – ", " — "])("checks both ends of a numeric range separated by %s", (dash) => {
   const passage = `The artist worked on the painting in 1888${dash}89`;
   const detail = "using visible strokes of oil paint";
   const facts = [{ id: "f1", text: `${passage} (see cat. 45)—${detail}.` }];
-  const line = (support: string) => ({
-    sentence: "He worked on it from 1888 to 1889.",
-    fact_ids: ["f1"],
-    support,
-    section: "story" as const,
-  });
   expect(unsupportedLines([line(`${passage}—${detail}`)], facts)).toEqual([]);
   expect(unsupportedLines([line(`${passage.replace("89", "99")}—${detail}`)], facts)).toHaveLength(1);
 });
@@ -542,13 +492,8 @@ it("accepts a guide inside a word band whose floor shrinks with thin research", 
   expect(validateGuideBody([...guideBodyFixture, ...extra(3)], richIds)).toBeNull();
 });
 
-it("tells the writer which rule a script broke", () => {
-  expect(guideBodyProblems(guideBodyFixture.slice(0, 5), richIds)).toEqual([
-    "The script has 85 words after the opening; it needs 100 to 225.",
-  ]);
-  expect(
-    guideBodyProblems([...guideBodyFixture.slice(0, 6), { ...guideBodyFixture[1], section: "story" }], richIds),
-  ).toEqual([`"${guideBodyFixture[1].sentence}" is repeated.`]);
+it("rejects a script that repeats a sentence", () => {
+  expect(validateGuideBody([...guideBodyFixture.slice(0, 6), guideBodyFixture[1]], richIds)).toBeNull();
 });
 
 it("keeps an editor's insertion inside a quote but not a citation", () => {

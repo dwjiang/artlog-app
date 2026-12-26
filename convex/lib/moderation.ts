@@ -2,48 +2,49 @@ import { ConvexError } from "convex/values";
 
 import { isOffensive, isSevere } from "../../shared/social/offensive-text";
 import { env } from "../_generated/server";
+import { envList } from "./envList";
 import { MODERATION_MAX_TOKENS, MODERATION_PROMPT, MODERATION_SCHEMA, parseModeration } from "./labelPrompt";
 import { reportBackendError } from "./observability";
 import { mentions } from "./textMatch";
-import { chatJson } from "./tokenFactory";
+import type { ChatJsonRequest } from "./tokenFactory";
 
-export type ModerationResult = {
-  flagged: boolean;
-  method: "model" | "blocklist";
-  calls: number;
-};
-
-// Personal-information shapes a wall label never carries; accession numbers and years do not match.
+// Personal-information shapes a wall label rarely carries. A phone number starts neither inside a longer number nor
+// with a year, so accession numbers like 1978.412.1254 do not match.
 const PII_PATTERNS = [
   /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/,
-  /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/,
+  /(?<!\d[.-]?)(?!(?:1[89]|20)\d{2}[\s.-])(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/,
   /\b(?:\d{4}[\s-]?){3}\d{4}\b/,
   /\b\d{3}-\d{2}-\d{4}\b/,
 ];
 
 export function blocklistTerms(): string[] {
-  return (env.MODERATION_BLOCKLIST ?? "")
-    .split(",")
-    .map((term) => term.trim())
-    .filter(Boolean);
+  return envList(env.MODERATION_BLOCKLIST ?? "");
 }
 
 export function blocklistFlags(text: string): boolean {
-  return PII_PATTERNS.some((pattern) => pattern.test(text)) || blocklistTerms().some((term) => mentions(text, term));
+  // Fields are joined by line breaks, and the numbers of two fields together can look like a phone or card number.
+  const lines = text.split("\n");
+  return (
+    lines.some((line) => PII_PATTERNS.some((pattern) => pattern.test(line)))
+    || blocklistTerms().some((term) => mentions(text, term))
+  );
 }
 
-export async function checkText(values: (string | null | undefined)[]): Promise<ModerationResult> {
+// `ask` is undefined only when no model call was reserved: without a moderation model or any text.
+export async function checkText(
+  ask: (<T>(request: ChatJsonRequest<T>) => Promise<T>) | undefined,
+  values: (string | null | undefined)[],
+): Promise<"clear" | "flagged"> {
   const text = values
     .map((value) => value?.trim() ?? "")
     .filter(Boolean)
     .join("\n");
-  if (!text) return { flagged: false, method: "blocklist", calls: 0 };
+  if (!text) return "clear";
+  const blocklistVerdict = () => (blocklistFlags(text) ? "flagged" : "clear");
   const model = env.MODERATION_MODEL;
-  if (!model) {
-    return { flagged: blocklistFlags(text), method: "blocklist", calls: 0 };
-  }
+  if (!ask || !model) return blocklistVerdict();
   try {
-    const { value, calls } = await chatJson({
+    const { flagged } = await ask({
       model,
       system: MODERATION_PROMPT,
       user: JSON.stringify({ input: text, schema: MODERATION_SCHEMA }),
@@ -52,12 +53,11 @@ export async function checkText(values: (string | null | undefined)[]): Promise<
       maxTokens: MODERATION_MAX_TOKENS,
       parse: parseModeration,
     });
-    return { flagged: value.flagged, method: "model", calls };
+    return flagged ? "flagged" : "clear";
   } catch (error) {
     await reportBackendError(error, "moderation.checkText");
-    const calls = error instanceof ConvexError && typeof error.data.calls === "number" ? error.data.calls : 0;
     console.warn("Moderation model unavailable; falling back to the blocklist", error);
-    return { flagged: blocklistFlags(text), method: "blocklist", calls };
+    return blocklistVerdict();
   }
 }
 

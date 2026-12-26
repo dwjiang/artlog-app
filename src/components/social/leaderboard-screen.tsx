@@ -19,7 +19,7 @@ import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 import { signInRoute } from "@/lib/account/sign-in-context";
 import { useAccount } from "@/lib/account/use-account";
 import { needsToJoin } from "@/lib/social/social-status";
-import { useLeaderboardChoice, type LeaderboardChoice } from "@/lib/social/use-leaderboard-choice";
+import { useLeaderboardChoice } from "@/lib/social/use-leaderboard-choice";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
 
@@ -33,7 +33,7 @@ export function LeaderboardScreen() {
   const session = useSocialSession();
   const { fontScale } = useWindowDimensions();
   const largeText = fontScale > 1.4;
-  const { choice, loaded, changeChoice, error: preferenceError } = useLeaderboardChoice();
+  const { choice, loaded, changeChoice: filter, error: preferenceError } = useLeaderboardChoice();
   const { audience, metric } = choice;
   const ready = session.status === "ready";
   const guest = needsToJoin(session.status);
@@ -44,7 +44,6 @@ export function LeaderboardScreen() {
   const [participationOpen, setParticipationOpen] = useState(false);
   function manageParticipation() {
     if (guest) {
-      setParticipationOpen(false);
       router.push(session.status === "signed-out" ? signInRoute("leaderboards") : "/create-profile");
     } else {
       setParticipationOpen(true);
@@ -63,9 +62,6 @@ export function LeaderboardScreen() {
   // A preference that hasn't loaded isn't assumed to be "off".
   const outside = guest || participation.data === "off";
   const unit = metric === "visits" ? "visit" : "artwork";
-  const filter = (update: Partial<LeaderboardChoice>) => {
-    changeChoice(update);
-  };
   return (
     <>
       <Stack.Toolbar placement="right">
@@ -120,32 +116,30 @@ export function LeaderboardScreen() {
           const aboveOwn = rows[index + 1]?.profile.profileId === session.profileId;
           const tied = rows[index - 1]?.rank === item.rank || rows[index + 1]?.rank === item.rank;
           return (
-            <View>
-              <MotionPressable
-                accessibilityRole="button"
-                accessibilityLabel={`${tied ? "Tied rank" : "Rank"} ${item.rank}, ${item.profile.name}${own ? ", you" : ""}, ${item.score} ${unit}${item.score === 1 ? "" : "s"}. Open public profile.`}
-                onPress={() => router.push(profileHref(item.profile.profileId))}
-                style={[
-                  rankingRowStyle(index, rows.length),
-                  own && styles.ownRow,
-                  aboveOwn && styles.noSeparator,
-                  largeText && { flexWrap: "wrap" },
-                ]}
-              >
-                <Text style={[styles.rank, own && styles.ownRank, { minWidth: 25 * fontScale }]}>{item.rank}</Text>
-                <ProfileAvatar
-                  name={item.profile.name}
-                  photoUrl={item.profile.photoUrl}
-                  avatar={item.profile.avatar}
-                  size={36}
-                />
-                <View style={styles.nameRow}>
-                  <Text style={styles.name}>{item.profile.name}</Text>
-                  {own && <Text style={[styles.caption, { fontWeight: "600" }]}>You</Text>}
-                </View>
-                <Text style={styles.score}>{item.score}</Text>
-              </MotionPressable>
-            </View>
+            <MotionPressable
+              accessibilityRole="button"
+              accessibilityLabel={`${tied ? "Tied rank" : "Rank"} ${item.rank}, ${item.profile.name}${own ? ", you" : ""}, ${item.score} ${unit}${item.score === 1 ? "" : "s"}. Open public profile.`}
+              onPress={() => router.push(profileHref(item.profile.profileId))}
+              style={[
+                rankingRowStyle(index, rows.length),
+                own && styles.ownRow,
+                aboveOwn && styles.noSeparator,
+                largeText && { flexWrap: "wrap" },
+              ]}
+            >
+              <Text style={[styles.rank, own && styles.ownRank, { minWidth: 25 * fontScale }]}>{item.rank}</Text>
+              <ProfileAvatar
+                name={item.profile.name}
+                photoUrl={item.profile.photoUrl}
+                avatar={item.profile.avatar}
+                size={36}
+              />
+              <View style={styles.nameRow}>
+                <Text style={styles.name}>{item.profile.name}</Text>
+                {own && <Text style={[styles.caption, { fontWeight: "600" }]}>You</Text>}
+              </View>
+              <Text style={styles.score}>{item.score}</Text>
+            </MotionPressable>
           );
         }}
         ListEmptyComponent={
@@ -215,8 +209,7 @@ export function LeaderboardScreen() {
                     } else if (metric === "visits") {
                       router.push("/visit-add");
                     } else {
-                      router.dismissAll();
-                      router.navigate("/scan");
+                      router.dismissTo("/scan");
                     }
                   }}
                 />
@@ -233,11 +226,9 @@ export function LeaderboardScreen() {
                 </Text>
               )}
               {rows.length > 0 && metric === "artworks" && (
-                <View>
-                  <Text style={styles.explanation}>
-                    Each artwork counts once. Extra photos and encounters don’t add to the total.
-                  </Text>
-                </View>
+                <Text style={styles.explanation}>
+                  Each artwork counts once. Extra photos and encounters don’t add to the total.
+                </Text>
               )}
             </View>
           ) : undefined
@@ -306,7 +297,6 @@ const styles = StyleSheet.create({
   noSeparator: { borderBottomWidth: 0 },
   ownRow: { backgroundColor: Gallery.highlight, borderBottomWidth: 0 },
   rank: {
-    minWidth: 25,
     fontSize: 14,
     color: Gallery.muted,
     fontVariant: ["tabular-nums"],

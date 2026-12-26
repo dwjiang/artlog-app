@@ -15,10 +15,10 @@ reports, not in this reference; see [corpus imports](corpus-imports.md).
 Production requires `APPLE_BUNDLE_ID=app.artlog.ios`,
 `APP_ATTEST_APP_ID=J4UW2CVVY4.app.artlog.ios`, `APP_ATTEST_REQUIRED=true`, and
 `APP_ATTEST_ALLOW_DEV=false`. Supported model versions must match the bundled
-CoreML asset and corpus. Keep `FLAG_RIGHT_NOW=off` because source retrieval does
-not establish semantic grounding; see [the evaluation limits](../experiments/README.md#tavily-and-right-now).
-Leave `DEMO_BOT_JWKS` and `FLAG_DEMO_ACTIVITY` unset unless demo activity on
-production was explicitly requested; see [demo activity](../demo-activity.md).
+CoreML asset and corpus. Leave `DEMO_BOT_JWKS` and `FLAG_DEMO_ACTIVITY` unset
+unless demo activity on production was explicitly requested; see
+[demo activity](../demo-activity.md). Set `APP_FEATURES_OFF` only to
+[switch off an app feature](app-updates.md#switch-off-an-app-feature).
 
 Account deletion revokes Sign in with Apple with a Sign in with Apple key whose
 primary App ID is `app.artlog.ios`: set `APPLE_TEAM_ID=J4UW2CVVY4`, `APPLE_KEY_ID`,
@@ -80,12 +80,19 @@ A push to `main` that changes the backend runs
 [the deploy workflow](../../.github/workflows/convex-deploy.yml): typecheck and
 Convex tests, then `npx convex deploy` with the `CONVEX_DEPLOY_KEY` secret of the
 `convex-production` GitHub environment, which admits only `main`, then the deploy
-migrations below. [CI](../../.github/workflows/ci.yml) runs lint, typecheck,
-and every test suite on pull requests, skipping the app and Convex suites when
-only documentation changes, plus
+migrations below. [CI](../../.github/workflows/ci.yml) runs lint, the root and
+website (`www/`) typechecks, and the app, Convex, Node script and website tests
+on pull requests, skipping the app and Convex suites when only documentation
+changes, plus
 [compatibility with installed builds](app-updates.md#breaking-backend-changes)
 when a pull request changes files the deploy workflow watches. That check can make the deploy
 raise the minimum iOS build first.
+
+CI does not run the Python tests. After changing one of these folders, run
+`uv run pytest -q` in it: `scripts/data/`, `scripts/model/`,
+`scripts/model/benchmark/`, `scripts/evals/crop-accuracy/` and
+`scripts/evals/token-factory/`. Also run the `scripts/data/` tests after changing
+prompts, source rules or fixtures in `convex/lib/` or `shared/`, which they read.
 
 To block merges when CI fails, create an active branch ruleset targeting
 `main`, require a pull request, and add `ci` from GitHub Actions as a required
@@ -132,6 +139,14 @@ functions that installed builds call keep their shapes throughout; see
 [app compatibility](app-updates.md#breaking-backend-changes).
 
 ## Derived catalog data
+
+A corpus package can title works by their Wikidata item ID, such as `Q100055151`.
+After importing one into a deployment, replace those titles, and let the job finish
+before rebuilding museum picks, which skip them:
+
+```sh
+npx convex run titleBackfill:run --prod --env-file .context/production-target.env
+```
 
 Home's museum picks depend on placements. Rebuild them after corpus imports or
 when initializing a deployment:
@@ -181,10 +196,14 @@ npx convex run review:decideReport '{"reportId":"<report ID>","operator":"<revie
 a comment, hides a wall item or post, or deactivates a profile; `dismiss` retains
 it. Inspect the report before choosing the action.
 
-Removing an artwork's generated description, transcript or audio holds the
+`review:listCorrections` lists the fact corrections waiting for a decision.
+`review:decideCorrection` takes a `correctionId` and a `decision`: `accept` holds
+the artwork for review, `dismiss` closes the correction without changing it.
+
+Removing an artwork's generated description, transcript or audio also holds the
 artwork for review. `review:listFactSheetHolds` lists every held artwork with its
 causes (`correction`, `conflicts`, `report`, `takedown`);
-`review:replaceFactSheet` lifts all of them except corrections still open.
+`review:replaceFactSheet` lifts all of them.
 
 ## Device bans
 

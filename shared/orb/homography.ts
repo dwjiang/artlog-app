@@ -3,20 +3,15 @@ import type { Match } from "./match";
 
 export type Point = [number, number];
 
-export type RansacOptions = {
-  threshold?: number;
-  maxIterations?: number;
-  confidence?: number;
-  seed?: number;
-};
-
 export type RansacResult = {
   H: Float64Array | null;
   inlierMask: Uint8Array;
   inlierCount: number;
-  iterations: number;
 };
 
+const INLIER_THRESHOLD = 5;
+const MAX_ITERATIONS = 1000;
+const CONFIDENCE = 0.995;
 const PIVOT_EPSILON = 1e-12;
 const W_EPSILON = 1e-9;
 const COLLINEAR_EPSILON = 1e-6;
@@ -186,19 +181,10 @@ function solveLinear8(m: Float64Array, rhs: Float64Array): Float64Array | null {
   return x;
 }
 
-export function ransacHomography(
-  matches: Match[],
-  query: OrbFeatures,
-  ref: OrbFeatures,
-  opts: RansacOptions = {},
-): RansacResult {
-  const threshold = opts.threshold ?? 5;
-  const maxIterations = opts.maxIterations ?? 1000;
-  const confidence = opts.confidence ?? 0.995;
-  const seed = opts.seed ?? 1;
+export function ransacHomography(matches: Match[], query: OrbFeatures, ref: OrbFeatures): RansacResult {
   const n = matches.length;
   const inlierMask = new Uint8Array(n);
-  if (n < 4) return { H: null, inlierMask, inlierCount: 0, iterations: 0 };
+  if (n < 4) return { H: null, inlierMask, inlierCount: 0 };
 
   const sx = new Float64Array(n);
   const sy = new Float64Array(n);
@@ -212,8 +198,8 @@ export function ransacHomography(
     dy[i] = query.keypoints[queryIdx * KEYPOINT_FLOATS + 1];
   }
 
-  const rand = mulberry32(seed);
-  const threshold2 = threshold * threshold;
+  const rand = mulberry32(1);
+  const threshold2 = INLIER_THRESHOLD * INLIER_THRESHOLD;
   const sample = new Int32Array(4);
   const src: Point[] = [
     [0, 0],
@@ -229,7 +215,7 @@ export function ransacHomography(
   ];
   let bestH: Float64Array | null = null;
   let bestCount = 0;
-  let bound = maxIterations;
+  let bound = MAX_ITERATIONS;
   let iterations = 0;
   while (iterations < bound) {
     iterations++;
@@ -247,18 +233,18 @@ export function ransacHomography(
     if (count > bestCount) {
       bestCount = count;
       bestH = H;
-      bound = Math.min(maxIterations, iterationBound(count / n, confidence));
+      bound = Math.min(MAX_ITERATIONS, iterationBound(count / n, CONFIDENCE));
     }
   }
   if (bestH === null || bestCount < 4) {
-    return { H: null, inlierMask, inlierCount: 0, iterations };
+    return { H: null, inlierMask, inlierCount: 0 };
   }
 
   countInliers(bestH, sx, sy, dx, dy, threshold2, inlierMask);
   const refit = solveHomography(maskedPoints(sx, sy, inlierMask), maskedPoints(dx, dy, inlierMask));
   const H = refit ?? bestH;
   const inlierCount = countInliers(H, sx, sy, dx, dy, threshold2, inlierMask);
-  return { H, inlierMask, inlierCount, iterations };
+  return { H, inlierMask, inlierCount };
 }
 
 function drawDistinct(rand: () => number, n: number, out: Int32Array): void {

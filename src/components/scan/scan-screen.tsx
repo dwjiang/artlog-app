@@ -11,14 +11,15 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { AppState, StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, { Keyframe, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useOrientation, usePhotoOutput } from "react-native-vision-camera";
+import { useCameraPermission, useOrientation, usePhotoOutput } from "react-native-vision-camera";
 
 import { MINI_PLAYER_HEIGHT } from "@/components/audio/mini-player";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { Gallery, Spacing } from "@/constants/theme";
+import { useScreenActive } from "@/hooks/use-screen-active";
 import { useHasListeningTrack } from "@/lib/audio/use-listening";
 import { canDetect, canStart } from "@/lib/capture/capture-controller";
 import { findDemoVideo } from "@/lib/capture/demo-viewfinder";
@@ -64,12 +65,11 @@ export function ScanScreen() {
   const { fontScale } = useWindowDimensions();
   const stackRetryActions = fontScale > 1.4;
   // The camera is the only place the museum sheet opens on its own: once per undecided spot, when the camera comes up.
-  const { status: venueStatus, options: venueOptions, promptChooser } = useVenue();
+  const { status: venueStatus, options: venueOptions, promptChooser, keepLocated } = useVenue();
   const audioInset = listening ? MINI_PLAYER_HEIGHT + 16 : 0;
   const isFocused = useIsFocused();
   const { visitId } = useLocalSearchParams<{ visitId?: string }>();
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
-  const [appState, setAppState] = useState(AppState.currentState);
   const camera = useCameraSession();
   const { ready: cameraReady, error: cameraError } = camera;
   // The judges' demo build has no camera the app can open, so a gallery video stands in for it; null until loaded.
@@ -92,7 +92,7 @@ export function ScanScreen() {
     [top, controlsBottom, controls],
   );
   useLiftToasts(controls.bottom ? controlsBottom + controls.bottom : undefined, isFocused);
-  const active = isFocused && appState === "active";
+  const active = useScreenActive();
   const photoOutput = usePhotoOutput({ containerFormat: "jpeg", quality: 1 });
   // The preview turns with the interface, which iOS 27 may rotate even though the app prefers portrait.
   const orientation = useOrientation("interface") ?? "up";
@@ -153,7 +153,6 @@ export function ScanScreen() {
   const shutterDisabled = busy || !active || !cameraReady || (!!demoVideo && !demoTargeted);
   const viewfinderError = demoVideo === null ? "No sample video is loaded. You can import a photo." : cameraError;
   const { endResultTransition } = capture;
-  // The demo's photo picker offers its gallery stills and the judge's uploads instead of the phone's library.
   const importPhoto = () => {
     void capture.importPhoto(demoVideo === undefined ? undefined : () => demoPhotos.current!.pick());
   };
@@ -166,13 +165,13 @@ export function ScanScreen() {
     [navigation, endResultTransition],
   );
 
+  // A chosen visit names the museum, and without a camera nothing can be scanned.
+  const { hasPermission } = useCameraPermission();
+  const usesLocation = active && !visitId && (hasPermission || !!demoVideo);
+  useEffect(() => (usesLocation ? keepLocated() : undefined), [usesLocation, keepLocated]);
   useEffect(() => {
-    const subscription = AppState.addEventListener("change", setAppState);
-    return () => subscription.remove();
-  }, []);
-  useEffect(() => {
-    // Opening a sheet takes focus away and cancels an unfinished capture. The judges' demo leaves the museum to the
-    // venue pill, so the viewfinder is ready on arrival.
+    // Opening a sheet takes focus away and cancels an unfinished camera capture. The judges' demo leaves the museum to
+    // the venue pill, so the viewfinder is ready on arrival.
     if (active && searching && !visitId && !isJudgesDemo()) promptChooser();
   }, [active, searching, visitId, venueStatus, venueOptions, promptChooser]);
 
@@ -189,10 +188,18 @@ export function ScanScreen() {
         <DevTimings timings={busy ? undefined : capture.timings} detection={detecting ? detectionLog : undefined} />
         {message ? (
           <Animated.View entering={FAILURE_SHAKE} accessible accessibilityRole="alert">
-            <OverlayCaption hint={retryHint}>{message}</OverlayCaption>
+            <OverlayCaption hint={retryHint} quiet={!isFocused}>
+              {message}
+            </OverlayCaption>
           </Animated.View>
         ) : (
-          <CaptureFeedback controller={capture.controller} detecting={detecting} busy={busy} />
+          <CaptureFeedback
+            controller={capture.controller}
+            detecting={detecting}
+            busy={busy}
+            // An import can go on behind another screen, and behind the photo picker there is no photo to identify yet.
+            quiet={!isFocused || (phase === "capturing" && source === "library")}
+          />
         )}
         {failedImport ? (
           <View style={[styles.retryActions, stackRetryActions && styles.stackedRetryActions]}>
@@ -290,7 +297,7 @@ export function ScanScreen() {
           topInset={Spacing.three + controls.top}
           bottomInset={audioInset}
           onImport={importPhoto}
-          fallback={source === "library" ? renderOverlay(false) : undefined}
+          fallback={busy || failedImport ? renderOverlay(false) : undefined}
           loading={cameraActive && !cameraReady && !cameraError}
         >
           <Sentry.Mask style={StyleSheet.absoluteFill}>

@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description    = 'Adds the height of a band drawn under the status bar to its view controller safe area, so native headers start below it.'
   s.author         = 'artlog'
   s.homepage       = 'https://github.com/dwjiang/artlog-app'
-  s.license        = 'UNLICENSED'
+  s.license        = 'AGPL-3.0-only'
   s.platforms      = { :ios => '17.0' }
   s.source         = { git: 'https://github.com/dwjiang/artlog-app.git' }
   s.static_framework = true

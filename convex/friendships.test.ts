@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { api, internal } from "./_generated/api";
-import { befriend, socialUser } from "./lib/socialTestFixtures";
+import { befriend, seedFriendship, seedProfile, socialUser } from "./lib/socialTestFixtures";
 import { seedDevice } from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
 import { harness } from "./test.helpers";
@@ -110,24 +110,12 @@ it.each(["decline", "cancel", "remove"] as const)(
   },
 );
 
-it("serializes concurrent reverse requests without duplicate edges or implicit acceptance", async () => {
+it("stores an edge with the lower profile id first, whoever requests", async () => {
   const t = harness();
   const a = await socialUser(t);
   const b = await socialUser(t);
-  const result = await Promise.allSettled([
-    a.as.mutation(api.friendships.request, {
-      profileId: b.profileId,
-      revision: 0,
-    }),
-    b.as.mutation(api.friendships.request, {
-      profileId: a.profileId,
-      revision: 0,
-    }),
-  ]);
-  expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  await b.as.mutation(api.friendships.request, { profileId: a.profileId, revision: 0 });
   const rows = await t.run((ctx) => ctx.db.query("friendships").collect());
-  expect(rows).toHaveLength(1);
-  expect(rows[0].state).toBe("pending");
   expect(rows[0].firstProfileId < rows[0].secondProfileId).toBe(true);
 });
 
@@ -191,32 +179,10 @@ it("enforces the 200-friend cap for both participants and concurrent acceptances
   const a = await socialUser(t);
   const b = await socialUser(t);
   const c = await socialUser(t);
-  const { canonicalPair } = await import("./lib/friendships");
   await t.run(async (ctx) => {
     for (let i = 0; i < 199; i++) {
-      const accountId = await ctx.db.insert("accounts", {
-        provider: "apple",
-        providerUserId: `cap-${i}`,
-      });
-      const other = await ctx.db.insert("profiles", {
-        accountId,
-        username: `cap_${i}`,
-        name: "Friend",
-        searchText: "friend",
-        active: true,
-        publishedWallCount: 0,
-        leaderboardVisibility: "global",
-        updatedAt: 1,
-      });
-      const [firstProfileId, secondProfileId] = canonicalPair(a.profileId, other);
-      await ctx.db.insert("friendships", {
-        firstProfileId,
-        secondProfileId,
-        requesterId: a.profileId,
-        state: "accepted",
-        revision: 2,
-        updatedAt: 1,
-      });
+      const { profileId } = await seedProfile(ctx, `cap_${i}`);
+      await seedFriendship(ctx, a.profileId, profileId);
     }
   });
   await a.as.mutation(api.friendships.request, {

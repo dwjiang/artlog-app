@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ConvexError } from "convex/values";
 
 import { chooseProfilePhoto, profilePhotoBytes } from "@/lib/social/profile-photo";
+import { LIMITS } from "@/shared/journal/limits";
 
 import { ProfileSetupScreen } from "./profile-setup-screen";
 
@@ -26,10 +27,6 @@ jest.mock("convex/react", () => ({
 }));
 jest.mock("expo-router", () => ({
   useRouter: () => ({ back: mockBack, dismissTo: mockDismissTo, replace: mockReplace }),
-}));
-jest.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-  useSafeAreaFrame: () => ({ x: 0, y: 0, width: 750, height: 1334 }),
 }));
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => mockSession,
@@ -67,7 +64,8 @@ beforeEach(() => {
   mockSuggestion = "alex_morgan";
   mockTaken = new Set();
   mockMine = undefined;
-  mockCreate.mockImplementation(async (input) => input);
+  // The server trims the name it stores.
+  mockCreate.mockImplementation(async (input) => ({ ...input, name: input.name.trim() }));
   mockSavePhoto.mockResolvedValue({});
   jest.mocked(chooseProfilePhoto).mockResolvedValue("file:///profile.jpg");
   jest.mocked(profilePhotoBytes).mockResolvedValue(new ArrayBuffer(3));
@@ -113,6 +111,16 @@ it("claims the suggested username on the first step, then keeps Apple’s name a
   await fireEvent.press(screen.getByRole("button", { name: "Find friends" }));
   expect(mockDismissTo).toHaveBeenCalledWith("/people");
   expect(mockBack).not.toHaveBeenCalled();
+});
+
+it("still asks about the name and picture when cutting Apple’s long name to the limit leaves a space at its end", async () => {
+  const cut = "A".repeat(LIMITS.name - 1);
+  await render(<ProfileSetupScreen suggestedName={`${cut} Morgan`} />);
+  await screen.findByText("Username available");
+  await continueTo("Your name");
+  expect(screen.getByLabelText("Name")).toHaveDisplayValue(cut);
+  await continueTo("Your picture");
+  expect(mockSavePhoto).not.toHaveBeenCalled();
 });
 
 it("keeps the person on the username step when the name is taken, then saves a typed display name", async () => {
@@ -219,19 +227,11 @@ it.each([undefined, "friends"] as const)(
   },
 );
 
-it("shows an existing profile instead of asking for setup again", async () => {
-  mockSession.status = "ready";
-  mockMine = { username: "alex", name: "Alex Morgan" };
-  await render(<ProfileSetupScreen />);
-  expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();
-  expect(screen.getByText("@alex")).toBeOnTheScreen();
-  expect(screen.queryByText("Step 1 of 3")).toBeNull();
-});
-
 it("keeps showing an existing profile when the connection drops", async () => {
   mockSession.status = "ready";
   mockMine = { username: "alex", name: "Alex Morgan" };
   const view = await render(<ProfileSetupScreen />);
+  expect(screen.getByText("@alex")).toBeOnTheScreen();
   mockSession = { ...mockSession, status: "offline", offline: true };
   await view.rerender(<ProfileSetupScreen />);
   expect(screen.getByRole("header", { name: "Your profile is ready." })).toBeOnTheScreen();

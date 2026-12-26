@@ -13,7 +13,7 @@ import { isLabelCapture } from "@/lib/capture/photo-draft";
 import { captureFileUri, scanDisplayPath } from "@/lib/files/photos";
 import { LABEL_FIELD_NAMES, toConfirmedFields } from "@/lib/label/fields";
 import { useMatchPreview } from "@/lib/result/match-preview";
-import { canSave, draftFromConfirmed } from "@/lib/result/snapshot";
+import { canSave, draftFromCandidate } from "@/lib/result/snapshot";
 import { useConfirmDetails } from "@/lib/result/use-confirm-details";
 import { useCorpusMatches } from "@/lib/result/use-corpus-matches";
 import { useSaveResult } from "@/lib/result/use-save-result";
@@ -37,12 +37,11 @@ export function ConfirmDetailsReview({ scanId, sourceKind, capture, ...formProps
   const corpus = useCorpusMatches(scanId, formProps.form);
   const local = useSaveResult();
   const fields = toConfirmedFields(formProps.form);
-  const draft = fields && draftFromConfirmed(fields);
+  const draft = fields && draftFromCandidate(fields);
   const fallback = confirmation.offline || confirmation.unavailable;
-  // Edits count from the details as the screen showed them, or as a new reading replaced them.
-  const [shown, setShown] = useState({ key: formProps.formKey, form: formProps.form });
-  if (shown.key !== formProps.formKey) setShown({ key: formProps.formKey, form: formProps.form });
-  const edited = LABEL_FIELD_NAMES.some((name) => formProps.form[name].value.trim() !== shown.form[name].value.trim());
+  // Edits count from the details as the screen opened with them.
+  const [opened] = useState(formProps.form);
+  const edited = LABEL_FIELD_NAMES.some((name) => formProps.form[name].value.trim() !== opened[name].value.trim());
   // Confirming, linking and saving leave through their own navigation, so the guard steps aside from their start.
   useDiscardEditsGuard({
     edited: edited && !confirmation.busy && !local.saving && !local.savedId,

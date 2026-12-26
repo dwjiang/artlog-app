@@ -23,13 +23,14 @@ export const DOCENT_RETRY = "Try again";
 export type DocentSectionProps = {
   docent?: DocentSentence[];
   factSheet?: FactChip[];
-  /** Rendered above the prose only when the section shows anything. */
-  title?: string;
+  title: string;
   /** The backend's progress on this artwork's sentences; omitted where nothing is being written. */
   status?: DocentStatus;
   onRetry?: () => Promise<unknown>;
   /** The backend ends a stale run itself, so `writing` holds for as long as it says instead of timing out. */
   waitWhileWriting?: boolean;
+  /** What VoiceOver reads while the sentences are being written. */
+  writingLabel?: string;
   /** Offered at the end of the title while there are sentences to report. */
   report?: ContentReportTarget;
 };
@@ -64,7 +65,6 @@ export function citeDocent(docent: DocentSentence[], factSheet: FactChip[] = [])
   return { sentences, sources };
 }
 
-/** Cited docent prose: one paragraph with numbered markers, then the numbered sources. */
 export function DocentSection({
   docent,
   factSheet,
@@ -72,6 +72,7 @@ export function DocentSection({
   status,
   onRetry,
   waitWhileWriting,
+  writingLabel,
   report,
 }: DocentSectionProps) {
   // A retry restarts the wait and remounts the failed state, so each attempt gets its own toast.
@@ -92,23 +93,20 @@ export function DocentSection({
       setStalled(false);
       setAttempt((current) => current + 1);
     });
-  if (!docent?.length && !title && !writing && status !== "failed") return null;
   return (
-    <View style={[styles.section, title && GroupedPanel]}>
-      {title ? (
-        <ReportableHeading report={docent?.length ? report : undefined}>
-          <ThemedText variant="section" accessibilityRole="header">
-            {title}
-          </ThemedText>
-        </ReportableHeading>
-      ) : null}
+    <View style={[styles.section, GroupedPanel]}>
+      <ReportableHeading report={docent?.length ? report : undefined}>
+        <ThemedText variant="section" accessibilityRole="header">
+          {title}
+        </ThemedText>
+      </ReportableHeading>
       {docent?.length ? (
         <CitedParagraph {...citeDocent(docent, factSheet)} />
       ) : status === "failed" || (writing && stalled) ? (
         // One instance for a stall and the server's later failure, so the toast shows once.
         <DocentFailed key={attempt} onRetry={retry} />
       ) : writing ? (
-        <ParagraphSkeleton />
+        <ParagraphSkeleton label={writingLabel} />
       ) : (
         <ThemedText themeColor="textSecondary">Background information isn’t available for this work.</ThemedText>
       )}
@@ -193,12 +191,7 @@ export function citedLabel(sentence: string, markers: number[], sources: Numbere
 /** Inline source numbers after a sentence; its label speaks the source names, so VoiceOver skips the digits. */
 export function SourceMarkers({ markers }: { markers: number[] }) {
   return markers.map((number) => (
-    <View
-      key={number}
-      style={styles.marker}
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
+    <View key={number} style={styles.marker} accessibilityElementsHidden>
       <SourceNumber number={number} />
     </View>
   ));

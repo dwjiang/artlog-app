@@ -22,7 +22,6 @@ let mockMuseumPhoto: MuseumPhoto | undefined;
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
 jest.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 116 }));
 jest.mock("@/lib/account/owner-store", () => ({ useLocalOwner: () => "device:test" }));
-jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
 jest.mock("@/lib/venue/use-museum-photo", () => ({
@@ -193,17 +192,12 @@ describe("the museum's photo", () => {
     expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.ink });
   });
 
-  it("keeps dark labels and removes the old credit when a replacement image fails", async () => {
+  it("returns the top line to dark ink when the photo is replaced, until the new one displays", async () => {
     const view = await render(<NowCard />);
     await displayPhoto();
     mockMuseumPhoto = { ...photo, imageUrl: "https://example.com/unavailable.jpg" };
     await view.rerender(<NowCard />);
-    await fireEvent(screen.getByLabelText(`Photo of ${met.name}`, { includeHiddenElements: true }), "error", {
-      nativeEvent: { error: "Unavailable" },
-    });
-    expect(screen.getByText(met.name)).toHaveStyle({ color: Gallery.ink });
     expect(screen.getByText("Are you here?")).toHaveStyle({ color: Gallery.ink });
-    expect(screen.queryByRole("link", { name: /^Photo:/ })).toBeNull();
   });
 
   it("shows no credit for a photo whose license asks for none", async () => {

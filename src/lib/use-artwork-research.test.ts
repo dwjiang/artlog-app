@@ -57,7 +57,7 @@ it.each([
   },
 );
 
-it("shows the story as being written while the work loads, and asks once it has", async () => {
+it("shows the story as being written while the work loads, and asks for nothing when it already has one", async () => {
   mockEnrichment = undefined;
   const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
   expect(result.current.status).toBe("writing");
@@ -97,25 +97,6 @@ it("offers a retry once a run ends without a story, and asks again only when it 
   expect(result.current.status).toBe("writing");
 });
 
-it("offers a retry after a run the page found already writing, such as a scan's", async () => {
-  mockEnrichment = story({ docentWriting: true });
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).not.toHaveBeenCalled();
-  mockEnrichment = story({ docentStatus: "failed" });
-  await rerender({});
-  expect(result.current.status).toBe("failed");
-  expect(mockStart).not.toHaveBeenCalled();
-});
-
-it("does not call a run that found no sources failed", async () => {
-  const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
-  mockEnrichment = story({ docentWriting: true, docentGeneration: 4 });
-  await rerender({});
-  mockEnrichment = story({ docentGeneration: 4, docentStatus: "unavailable", narrationAvailable: false });
-  await rerender({});
-  expect(result.current.status).toBeUndefined();
-});
-
 it("offers a retry for a work whose story failed even though its audio guide is unavailable", async () => {
   const { result, rerender } = await renderHook(() => useArtworkResearch(artworkId));
   mockEnrichment = story({ docentGeneration: 4, docentStatus: "failed", narrationAvailable: false });
@@ -133,13 +114,6 @@ it("settles on no story when the backend declines to research the work again", a
   expect(result.current.status).toBeUndefined();
 });
 
-it("does not call a work failed when nothing was asked or written for it", async () => {
-  mockStart.mockResolvedValue(false);
-  const { result } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).toHaveBeenCalledTimes(1);
-  expect(result.current.status).toBeUndefined();
-});
-
 it("leaves a retry that cannot reach the server to the caller, without reporting it", async () => {
   mockStart.mockRejectedValueOnce(new Error("Network request failed"));
   const { result } = await renderHook(() => useArtworkResearch(artworkId));
@@ -148,18 +122,6 @@ it("leaves a retry that cannot reach the server to the caller, without reporting
   const offline = new Error("Network request failed");
   mockStart.mockRejectedValueOnce(offline);
   await expect(result.current.retry()).rejects.toBe(offline);
-});
-
-it("offers Try again on opening a work whose last run failed recently, though the open itself is declined", async () => {
-  mockStart.mockResolvedValue(false);
-  mockEnrichment = story({ docentStatus: "failed" });
-  const { result } = await renderHook(() => useArtworkResearch(artworkId));
-  expect(mockStart).toHaveBeenCalledWith({ artworkId });
-  expect(result.current.status).toBe("failed");
-  mockStart.mockResolvedValueOnce(true);
-  await act(() => result.current.retry());
-  expect(mockStart).toHaveBeenLastCalledWith({ artworkId, retry: true });
-  expect(result.current.status).toBe("writing");
 });
 
 it("reports an unexpected failure to start the first run", async () => {

@@ -9,6 +9,8 @@ const TIMEOUT_MS = 8000;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_IDS = 50;
 
+/** Corpus packages can title a work Wikidata gave no label for by its item ID. */
+export const ITEM_ID_TITLE = /^Q\d+$/;
 export const PAINTING = "Q3305213";
 export const ARTIST_OCCUPATIONS = ["Q1028181", "Q483501", "Q3391743"];
 const INSTANCE_OF = "P31";
@@ -18,6 +20,10 @@ const BIRTH = "P569";
 const DEATH = "P570";
 const IN_COLLECTIONS = "P6379";
 const COUNTRY = "P17";
+// Names spelled alike in many languages are often stored only under this code, with no English label.
+export const MULTILINGUAL = "mul";
+// Wikidata's precision code for a date known to the year; lower codes are decades, centuries and beyond.
+const YEAR_PRECISION = 9;
 
 type Claim = {
   rank?: string;
@@ -37,56 +43,36 @@ export type WikidataEntity = {
   sitelinks?: Record<string, { title: string }>;
 };
 
-export type SearchHit = { id: string; label?: string; description?: string };
-
 async function call(params: Record<string, string>, api = API, signal?: AbortSignal): Promise<unknown> {
+  const fail = (reason: string) => {
+    const error = new ConvexError({ code: "wikidata_error", reason });
+    rememberWikidataFailure(error, api, params);
+    return error;
+  };
+  let page;
   try {
-    const url = `${api}?${new URLSearchParams({ ...params, format: "json" })}`;
-    let page;
-    try {
-      page = await fetchText(
-        url,
-        { headers: { "User-Agent": userAgent(), Accept: "application/json" }, signal },
-        {
-          timeoutMs: TIMEOUT_MS,
-          maxBytes: MAX_BYTES,
-        },
-      );
-    } catch (error) {
-      const reason =
-        error instanceof ResponseTooLargeError
-          ? "size"
-          : error instanceof Error && error.name === "AbortError"
-            ? "timeout"
-            : "fetch_failed";
-      throw new ConvexError({ code: "wikidata_error", reason });
-    }
-    if (page.status !== 200) {
-      throw new ConvexError({
-        code: "wikidata_error",
-        reason: `http_${page.status}`,
-      });
-    }
-    let json: unknown;
-    try {
-      json = JSON.parse(page.body);
-    } catch {
-      throw new ConvexError({ code: "wikidata_error", reason: "bad_json" });
-    }
-    if (!json || typeof json !== "object" || Array.isArray(json)) {
-      throw new ConvexError({ code: "wikidata_error", reason: "bad_response" });
-    }
-    if ("error" in json || "errors" in json) {
-      throw new ConvexError({ code: "wikidata_error", reason: "api_error" });
-    }
-    return json;
+    page = await fetchText(
+      `${api}?${new URLSearchParams({ ...params, format: "json" })}`,
+      { headers: { "User-Agent": userAgent(), Accept: "application/json" }, signal },
+      { timeoutMs: TIMEOUT_MS, maxBytes: MAX_BYTES },
+    );
   } catch (error) {
-    if (error instanceof ConvexError) rememberWikidataFailure(error, api, params);
-    throw error;
+    if (error instanceof ResponseTooLargeError) throw fail("size");
+    throw fail(error instanceof Error && error.name === "AbortError" ? "timeout" : "fetch_failed");
   }
+  if (page.status !== 200) throw fail(`http_${page.status}`);
+  let json: unknown;
+  try {
+    json = JSON.parse(page.body);
+  } catch {
+    throw fail("bad_json");
+  }
+  if (!json || typeof json !== "object" || Array.isArray(json)) throw fail("bad_response");
+  if ("error" in json || "errors" in json) throw fail("api_error");
+  return json;
 }
 
-export async function searchEntities(term: string, limit = 10): Promise<SearchHit[]> {
+export async function searchEntities(term: string, limit = 10): Promise<string[]> {
   const json = (await call({
     action: "wbsearchentities",
     search: term,
@@ -95,13 +81,7 @@ export async function searchEntities(term: string, limit = 10): Promise<SearchHi
     limit: String(limit),
   })) as { search?: unknown };
   if (!Array.isArray(json.search)) return [];
-  return json.search.flatMap((hit: unknown) => {
-    if (!hit || typeof hit !== "object" || typeof (hit as SearchHit).id !== "string") {
-      return [];
-    }
-    const { id, label, description } = hit as SearchHit;
-    return [{ id, label, description }];
-  });
+  return json.search.flatMap((hit: { id?: unknown } | null) => (typeof hit?.id === "string" ? [hit.id] : []));
 }
 
 export async function getEntities(
@@ -117,7 +97,7 @@ export async function getEntities(
       action: "wbgetentities",
       ids: unique.slice(offset, offset + MAX_IDS).join("|"),
       props,
-      ...(languages !== "all" && { languages: languages.join("|") }),
+      ...(languages !== "all" && { languages: [...languages, MULTILINGUAL].join("|") }),
       ...(sitelinks === "languages"
         && languages !== "all" && { sitefilter: languages.map((language) => `${language}wiki`).join("|") }),
     })) as { entities?: Record<string, WikidataEntity> };
@@ -130,13 +110,8 @@ export async function getEntities(
   return entities;
 }
 
-export async function getEntity(
-  id: string,
-  props?: string,
-  languages?: string[],
-  sitelinks?: "languages" | "all",
-): Promise<WikidataEntity | null> {
-  return (await getEntities([id], props, languages, sitelinks))[id] ?? null;
+export async function getEntity(id: string, props?: string, languages?: string[]): Promise<WikidataEntity | null> {
+  return (await getEntities([id], props, languages))[id] ?? null;
 }
 
 // The item that carries this identifier, when exactly one does.
@@ -225,25 +200,38 @@ export async function wikipediaLeadImages(titles: string[], language: string): P
 }
 
 export function entityLabel(entity: WikidataEntity, language = "en"): string | undefined {
-  return entity.labels?.[language]?.value;
+  return (entity.labels?.[language] ?? entity.labels?.[MULTILINGUAL])?.value;
 }
 
-/** Every label and alias the entity carries, in any language. */
 export function entityNames(entity: WikidataEntity): string[] {
   const labels = Object.values(entity.labels ?? {}).map((label) => label.value);
   const aliases = Object.values(entity.aliases ?? {}).flatMap((list) => list.map((alias) => alias.value));
   return [...new Set([...labels, ...aliases])];
 }
 
-function values(entity: WikidataEntity, property: string): unknown[] {
-  return (entity.claims?.[property] ?? []).flatMap((claim) => {
+/** Every statement except those Wikidata's editors rejected, preferred ones first. */
+export function acceptedClaims(entity: WikidataEntity, property: string): Claim[] {
+  return (entity.claims?.[property] ?? [])
+    .filter((claim) => claim.rank !== "deprecated")
+    .toSorted((a, b) => Number(b.rank === "preferred") - Number(a.rank === "preferred"));
+}
+
+/** The statements SPARQL's wdt: prefix reads: preferred ones when there are any, else every accepted one. */
+export function bestClaims(entity: WikidataEntity, property: string): Claim[] {
+  const claims = acceptedClaims(entity, property);
+  const preferred = claims.filter((claim) => claim.rank === "preferred");
+  return preferred.length > 0 ? preferred : claims;
+}
+
+function values(entity: WikidataEntity, property: string, claims = bestClaims): unknown[] {
+  return claims(entity, property).flatMap((claim) => {
     const snak = claim.mainsnak;
     return snak?.snaktype === "value" || snak?.datavalue ? [snak.datavalue?.value] : [];
   });
 }
 
-export function itemValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function itemValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const id = value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     return typeof id === "string" ? [id] : [];
   });
@@ -253,8 +241,8 @@ export function stringValues(entity: WikidataEntity, property: string): string[]
   return values(entity, property).flatMap((value) => (typeof value === "string" ? [value] : []));
 }
 
-export function monolingualValues(entity: WikidataEntity, property: string): string[] {
-  return values(entity, property).flatMap((value) => {
+export function monolingualValues(entity: WikidataEntity, property: string, claims = bestClaims): string[] {
+  return values(entity, property, claims).flatMap((value) => {
     const text = value && typeof value === "object" ? (value as { text?: unknown }).text : undefined;
     return typeof text === "string" ? [text] : [];
   });
@@ -278,16 +266,20 @@ export function quantityValues(entity: WikidataEntity, property: string): Quanti
   });
 }
 
+/** Exact years only: a date known to the decade or century is stored as one of its years. */
 export function yearValues(entity: WikidataEntity, property: string): number[] {
   return values(entity, property).flatMap((value) => {
-    const time = value && typeof value === "object" ? (value as { time?: unknown }).time : undefined;
-    const match = typeof time === "string" ? /^([+-])(\d{1,16})-/.exec(time) : null;
+    if (!value || typeof value !== "object") return [];
+    const { time, precision } = value as { time?: unknown; precision?: unknown };
+    if (typeof time !== "string" || typeof precision !== "number" || precision < YEAR_PRECISION) return [];
+    const match = /^([+-])(\d{1,16})-/.exec(time);
     return match ? [Number(match[2]) * (match[1] === "-" ? -1 : 1)] : [];
   });
 }
 
+// A preferred class, occupation or collection leaves the other accepted ones true, so these checks read them all.
 export function isPainting(entity: WikidataEntity): boolean {
-  return itemValues(entity, INSTANCE_OF).includes(PAINTING);
+  return itemValues(entity, INSTANCE_OF, acceptedClaims).includes(PAINTING);
 }
 
 export function creators(entity: WikidataEntity): string[] {
@@ -295,7 +287,7 @@ export function creators(entity: WikidataEntity): string[] {
 }
 
 export function isArtist(entity: WikidataEntity): boolean {
-  return itemValues(entity, OCCUPATION).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
+  return itemValues(entity, OCCUPATION, acceptedClaims).some((occupation) => ARTIST_OCCUPATIONS.includes(occupation));
 }
 
 export type Lifespan = { birth?: number; death?: number };
@@ -308,7 +300,7 @@ export function lifespan(entity: WikidataEntity): Lifespan {
 }
 
 export function collections(entity: WikidataEntity): string[] {
-  return [...new Set(itemValues(entity, IN_COLLECTIONS))];
+  return [...new Set(itemValues(entity, IN_COLLECTIONS, acceptedClaims))];
 }
 
 export function countries(entity: WikidataEntity): string[] {

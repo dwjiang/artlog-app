@@ -8,6 +8,7 @@ import { switchOwner } from "@/lib/account/owner-store";
 import { reportError } from "@/lib/observability";
 import { showErrorToast, showToast } from "@/lib/ui/toast";
 
+import { readySession } from "./social-session.testing";
 import { useBlock } from "./use-block";
 import type { SocialSession } from "./use-social-session";
 
@@ -23,18 +24,7 @@ jest.mock("convex/browser", () => ({
 jest.mock("@/lib/ui/toast", () => ({ showToast: jest.fn(), showErrorToast: jest.fn() }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 
-const session: SocialSession = {
-  key: "scope-a",
-  scope: "scope-a",
-  token: "token-a",
-  profileId: "viewer" as never,
-  status: "ready",
-  offline: false,
-  accountReady: true,
-  prefetch: { public: false, profile: false },
-  error: undefined,
-  refresh: jest.fn(),
-};
+const session = readySession();
 const jamie = { profileId: "jamie" as never, name: "Jamie Chen" };
 const alert = jest.spyOn(Alert, "alert");
 const choose = async (label: string) => {
@@ -101,40 +91,34 @@ it("drops the confirmation of a change that finishes after the account switched"
   expect(showToast).not.toHaveBeenCalled();
 });
 
-it.each(["block", "unblock"] as const)(
-  "ignores a deferred %s confirmation after the account changes",
-  async (action) => {
-    const { result, rerender } = await renderHook(({ current }: { current: SocialSession }) => useBlock(current), {
-      initialProps: { current: session },
-    });
-    await act(() => result.current[action](jamie, 1));
-    await act(() => switchOwner("account:b", "scope-b"));
-    await rerender({ current: { ...session, key: "scope-b", token: "token-b" } });
-    await choose(action === "block" ? "Block" : "Unblock");
-    expect(mockMutation.mock.calls.length).toBe(0);
-    expect(showToast).not.toHaveBeenCalled();
-    expect(showErrorToast).not.toHaveBeenCalled();
-  },
-);
+it("ignores a deferred block confirmation after the account changes", async () => {
+  const { result, rerender } = await renderHook(({ current }: { current: SocialSession }) => useBlock(current), {
+    initialProps: { current: session },
+  });
+  await act(() => result.current.block(jamie));
+  await act(() => switchOwner("account:b", "scope-b"));
+  await rerender({ current: { ...session, key: "scope-b", token: "token-b" } });
+  await choose("Block");
+  expect(mockMutation.mock.calls.length).toBe(0);
+  expect(showToast).not.toHaveBeenCalled();
+  expect(showErrorToast).not.toHaveBeenCalled();
+});
 
-it.each(["block", "unblock"] as const)(
-  "ignores a %s retry after leaving and returning to the account",
-  async (action) => {
-    mockMutation.mockRejectedValueOnce(new Error("Network request failed"));
-    const { result } = await renderHook(() => useBlock(session));
-    await act(() => result.current[action](jamie, 1));
-    await choose(action === "block" ? "Block" : "Unblock");
-    const retry = jest.mocked(showErrorToast).mock.calls[0][1];
-    await act(() => {
-      switchOwner("account:b", "scope-b");
-      switchOwner("account:a", "scope-a");
-    });
-    await act(async () => retry?.());
-    expect(mockMutation).toHaveBeenCalledTimes(1);
-    expect(showToast).not.toHaveBeenCalled();
-    expect(showErrorToast).toHaveBeenCalledTimes(1);
-  },
-);
+it("ignores a block retry after leaving and returning to the account", async () => {
+  mockMutation.mockRejectedValueOnce(new Error("Network request failed"));
+  const { result } = await renderHook(() => useBlock(session));
+  await act(() => result.current.block(jamie));
+  await choose("Block");
+  const retry = jest.mocked(showErrorToast).mock.calls[0][1];
+  await act(() => {
+    switchOwner("account:b", "scope-b");
+    switchOwner("account:a", "scope-a");
+  });
+  await act(async () => retry?.());
+  expect(mockMutation).toHaveBeenCalledTimes(1);
+  expect(showToast).not.toHaveBeenCalled();
+  expect(showErrorToast).toHaveBeenCalledTimes(1);
+});
 
 it.each(["owner change", "unmount"] as const)("aborts an outstanding request on %s", async (event) => {
   let fail: (error: Error) => void = () => {};

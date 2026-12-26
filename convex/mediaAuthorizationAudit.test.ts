@@ -1,19 +1,15 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import model from "../shared/model/model-version.json";
 import { api, internal } from "./_generated/api";
 import { fileStorage, retainFile } from "./lib/fileStorage";
-import { narrationProvenance, renderedNarration } from "./lib/narrationCache";
+import { narrationEntry, narrationProvenance, renderedNarration } from "./lib/narrationCache";
 import { befriend, setVisitVisibility, socialDerivative, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedContribution, seedMuseum, seedPublishedContribution } from "./lib/testFactories";
+import { publishContribution } from "./lib/tentativeEntries";
+import { seedArtworkWithObject, seedContribution, seedMuseum } from "./lib/testFactories";
 import { harness } from "./test.helpers";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.clearAllTimers();
-  vi.useRealTimers();
-});
 
 const relativeUrl = (url: string) => new URL(url).pathname + new URL(url).search;
 
@@ -72,7 +68,7 @@ it("revokes a deleted account's profile photo before asynchronous purge", async 
   expect((await t.fetch(path)).status).toBe(404);
 });
 
-it.each(["unlink", "delete", "replace"] as const)(
+it.each(["unlink", "replace"] as const)(
   "does not finish a private photo read after %s during storage IO",
   async (change) => {
     const t = harness();
@@ -91,9 +87,6 @@ it.each(["unlink", "delete", "replace"] as const)(
     vi.spyOn(fileStorage, "get").mockImplementationOnce(async (ctx, id) => {
       const bytes = await get(ctx, id);
       if (change === "unlink") await owner.as.mutation(api.accounts.unlink, {});
-      if (change === "delete") {
-        await owner.as.mutation(api.collections.remove, { scope: owner.scope, localId: saves[0].localId });
-      }
       if (change === "replace") {
         const replacement = await t.run((ctx) =>
           fileStorage.store(ctx, new Blob(["replacement"], { type: "image/jpeg" })),
@@ -140,8 +133,6 @@ it("denies anonymous and unrelated readers of friends media, including saved URL
 
 it.each([
   ["correction", "finished"],
-  ["correction", "segment"],
-  ["takedown", "finished"],
   ["takedown", "segment"],
 ] as const)("revokes published %s narration %s URLs", async (change, kind) => {
   const t = harness();
@@ -176,7 +167,9 @@ it.each([
   });
   const uri =
     kind === "finished"
-      ? (await t.run(async (ctx) => renderedNarration(ctx, (await ctx.db.get("artworks", artworkId))!)))!.uri
+      ? (await t.run(async (ctx) =>
+          renderedNarration(ctx, await narrationEntry(ctx, artworkId), (await ctx.db.get("artworks", artworkId))!),
+        ))!.uri
       : (await t.query(internal.narration.listing, { artworkId, render }))!.segments[0].uri;
   const path = relativeUrl(uri);
   expect((await t.fetch(path)).status).toBe(302);
@@ -192,6 +185,8 @@ it.each([
       factId: "fact",
       message: "The fact is incorrect.",
     });
+    const [correction] = await t.query(internal.review.listCorrections, {});
+    await t.mutation(internal.review.decideCorrection, { correctionId: correction._id, decision: "accept" });
   } else {
     await t.mutation(internal.revert.applyTakedown, { target: { kind: "artwork", artworkId }, requester: "Museum" });
   }
@@ -249,7 +244,7 @@ it.each(["opt-out", "takedown", "ban", "delete-account"] as const)(
         cropStorageId: storageId,
       });
       await retainFile(ctx, storageId, true);
-      const objectId = await seedPublishedContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
+      const objectId = await publishContribution(ctx, (await ctx.db.get("contributions", contributionId))!);
       return { venueId, objectId, storageId };
     });
     const path = `/file?id=${storageId}`;

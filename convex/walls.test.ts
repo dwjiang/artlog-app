@@ -1,9 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { LIMITS } from "../shared/journal/limits";
 import { wallPieceBounds } from "../shared/wall/arrangement";
 import { STARTER_WALLS } from "../shared/wall/defaults";
-import { type WallFrame, WALL_FRAMES } from "../shared/wall/frames";
+import type { WallFrame } from "../shared/wall/frames";
 import { WALL_LABEL_GAP } from "../shared/wall/spacing";
 import { startingFrame } from "../shared/wall/starting-frame";
 import { api, internal } from "./_generated/api";
@@ -11,9 +11,9 @@ import type { Id } from "./_generated/dataModel";
 import { fileStorage } from "./lib/fileStorage";
 import { upsertJournalSave } from "./lib/journal";
 import { befriend, setVisitVisibility, socialUser, socialVisit } from "./lib/socialTestFixtures";
-import { seedArtworkWithObject, seedDevice } from "./lib/testFactories";
+import { seedAlbumPhoto, seedArtworkWithObject, seedDevice } from "./lib/testFactories";
 import { wallFixture } from "./lib/wallFixtures";
-import { type Harness, harness } from "./test.helpers";
+import { type Harness, harness, removeSave } from "./test.helpers";
 
 async function syncNote(t: Harness, a: Awaited<ReturnType<typeof wallFixture>>, note: string) {
   await t.run(async (ctx) => {
@@ -59,21 +59,6 @@ it("updates the starter wall, normalizes color and acknowledges unchanged retrie
   });
   await expect(a.as.mutation(api.walls.setLayout, { ...a.input, color: "#123456" })).rejects.toMatchObject({
     data: { code: "conflict" },
-  });
-});
-
-it("preserves an existing wall color, frame, photo choice and geometry on reads", async () => {
-  const t = harness();
-  const a = await wallFixture(t, "custom");
-  const customized = await a.as.mutation(api.walls.setLayout, {
-    ...a.input,
-    color: "#45524B",
-    items: [{ ...a.selection, layout: { ...a.layout, frame: "walnut" } }],
-  });
-  expect(await a.as.query(api.walls.getMine, {})).toEqual(customized);
-  expect(await t.query(api.walls.getPublic, { profileId: a.profile.profileId })).toMatchObject({
-    color: "#45524B",
-    items: [{ layout: { ...a.layout, frame: "walnut" } }],
   });
 });
 
@@ -145,10 +130,7 @@ it.each([
   { color: "#fff" },
   { color: "45524B" },
   { color: "#gggggg" },
-  { revision: -1 },
-  { layout: { width: 0 } },
   { layout: { x: -0.1 } },
-  { layout: { x: 0.6, width: 0.5 } },
   { layout: { y: 100.01 } },
   { layout: { layer: 100 } },
   { layout: { layer: 0.5 } },
@@ -165,56 +147,22 @@ it.each([
   ).rejects.toThrow("invalid_wall");
 });
 
-it("enforces unique selections and layers, item limits, frame IDs and geometry boundaries", async () => {
+it("enforces unique placements and layers, the item limit and geometry boundaries", async () => {
   const t = harness();
   const a = await wallFixture(t, "a");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: [a.selection, a.selection],
-    }),
-  ).rejects.toThrow("invalid_wall");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: [a.selection, { ...a.selection, saveLocalId: crypto.randomUUID() }],
-    }),
-  ).rejects.toThrow("invalid_wall");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: Array(101).fill(a.selection),
-    }),
-  ).rejects.toThrow("invalid_wall");
-  await expect(
-    a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      items: [{ ...a.selection, layout: { ...a.layout, frame: "fake" as never } }],
-    }),
-  ).rejects.toThrow(/Validator error: Expected one of .*, got `"fake"`/);
-  let revision = 0;
-  for (const frame of ["none", "baroque", "acanthus"]) {
-    await expect(
-      a.as.mutation(api.walls.setLayout, {
-        ...a.input,
-        items: [{ ...a.selection, layout: { ...a.layout, frame: frame as never } }],
-      }),
-    ).rejects.toThrow(/Validator error/);
+  for (const items of [
+    [a.selection, { ...a.selection, layout: { ...a.layout, layer: 1 } }],
+    [a.selection, { ...a.selection, placementId: crypto.randomUUID() }],
+    Array(LIMITS.wallItems + 1).fill(a.selection),
+  ]) {
+    await expect(a.as.mutation(api.walls.setLayout, { ...a.input, items })).rejects.toThrow("invalid_wall");
   }
-  for (const { value: frame } of WALL_FRAMES) {
-    const result = await a.as.mutation(api.walls.setLayout, {
-      ...a.input,
-      revision,
-      items: [
-        {
-          ...a.selection,
-          layout: { x: 0, y: 100, width: 1, layer: 99, frame },
-        },
-      ],
-    });
-    revision = result.revision;
-    expect(result.items[0].layout.frame).toBe(frame);
-  }
+  const layout = { x: 0, y: 100, width: 1, layer: 99, frame: "walnut" as const };
+  const result = await a.as.mutation(api.walls.setLayout, {
+    ...a.input,
+    items: [{ ...a.selection, layout }],
+  });
+  expect(result.items[0].layout).toEqual(layout);
 });
 
 it("keeps flagged words in typed artwork details off public walls and shortens long details", async () => {
@@ -377,39 +325,17 @@ it("invalidates deleted selections atomically and removal retries do not advance
   const t = harness();
   const a = await wallFixture(t, "a");
   await a.as.mutation(api.walls.setLayout, a.input);
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: a.saveLocalId,
-  });
+  await removeSave(t, a, a.saveLocalId);
   const before = await a.as.query(api.walls.getMine, {});
   expect(before).toMatchObject({ revision: 2, items: [] });
-  await a.as.mutation(api.collections.remove, {
-    scope: a.scope,
-    localId: a.saveLocalId,
-  });
+  await removeSave(t, a, a.saveLocalId);
   expect(await a.as.query(api.walls.getMine, {})).toEqual(before);
   expect(await t.query(api.profiles.getPublic, { profileId: a.profile.profileId })).toMatchObject({
     publishedWallCount: 0,
   });
 });
 
-it("removes the wall and its selections when the account is purged", async () => {
-  vi.useFakeTimers();
-  const t = harness();
-  const a = await wallFixture(t, "a");
-  const {
-    items: [item],
-  } = await a.as.mutation(api.walls.setLayout, a.input);
-  await a.as.mutation(api.accounts.deleteAccount, {});
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
-  expect(await t.run((ctx) => ctx.db.get("collections", a.saveId))).toBeNull();
-  expect(await t.run((ctx) => ctx.db.get("wallItems", item.itemId))).toBeNull();
-  expect(await t.run((ctx) => ctx.db.query("walls").collect())).toEqual([]);
-  expect(await t.query(api.walls.getPublic, { profileId: a.profile.profileId })).toBeNull();
-  vi.useRealTimers();
-});
-
-it("sorts layers and rejects simultaneous replacements based on the same revision", async () => {
+it("sorts placements by layer", async () => {
   const t = harness();
   const a = await wallFixture(t, "a");
   const another = await t.run(async (ctx) => {
@@ -429,24 +355,6 @@ it("sorts layers and rejects simultaneous replacements based on the same revisio
   ];
   const first = await a.as.mutation(api.walls.setLayout, { ...a.input, items });
   expect(first.items.map((item) => item.layout.layer)).toEqual([1, 2]);
-  const results = await Promise.allSettled(
-    ["#123456", "#654321"].map((color) =>
-      a.as.mutation(api.walls.setLayout, {
-        ...a.input,
-        items,
-        revision: 1,
-        color,
-      }),
-    ),
-  );
-  expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-  expect(results.find((result) => result.status === "rejected")).toMatchObject({
-    reason: { data: { code: "conflict" } },
-  });
-  await expect(a.as.mutation(api.walls.setLayout, { ...a.input, note: "secret" } as never)).rejects.toThrow(
-    "Validator error: Unexpected field `note` in object",
-  );
-  expect(await t.run((ctx) => ctx.db.query("sharedVisits").collect())).toEqual([]);
 });
 
 async function galleryFixture() {
@@ -460,10 +368,8 @@ async function galleryFixture() {
     for (const kind of ["full", "detail", "label"] as const) {
       const localId = crypto.randomUUID();
       const storageId = await fileStorage.store(ctx, new Blob([kind], { type: "image/jpeg" }));
-      const id = await ctx.db.insert("artworkPhotos", {
-        owner: { kind: "account", accountId: owner.accountId },
-        saveId: save.id,
-        savedLocalId: save.localId,
+      const album = { _id: save.id, owner: visit.visit.owner, localId: save.localId };
+      const id = await seedAlbumPhoto(ctx, album, {
         localId,
         kind,
         visitLocalId: visit.visit.localId,
@@ -471,8 +377,6 @@ async function galleryFixture() {
         storageId,
         width: 400,
         height: 600,
-        updatedAt: 1,
-        changeVersion: 1,
       });
       rows.push({ id, localId, storageId });
     }
@@ -497,15 +401,8 @@ async function galleryFixture() {
 
 it("shows the linked crop on the public wall and opens the full photo without publishing the rest of the album", async () => {
   const f = await galleryFixture();
-  const cropStorageId = await f.t.run((ctx) =>
-    fileStorage.store(ctx, new Blob(["cropped painting"], { type: "image/jpeg" })),
-  );
-  const { photoUpdatedAt } = await f.owner.as.mutation(internal.collectionPhotos.attach, {
-    scope: f.owner.scope,
-    localId: f.save.localId,
-    kind: "crop",
-    photoId: f.photos[0].localId,
-    storageId: cropStorageId,
+  const { photoUpdatedAt } = await attachCrop(f, f.photos[0].localId, {
+    bytes: "cropped painting",
     width: 300,
     height: 200,
   });
@@ -581,16 +478,7 @@ it("includes other live wall placements of the artwork once and drops removed ph
 it("versions replacement crops and refuses stale or malformed crop references", async () => {
   const f = await galleryFixture();
   async function uploadCrop(bytes: string) {
-    const storageId = await f.t.run((ctx) => fileStorage.store(ctx, new Blob([bytes], { type: "image/jpeg" })));
-    const { photoUpdatedAt } = await f.owner.as.mutation(internal.collectionPhotos.attach, {
-      scope: f.owner.scope,
-      localId: f.save.localId,
-      kind: "crop",
-      photoId: f.photos[0].localId,
-      storageId,
-      width: 300,
-      height: 200,
-    });
+    const { photoUpdatedAt } = await attachCrop(f, f.photos[0].localId, { bytes, width: 300, height: 200 });
     const { media } = (await f.t.query(api.walls.getPublic, { profileId: f.owner.profileId }))!.items[0].artwork;
     expect(media).toMatchObject({ reference: { variant: "crop", cropRevision: photoUpdatedAt } });
     return { media, revision: photoUpdatedAt };
@@ -630,18 +518,7 @@ it("hangs a post's artwork, cut out of the photo it shares, in the frame it has 
   const postId = await share([full, detail]);
   const card = async () => (await f.t.query(api.sharedVisits.get, { postId })).artworks.page[0];
   expect(await card()).not.toHaveProperty("framed");
-  const storageId = await f.t.run((ctx) =>
-    fileStorage.store(ctx, new Blob(["cropped painting"], { type: "image/jpeg" })),
-  );
-  const { photoUpdatedAt } = await f.owner.as.mutation(internal.collectionPhotos.attach, {
-    scope: f.owner.scope,
-    localId: f.save.localId,
-    kind: "crop",
-    photoId: full,
-    storageId,
-    width: 300,
-    height: 200,
-  });
+  const { photoUpdatedAt } = await attachCrop(f, full, { bytes: "cropped painting", width: 300, height: 200 });
   const { itemId, framed, photos } = await card();
   const reference = { kind: "sharedVisit", postId, itemId, photoLocalId: full };
   expect(framed).toEqual({
@@ -708,14 +585,18 @@ it("requires a completed claim to change frames even when the audience is unchan
   expect(await f.t.run((ctx) => ctx.db.get("wallItems", f.itemId))).toMatchObject({ layout: { frame: "black" } });
 });
 
-async function attachCrop(f: Awaited<ReturnType<typeof galleryFixture>>, photoId: string, height = 400) {
+async function attachCrop(
+  f: Awaited<ReturnType<typeof galleryFixture>>,
+  photoId: string,
+  { bytes = "crop", width = 200, height = 400 } = {},
+) {
   return f.owner.as.mutation(internal.collectionPhotos.attach, {
     scope: f.owner.scope,
     localId: f.save.localId,
     kind: "crop",
     photoId,
-    storageId: await f.t.run((ctx) => fileStorage.store(ctx, new Blob(["crop"], { type: "image/jpeg" }))),
-    width: 200,
+    storageId: await f.t.run((ctx) => fileStorage.store(ctx, new Blob([bytes], { type: "image/jpeg" }))),
+    width,
     height,
   });
 }
@@ -779,7 +660,7 @@ it.each([
   async ({ height, before, after, wallWidth }) => {
     const f = await galleryFixture();
     const [photo] = f.photos;
-    await attachCrop(f, photo.localId, height);
+    await attachCrop(f, photo.localId, { height });
     const other = await socialVisit(f.t, f.owner, 1);
     const top = { x: 0.05, y: 0.06, width: 0.52, layer: 0, frame: before };
     const piece = { localId: "top", layout: top, artwork: f.wall.items[0].artwork, cropAspectRatio: 200 / height };

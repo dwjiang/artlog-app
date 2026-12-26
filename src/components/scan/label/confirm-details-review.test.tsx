@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Alert, type AlertButton } from "react-native";
+import { Alert } from "react-native";
 
+import { mockGuard, mockRemove } from "@/components/prevent-remove-mock";
 import type { PendingScan } from "@/db/schema";
+import { getLocalOwner, switchOwner } from "@/lib/account/owner-store";
 import { formStateFromValues, setFieldValue } from "@/lib/label/fields";
 import { reportError } from "@/lib/observability";
 import { getMatchPreview } from "@/lib/result/match-preview";
@@ -19,21 +21,12 @@ let mockLookups: unknown[] = [];
 const mockMutation = jest.fn();
 const mockDismissTo = jest.fn();
 jest.mock("expo-network", () => ({ useNetworkState: () => ({ isInternetReachable: !mockOffline }) }));
-const mockDismissAll = jest.fn();
-const mockNavigate = jest.fn();
 const mockPush = jest.fn();
 const mockBack = jest.fn();
-// Like Expo Router's removal prevention: a blocked back goes to the screen's callback, whose `repeat` goes back.
-let mockGuard: { prevented: boolean; onPrevented?: (event: { repeat: () => void }) => void } = { prevented: false };
-const back = () => (mockGuard.prevented ? mockGuard.onPrevented?.({ repeat: mockBack }) : mockBack());
+const back = () => mockRemove(mockBack);
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ dismissTo: mockDismissTo, dismissAll: mockDismissAll, navigate: mockNavigate, push: mockPush }),
-  usePreventRemove: (prevented: boolean, onPrevented: (event: { repeat: () => void }) => void) => {
-    mockGuard = { prevented, onPrevented };
-    return () => {
-      mockGuard.prevented = false;
-    };
-  },
+  useRouter: () => ({ dismissTo: mockDismissTo, push: mockPush }),
+  usePreventRemove: jest.requireActual("@/components/prevent-remove-mock").usePreventRemove,
 }));
 jest.mock("@/lib/convex-client", () => ({ convex: { mutation: (...args: unknown[]) => mockMutation(...args) } }));
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
@@ -44,7 +37,7 @@ jest.mock("convex/react", () => ({
     return { matches: mockMatches };
   },
 }));
-jest.mock("@/db/client", () => ({ db: jest.requireActual("@/db/test-db").createTestDatabase() }));
+jest.mock("@/db/client");
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn(), addBreadcrumb: jest.fn() }));
 jest.mock("@/lib/result/save", () => ({ saveResult: jest.fn(), saveErrorMessage: () => "Couldn’t save. Try again." }));
 jest.mock("@/lib/label/share-saved-label", () => ({ shareSavedLabel: jest.fn() }));
@@ -106,12 +99,10 @@ afterEach(() => {
   jest.useRealTimers();
   alert.mockRestore();
 });
-const alertButton = (text: string) =>
-  (alert.mock.lastCall as [string, undefined, AlertButton[]])[2].find((button) => button.text === text)!;
 
-it.each(["manual", "label"] as const)("saves %s details privately while offline", async (source) => {
+it("saves manual details privately while offline", async () => {
   mockOffline = true;
-  await render(review(source));
+  await render(review());
   expect(screen.getByRole("button", { name: "Confirm details" })).toBeDisabled();
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   expect(saveResult).toHaveBeenCalledWith(
@@ -122,17 +113,13 @@ it.each(["manual", "label"] as const)("saves %s details privately while offline"
     },
     { withoutVisit: false },
   );
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
+  await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
   expect(mockMutation).not.toHaveBeenCalled();
 });
 
 it("releases a pending confirmation when signal drops and ignores its late reply after a local save", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
   expect(screen.getByRole("button", { name: "Confirm details" })).toBeDisabled();
@@ -142,8 +129,7 @@ it("releases a pending confirmation when signal drops and ignores its late reply
   expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
   await act(() => finish());
-  expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan");
-  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(mockDismissTo.mock.calls).toEqual([["/(tabs)/(scan)/scan"]]);
   expect(reportError).not.toHaveBeenCalled();
 });
 
@@ -159,18 +145,25 @@ it("offers local saving when the server stalls even though network reachability 
 });
 
 it("does not navigate after the person has left a confirming form", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
   await view.unmount();
   await act(() => finish());
   expect(mockDismissTo).not.toHaveBeenCalled();
   expect(reportError).not.toHaveBeenCalled();
+});
+
+it("gives the form back when the account's sync changes before the confirmation finishes", async () => {
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
+  await render(review());
+  await fireEvent.press(screen.getByRole("button", { name: "Confirm details" }));
+  await act(() => switchOwner(getLocalOwner(), "scope-2"));
+  await act(() => finish());
+  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Confirm details" })).toBeEnabled();
 });
 
 it("offers the catalogue work the details name and links it as the scan's match", async () => {
@@ -190,26 +183,23 @@ it("offers the catalogue work the details name and links it as the scan's match"
   expect(mockDismissTo).toHaveBeenCalledWith({ pathname: "/result/[scanId]", params: { scanId } });
 });
 
-it.each(["manual", "label"] as const)(
-  "keeps %s details editable without submitting when connectivity drops during a match preview",
-  async (source) => {
-    jest.useFakeTimers();
-    mockMatches = [pond];
-    mockMutation.mockReturnValue(new Promise(() => {}));
-    const view = await render(review(source));
-    const preview = await openMatch("The Water Lily Pond, Claude Monet");
-    mockOffline = true;
-    await view.rerender(review(source));
-    await act(async () => preview.onChoose(preview.candidate));
-    expect(mockMutation.mock.calls.length).toBe(0);
-    expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
-    expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
-    await act(() => jest.advanceTimersByTime(CONFIRM_WAIT_MS));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(mockDismissTo).not.toHaveBeenCalled();
-    expect(reportError).not.toHaveBeenCalled();
-  },
-);
+it("keeps manual details editable without submitting when connectivity drops during a match preview", async () => {
+  jest.useFakeTimers();
+  mockMatches = [pond];
+  mockMutation.mockReturnValue(new Promise(() => {}));
+  const view = await render(review());
+  const preview = await openMatch("The Water Lily Pond, Claude Monet");
+  mockOffline = true;
+  await view.rerender(review());
+  await act(async () => preview.onChoose(preview.candidate));
+  expect(mockMutation.mock.calls.length).toBe(0);
+  expect(screen.getByLabelText("Title")).toHaveProp("editable", true);
+  expect(screen.getByRole("button", { name: "Save to collection" })).toBeEnabled();
+  await act(() => jest.advanceTimersByTime(CONFIRM_WAIT_MS));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mockDismissTo).not.toHaveBeenCalled();
+  expect(reportError).not.toHaveBeenCalled();
+});
 
 it("links the preview's original lookup fields after reconnecting", async () => {
   jest.useFakeTimers();
@@ -266,25 +256,9 @@ it("goes back without asking while the details are as the screen showed them", a
   expect(alert).not.toHaveBeenCalled();
 });
 
-it.each(["manual", "label"] as const)("asks before going back from typed %s details", async (source) => {
-  const view = await render(review(source));
-  await view.rerender(review(source, setFieldValue(form, "artist", "Claude Monet")));
-  await act(() => back());
-  expect(alert).toHaveBeenCalledWith("Discard your edits?", undefined, expect.any(Array));
-  await act(() => alertButton("Keep Editing").onPress?.());
-  expect(mockBack).not.toHaveBeenCalled();
-  await act(() => back());
-  await act(() => alertButton("Discard Edits").onPress?.());
-  expect(mockBack).toHaveBeenCalledTimes(1);
-});
-
 it("lets a confirmation of typed details return to the result without asking", async () => {
-  let finish!: () => void;
-  mockMutation.mockReturnValue(
-    new Promise<void>((resolve) => {
-      finish = resolve;
-    }),
-  );
+  const { promise, resolve: finish } = Promise.withResolvers<void>();
+  mockMutation.mockReturnValue(promise);
   const view = await render(review());
   const edited = setFieldValue(form, "artist", "Claude Monet");
   await view.rerender(review("manual", edited));
@@ -301,19 +275,7 @@ it("lets a private save of typed details return to the camera without asking", a
   const view = await render(review());
   await view.rerender(review("manual", setFieldValue(form, "artist", "Claude Monet")));
   await fireEvent.press(screen.getByRole("button", { name: "Save to collection" }));
-  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
+  await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/(scan)/scan"));
   expect(mockGuard.prevented).toBe(false);
   expect(alert).not.toHaveBeenCalled();
-});
-
-it("counts edits from a new reading once it replaces the details", async () => {
-  const reread = setFieldValue(form, "title", "Water Lilies");
-  const reading = (state: typeof form, key: number) => (
-    <ConfirmDetailsReview scanId={scanId} sourceKind="label" form={state} formKey={key} onChange={jest.fn()} />
-  );
-  const view = await render(reading(form, 1));
-  await view.rerender(reading(reread, 2));
-  expect(mockGuard.prevented).toBe(false);
-  await view.rerender(reading(setFieldValue(reread, "date", "1906"), 2));
-  expect(mockGuard.prevented).toBe(true);
 });

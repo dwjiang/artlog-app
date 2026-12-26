@@ -1,6 +1,13 @@
 import { Image } from "expo-image";
-import type { ReactNode } from "react";
-import { type ScrollViewProps, StyleSheet, TextInput, type TextInputProps, View } from "react-native";
+import type { Ref } from "react";
+import {
+  type ScrollViewInstance,
+  type ScrollViewProps,
+  StyleSheet,
+  TextInput,
+  type TextInputProps,
+  View,
+} from "react-native";
 
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SavedWorkImage } from "@/components/collection/saved-work-image";
@@ -19,49 +26,47 @@ export function VisitMessage({
   action,
   onAction,
 }: {
-  children: ReactNode;
+  children: string;
   loading?: boolean;
   skeleton?: "list" | "visit";
   action?: string;
   onAction?: () => void;
 }) {
   if (loading && skeleton) {
-    return skeleton === "visit" ? (
-      <VisitSkeleton label={typeof children === "string" ? children : "Loading visit…"} />
-    ) : (
-      <ListSkeleton label={typeof children === "string" ? children : "Loading visits…"} rows={3} />
-    );
+    return skeleton === "visit" ? <VisitSkeleton label={children} /> : <ListSkeleton label={children} rows={3} />;
   }
   return (
     <View style={visitStyles.section}>
-      {loading && (
-        <LoadingRing
-          accessibilityLabel={typeof children === "string" ? children : "Loading visits"}
-          color={Gallery.accent}
-        />
+      {loading ? (
+        <LoadingRing accessibilityLabel={children} color={Gallery.accent} />
+      ) : (
+        <Text style={visitStyles.body}>{children}</Text>
       )}
-      {!loading && <Text style={visitStyles.body}>{children}</Text>}
       {action && onAction && <GalleryButton label={action} onPress={onAction} />}
     </View>
   );
 }
 export function VisitPage({
+  ref,
   children,
-  style,
-  contentContainerStyle,
   bounces,
   scrollEnabled,
-}: Pick<ScrollViewProps, "children" | "style" | "contentContainerStyle" | "bounces" | "scrollEnabled">) {
+  onScroll,
+}: Pick<ScrollViewProps, "children" | "bounces" | "scrollEnabled" | "onScroll"> & {
+  ref?: Ref<ScrollViewInstance>;
+}) {
   return (
     <SafeAreaScrollView
+      ref={ref}
       contentInsetAdjustmentBehavior="automatic"
       bounces={bounces}
       scrollEnabled={scrollEnabled}
+      onScroll={onScroll}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       automaticallyAdjustKeyboardInsets
-      style={[visitStyles.page, style]}
-      contentContainerStyle={[visitStyles.content, contentContainerStyle]}
+      style={visitStyles.page}
+      contentContainerStyle={visitStyles.content}
     >
       {children}
     </SafeAreaScrollView>
@@ -105,41 +110,34 @@ export function VisitPrivacyNote() {
       }}
     >
       <VisitSymbol name="lock" size={12} color={Gallery.muted} />
-      <Text style={[visitStyles.fine, { flexShrink: 1, textAlign: "center" }]}>
+      <Text style={[visitStyles.caption, { flexShrink: 1, textAlign: "center" }]}>
         Your visits are private until you choose to share one.
       </Text>
     </View>
   );
 }
-export function ArtworkPreviews({
-  works,
-  size = 42,
-  limit = 5,
-  overflow = false,
-}: {
-  works: SavedWork[];
-  size?: number;
-  limit?: number;
-  overflow?: boolean;
-}) {
-  const unique = [...new Map(works.map((work) => [`${work.owner}:${work.localId}`, work])).values()];
-  const hidden = unique.length - limit;
+const PREVIEW_SIZE = 72;
+const PREVIEW_LIMIT = 3;
+
+export function ArtworkPreviews({ works }: { works: SavedWork[] }) {
+  const hidden = works.length - PREVIEW_LIMIT;
   return (
     <View style={visitStyles.previews}>
-      {unique.slice(0, limit).map((work) => (
+      {works.slice(0, PREVIEW_LIMIT).map((work) => (
         <SavedWorkImage
           key={`${work.owner}:${work.localId}`}
           path={work.cropPath}
           syncing={cropSyncing(work)}
           title={work.title}
           contain
-          style={{ width: size, height: size }}
+          style={{ width: PREVIEW_SIZE, height: PREVIEW_SIZE }}
         />
       ))}
-      {overflow && hidden > 0 && (
+      {hidden > 0 && (
         <View
+          accessible
           accessibilityLabel={`${hidden} more ${hidden === 1 ? "artwork" : "artworks"}`}
-          style={[visitStyles.more, { height: size }]}
+          style={visitStyles.more}
         >
           <Text style={visitStyles.moreLabel}>+{hidden}</Text>
         </View>
@@ -153,7 +151,6 @@ export const visitStyles = StyleSheet.create({
   content: { ...PanelLayout, paddingTop: Spacing.two, paddingBottom: Spacing.five },
   sheetContent: { ...PanelLayout, paddingTop: Spacing.four, paddingBottom: Spacing.content },
   section: { padding: 20, gap: 12 },
-  title: { ...Typography.display, color: Gallery.ink },
   heading: { ...Typography.section, color: Gallery.ink },
   body: { fontSize: 17, lineHeight: 25, color: Gallery.ink },
   caption: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
@@ -164,6 +161,7 @@ export const visitStyles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   previews: { flexDirection: "row", gap: 5, flexWrap: "wrap" },
   more: {
+    height: PREVIEW_SIZE,
     minWidth: 32,
     paddingHorizontal: 6,
     borderRadius: 7,
@@ -172,13 +170,11 @@ export const visitStyles = StyleSheet.create({
     justifyContent: "center",
   },
   moreLabel: { fontSize: 13, color: Gallery.muted },
-  fine: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
   reflection: {
     ...Typography.body,
     color: Gallery.ink,
     padding: 0,
     minHeight: 104,
-    textAlignVertical: "top",
   },
   error: { fontSize: 15, lineHeight: 22, color: Gallery.destructive },
 });

@@ -7,7 +7,7 @@ Pod::Spec.new do |s|
   s.version      = package["version"]
   s.summary      = package["description"]
   s.homepage     = "https://github.com/dwjiang/artlog-app"
-  s.license      = "UNLICENSED"
+  s.license      = "AGPL-3.0-only"
   s.authors      = "artlog"
 
   s.platforms    = { :ios => '17.0' }
