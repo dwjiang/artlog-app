@@ -7,7 +7,7 @@ import { requestCollectionSync } from "@/lib/account/sync-events";
 import { visitInput } from "@/lib/journal/visit-payload";
 import { validateVisit } from "@/shared/journal/contracts";
 
-import { writeSetting } from "./settings";
+import { dropSettings, writeSetting } from "./settings";
 import type { VisitDraft } from "./visits";
 
 export function visitSettingKeys(owner: string) {
@@ -15,6 +15,8 @@ export function visitSettingKeys(owner: string) {
     current: `currentVisit:${owner}`,
     manual: `manualVisit:${owner}`,
     ended: `endedVisit:${owner}`,
+    /** One pending review; a newer closed visit replaces an older unreviewed one. */
+    wrapUp: `wrapUpVisit:${owner}`,
     displacedPrefix: `displacedVisit:${owner}:`,
   };
 }
@@ -84,9 +86,7 @@ export function deactivateVisit(localId: string, owner: string, at: number): num
         .where(target)
         .run();
     }
-    tx.delete(settings)
-      .where(and(inArray(settings.key, [keys.current, keys.manual]), eq(settings.value, localId)))
-      .run();
+    dropSettings([keys.current, keys.manual], localId);
     writeSetting(keys.ended, localId);
     return ended;
   });

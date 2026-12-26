@@ -732,10 +732,13 @@ it("reveals an imported photo and reports its failure while camera access is den
   expect(screen.queryByRole("button", { name: "Scan artwork" })).toBeNull();
 });
 
-it("keeps denied-camera imports visibly busy until identification finishes", async () => {
+it.each<[string, CaptureState]>([
+  ["in front", { phase: "processing", occupied: true, source: "library" }],
+  ["saved while the person was away", { phase: "searching", occupied: true }],
+])("keeps denied-camera imports visibly busy until identification finishes: %s", async (_case, state) => {
   mockGranted = false;
   mockCanRequest = false;
-  mockState = { phase: "processing", occupied: true, source: "library" };
+  mockState = state;
   await render(<ScanScreen />);
   expect(screen.getByText("Identifying artwork")).toBeOnTheScreen();
   expect(screen.getByRole("button", { name: "Import a photo" })).toBeDisabled();
@@ -750,6 +753,21 @@ it("speaks of identifying an import only once a photo is picked", async () => {
   mockState = { phase: "processing", occupied: true, source: "library" };
   await view.rerender(<ScanScreen />);
   expect(speak.mock.calls).toEqual([["Identifying artwork", { priority: "low" }]]);
+});
+
+it("speaks of an import that failed behind another screen once the person is back on Scan", async () => {
+  const speak = jest.spyOn(AccessibilityInfo, "announceForAccessibilityWithOptions");
+  mockFocused = false;
+  mockState = { phase: "processing", occupied: true, source: "library" };
+  const view = await render(<ScanScreen />);
+  mockState = { phase: "retry", occupied: false, source: "library" };
+  mockMessage = "Hold steady and try again";
+  await view.rerender(<ScanScreen />);
+  expect(speak).not.toHaveBeenCalled();
+  mockFocused = true;
+  await view.rerender(<ScanScreen />);
+  expect(speak.mock.calls).toEqual([["Hold steady and try again", { priority: "low" }]]);
+  expect(screen.getByRole("button", { name: "Choose another photo" })).toBeEnabled();
 });
 
 it("keeps the venue and queue entry points reachable without camera access", async () => {

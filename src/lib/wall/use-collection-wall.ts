@@ -10,9 +10,11 @@ import { captureOwner, useLocalOwner, useOwnerGeneration, useServerScope } from 
 import { captureFileUri } from "@/lib/files/photos";
 import { convexErrorCode } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
+import { useSocialQuery } from "@/lib/social/use-social-query";
 import { socialErrorMessage } from "@/shared/social/errors";
 import type { WallPiece } from "@/shared/wall/arrangement";
 
+import { api } from "../../../convex/_generated/api";
 import { publishClaimedWall } from "./claimed-wall";
 import { useArtworkFrames } from "./use-artwork-frames";
 import { useWallRepository } from "./use-wall-repository";
@@ -52,15 +54,26 @@ export function useCollectionWall(works: readonly SavedWork[]) {
   const token = useAuthToken();
   const state = useWallRepository();
   const signedIn = owner.startsWith("account:");
+  const [newProfileId, setNewProfileId] = useState<string>();
   // Identifies the wall read the effect owes for the current owner session; an account's is unset until it can be read.
   // A token rotation alone keeps the session valid, so it must not trigger another read.
-  const loadKey = !signedIn || (token && serverScope) ? generation : undefined;
+  const loadKey = !signedIn || (token && serverScope) ? `${generation}:${newProfileId ?? ""}` : undefined;
   const published = isPublished(state.acknowledged) ? state.acknowledged : null;
   const [photoAspects, setPhotoAspects] = useState<Record<string, number>>({});
-  const [loadedKey, setLoadedKey] = useState<number>();
+  const [loadedKey, setLoadedKey] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string>();
   const [profileRequired, setProfileRequired] = useState(false);
+
+  // The server has no wall for an account without a profile. Once a profile is created, on any screen or phone, the wall
+  // is read again.
+  const account = useSocialQuery(
+    api.accounts.me,
+    profileRequired && loadedKey === loadKey ? {} : "skip",
+    `${generation}`,
+  );
+  const profileId = account.data?.profileId;
+  if (profileId && profileId !== newProfileId) setNewProfileId(profileId);
 
   useEffect(() => {
     if (!loadKey) return;

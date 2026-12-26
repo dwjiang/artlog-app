@@ -10,12 +10,14 @@ import type { SavedWork } from "@/db/schema";
 import { useLiveQuery } from "@/db/use-live-query";
 import { captureOwner, useLocalOwner } from "@/lib/account/owner-store";
 import { reportWhenOnline } from "@/lib/audio/narration-diagnostics";
+import { offeredGuide, rememberedGuide, rememberGuide } from "@/lib/audio/remembered-guide";
 import { useListeningTracks } from "@/lib/audio/use-listening";
 import { artistLine } from "@/lib/catalog/artist-line";
 import { captureFileUri } from "@/lib/files/photos";
 import { reportError } from "@/lib/observability";
 import { playLightHaptic } from "@/lib/ui/haptics";
 import { showErrorToast } from "@/lib/ui/toast";
+import { useServerUnreachable } from "@/lib/use-server-unreachable";
 import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 
 import { api } from "../../../convex/_generated/api";
@@ -29,10 +31,12 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
   const works = data.filter((work) => work.owner === owner);
   const client = useConvex();
+  const serverUnreachable = useServerUnreachable();
   const audio = useListeningTracks();
   const [pending, setPending] = useState<string>();
-  const add = async (work: SavedWork) => {
-    if (!work.artworkId || pending) return;
+  const add = async (work: SavedWork, unreachable = serverUnreachable) => {
+    const { artworkId } = work;
+    if (!artworkId || pending) return;
     const scope = captureOwner();
     setPending(work.localId);
     // A lookup for a replaced owner ends silently, as does one that Stop Listening outran: the queue is empty, and a
@@ -43,47 +47,50 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
       setPending(undefined);
       if (message && wanted()) showErrorToast(message, onRetry);
     };
-    const retry = () => void add(work);
     try {
-      // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
-      const enriched = await withTimeout(
-        client.query(api.artworks.enrichment, { artworkId: work.artworkId }),
-        NARRATION_LOOKUP_TIMEOUT_MS,
-        "Narration lookup timed out",
-      );
+      let guide = unreachable ? rememberedGuide(artworkId) : undefined;
+      let thumbnailUrl: string | undefined;
+      if (!guide) {
+        // Offline, a one-shot Convex query waits for the socket to reconnect instead of failing.
+        const enriched = await withTimeout(
+          client.query(api.artworks.enrichment, { artworkId }),
+          NARRATION_LOOKUP_TIMEOUT_MS,
+          "Narration lookup timed out",
+        );
+        guide = offeredGuide(enriched);
+        thumbnailUrl = enriched?.thumbnailUrl;
+        rememberGuide(artworkId, guide);
+      }
       if (!wanted()) {
         settle();
         return;
       }
-      if (!enriched?.narrationAvailable) {
+      if (!guide) {
         settle(`Narration isn’t available for ${work.title} yet.`);
         return;
       }
       playLightHaptic();
       audio.controller.enqueue({
         work: {
-          artworkId: work.artworkId,
+          artworkId,
           title: work.title,
           artist: work.artist,
           date: work.date || undefined,
           savedId: work.localId,
-          imageUri: work.cropPath ? captureFileUri(work.cropPath) : enriched.thumbnailUrl,
-          facts: enriched.narrationFacts ?? [],
-          researchUpdatedAt: enriched.narrationResearchUpdatedAt,
-          opening: enriched.narrationOpening,
-          renderId: enriched.narrationRenderId,
+          imageUri: work.cropPath ? captureFileUri(work.cropPath) : thumbnailUrl,
+          ...guide,
         },
       });
       settle();
     } catch (cause) {
       const operation = "narration.queue.lookup";
-      const data = { artworkId: work.artworkId };
+      const data = { artworkId };
       if (cause instanceof TimeoutError) {
         void reportWhenOnline(cause.message, operation, data);
-        settle("Couldn’t load narration. Check your connection and try again.", retry);
+        settle("Couldn’t load narration. Check your connection and try again.", () => void add(work, true));
       } else {
         reportError(cause, operation, { data });
-        settle("Narration is unavailable right now.", retry);
+        settle("Narration is unavailable right now.", () => void add(work));
       }
     }
   };

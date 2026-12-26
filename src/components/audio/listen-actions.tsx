@@ -8,8 +8,8 @@ import { durationLabel, reachedEnd, trackKey, researchKey, type ListeningWork } 
 import { preparationLabel } from "@/lib/audio/narration-preparation";
 import { useCachedNarrationDuration } from "@/lib/audio/use-cached-narration-duration";
 import { useListening } from "@/lib/audio/use-listening";
+import { useOfferedGuide } from "@/lib/audio/use-offered-guide";
 import { playLightHaptic } from "@/lib/ui/haptics";
-import { useArtworkEnrichment } from "@/lib/use-artwork-enrichment";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { AudioIcon, AudioIconButton } from "./audio-icon";
@@ -33,26 +33,23 @@ export function ListenActions({
   scanId?: string;
 }) {
   const { width, fontScale } = useWindowDimensions();
-  const enrichment = useArtworkEnrichment(artworkId);
-  const data = enrichment instanceof Error ? undefined : enrichment;
+  const { guide, pending, thumbnailUrl } = useOfferedGuide(artworkId);
   const audio = useListening();
-  const cachedDuration = useCachedNarrationDuration(data?.narrationRenderId);
+  const cachedDuration = useCachedNarrationDuration(guide?.renderId);
   // Nearly every catalogue work has a guide, so the row holds its place, disabled, while that is checked instead of
   // arriving later and pushing the page down.
-  const pending = enrichment === undefined;
-  if (!pending && !data?.narrationAvailable) return null;
+  if (!pending && !guide) return null;
   const work: ListeningWork = {
     artworkId,
     title,
     artist,
     date: date || undefined,
-    imageUri: imageUri ?? data?.thumbnailUrl,
+    imageUri: imageUri ?? thumbnailUrl,
     savedId,
     scanId,
-    facts: data?.narrationFacts ?? [],
-    researchUpdatedAt: data?.narrationResearchUpdatedAt,
-    opening: data?.narrationOpening ?? "",
-    renderId: data?.narrationRenderId,
+    facts: [],
+    opening: "",
+    ...guide,
   };
   const track = { work };
   // A play pressed before the work had research is still this guide once that research lands.

@@ -133,6 +133,7 @@ export async function runCapture(
     await timed("enqueue", () => deps.store.enqueue(payload, identifyNow ? "identifying" : "queued"));
     // Storing the scan moved its crop into Documents.
     preparedCropUri = undefined;
+    deps.onStored?.();
     if (identifyNow) {
       try {
         const response = await timed("identify", () => deps.identify(payload));

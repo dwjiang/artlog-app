@@ -21,6 +21,8 @@ import { validateVisit } from "@/shared/journal/contracts";
 import type { Doc, Id } from "../../../convex/_generated/dataModel";
 import { linkArtworkVisit, tombstoneEncounters } from "./artwork-album";
 import { changesRow } from "./changes-row";
+import { visitSettingKeys } from "./current-visit";
+import { dropSettings, readSetting, writeSetting } from "./settings";
 
 /** Sync state is owned by markVisitsSynced and upsertVisitsFromRemote; callers describe only the visit itself. */
 export type VisitDraft = Omit<NewVisit, "remoteVisitId" | "syncedAt" | "syncedBy" | "revision">;
@@ -162,10 +164,12 @@ export async function moveVisit(localId: string, to: VisitDestination, owner = g
   requestCollectionSync();
 }
 /**
- * Discards a visit for good: its artworks and photos stay in the collection, unlinked from it, and its notes go. Other
- * devices learn of it through sync, and the server takes down its post.
+ * Discards a visit for good, or changes nothing if a write fails: its artworks and photos stay in the collection,
+ * unlinked from it, and its notes and pending review go. The open visit is recorded as ended, as `deactivateVisit` does.
+ * Other devices learn of it through sync, and the server takes down its post.
  */
 export function discardVisit(localId: string, owner = getLocalOwner(), at = Date.now()): void {
+  const keys = visitSettingKeys(owner);
   db.transaction((tx) => {
     const target = and(eq(visits.owner, owner), eq(visits.localId, localId), isNull(visits.deletedAt));
     if (!tx.select().from(visits).where(target).get()) throw new ConvexError({ code: "not_found" });
@@ -183,6 +187,8 @@ export function discardVisit(localId: string, owner = getLocalOwner(), at = Date
         ),
       )
       .run();
+    if (readSetting(keys.current) === localId) writeSetting(keys.ended, localId);
+    dropSettings([keys.current, keys.manual, keys.wrapUp], localId);
   });
   requestCollectionSync();
 }

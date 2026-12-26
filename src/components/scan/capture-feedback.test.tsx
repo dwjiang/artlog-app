@@ -60,8 +60,8 @@ const quad: Quad = [
   [0.8, 0.8],
   [0.2, 0.8],
 ];
-const feedback = (props: Partial<{ detecting: boolean; busy: boolean; picking: boolean }>) => (
-  <CaptureFeedback controller={controller} detecting busy={false} picking={false} {...props} />
+const feedback = (props: Partial<{ detecting: boolean; busy: boolean; quiet: boolean }>) => (
+  <CaptureFeedback controller={controller} detecting busy={false} quiet={false} {...props} />
 );
 
 const settle = (ms: number) => act(() => jest.advanceTimersByTime(ms));
@@ -121,7 +121,7 @@ describe("capture caption", () => {
   });
 
   it("does not speak of identifying until the photo picker returns a photo", async () => {
-    const view = await render(feedback({ detecting: false, busy: true, picking: true }));
+    const view = await render(feedback({ detecting: false, busy: true, quiet: true }));
     expect(spoken()).toEqual([]);
     await view.rerender(feedback({ detecting: false, busy: true }));
     expect(spoken()).toEqual(["Identifying artwork"]);

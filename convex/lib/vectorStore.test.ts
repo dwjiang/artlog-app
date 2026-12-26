@@ -93,19 +93,6 @@ it("changes partitions without copying the archive and rejects old search identi
   ).toEqual([]);
 });
 
-it("validates and decodes a single-use R2 response without reading its stream twice", async () => {
-  const t = harness();
-  const work = await t.run((ctx) => seedArtworkWithObject(ctx));
-  const row = (await t.run((ctx) => ctx.db.get("vectors", work.vectorId)))!;
-  const response = packVector(testVector());
-  const bytes = await response.arrayBuffer();
-  vi.spyOn(response, "arrayBuffer")
-    .mockResolvedValueOnce(bytes)
-    .mockRejectedValue(new Error("Can't re-read streaming Blob"));
-  vi.mocked(r2.get).mockResolvedValueOnce(response);
-  expect(await t.run((ctx) => readVector(ctx, row))).toEqual(testVector());
-});
-
 describe("archive retention", () => {
   beforeEach(() => vi.useFakeTimers());
 

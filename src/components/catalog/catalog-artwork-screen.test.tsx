@@ -9,6 +9,7 @@ const mockBack = jest.fn();
 const mockResearch = jest.fn();
 let mockArtwork: unknown;
 let mockEnrichment: unknown;
+jest.mock("@/db/client");
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, back: mockBack }) }));
 jest.mock("@/hooks/use-screen-active", () => ({ useScreenActive: () => true }));
 jest.mock("@/lib/ui/toast", () => ({ showErrorToast: jest.fn() }));
@@ -17,6 +18,7 @@ jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({ useCachedNarrationDuration: () => undefined }));
 jest.mock("@/lib/catalog/use-catalog-ready", () => jest.requireActual("@/components/catalog/catalog-ready-mock"));
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment }));
+jest.mock("@/lib/use-server-unreachable", () => ({ useServerUnreachable: () => false }));
 jest.mock("@/lib/social/use-social-query", () => ({
   useSocialQuery: (_query: never, args: unknown) =>
     args === "skip"

@@ -73,6 +73,14 @@ it("stops waiting for a stalled body", async () => {
   expect(event().contexts?.storage).toBeUndefined();
 });
 
+it("reports a download that runs out of time", async () => {
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+  // Convex ends a timed-out request with the error of a cancelled one.
+  fetcher.mockRejectedValueOnce(new DOMException("The signal has been aborted", "AbortError"));
+  await expect(download()).rejects.toMatchObject({ reason: "timeout" });
+  expect(event().tags).toMatchObject({ operation: "files.get", error_code: "storage_failed", reason: "timeout" });
+});
+
 it("preserves successful downloads and missing objects without reporting", async () => {
   response = new Response("mock bytes");
   expect(await (await download())?.text()).toBe("mock bytes");

@@ -3,7 +3,10 @@ import { getFunctionName } from "convex/server";
 import { useEffect } from "react";
 import { Pressable, Text } from "react-native";
 
+import { guideFixture, openingFixture, researchFixture } from "@/shared/audio/guide-fixtures";
+
 import { ListeningProvider } from "./listening-provider";
+import { rememberedGuide } from "./remembered-guide";
 import { useListening } from "./use-listening";
 
 // The app runs this file through the React Compiler and Jest does not. The compiler caches by what a value reads, not
@@ -20,6 +23,7 @@ jest.mock("./listening-provider", () => {
   compileFunction(code, ["require", "module", "exports"], { filename })(require, module, module.exports);
   return module.exports;
 });
+jest.mock("@/db/client");
 let mockOwner = "device:one";
 const mockCancel = jest.fn();
 const mockMounted = jest.fn();
@@ -39,6 +43,7 @@ const mockCreateRenderer = jest.fn((..._server: unknown[]) => ({
 }));
 jest.mock("./narration-renderer", () => ({
   createNarrationRenderer: (...server: unknown[]) => mockCreateRenderer(...server),
+  cachedNarrationUri: (renderId: string) => `file:///cache/narration/${renderId}.mp3`,
 }));
 function Screen() {
   const audio = useListening();
@@ -83,6 +88,30 @@ it("readies the guide up next with a query, which cannot pay for one, never with
   expect(mockClient.query).toHaveBeenCalledTimes(1);
   const [asked, args] = mockClient.query.mock.lastCall!;
   expect([getFunctionName(asked), args]).toEqual(["narration:finished", { artworkId: "next" }]);
+});
+
+it.each([
+  ["a play has it rendered", 0, (guide: object) => mockGenerate.mockResolvedValue(guide)],
+  ["it is readied ahead of its turn", 1, (guide: object) => mockClient.query.mockResolvedValue(guide)],
+])("remembers a guide for later starts offline when %s with its artwork closed", async (_when, server, answer) => {
+  const artworkId = `work-${server}` as never;
+  answer({
+    uri: "https://example.test/audio",
+    renderId: "render-1",
+    sentences: guideFixture,
+    live: false,
+    facts: researchFixture,
+    researchUpdatedAt: 5,
+  });
+  await render(<ListeningProvider>{null}</ListeningProvider>);
+  const ask = mockCreateRenderer.mock.lastCall![server] as (artwork: object) => Promise<unknown>;
+  expect(await ask({ artworkId })).toMatchObject({ renderId: "render-1" });
+  expect(rememberedGuide(artworkId)).toEqual({
+    facts: researchFixture,
+    researchUpdatedAt: 5,
+    opening: openingFixture,
+    renderId: "render-1",
+  });
 });
 
 it("clears private playback and pending synthesis when the owner changes without remounting navigation", async () => {

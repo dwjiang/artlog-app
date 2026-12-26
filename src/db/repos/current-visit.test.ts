@@ -1,8 +1,10 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db } from "@/db/client";
-import { settings, visits } from "@/db/schema";
+import { artworkEncounters, savedWorks, settings, visits } from "@/db/schema";
 import { onCollectionChange } from "@/lib/account/sync-events";
+import { visitInput } from "@/lib/journal/visit-payload";
+import { validateVisit } from "@/shared/journal/contracts";
 
 import { activateVisit, deactivateVisit, visitSettingKeys } from "./current-visit";
 import { getSetting, setSetting } from "./settings";
@@ -152,7 +154,10 @@ describe("ending the open visit", () => {
     expect(db.select().from(settings).all()).toEqual([{ key: keys.ended, value: previous.localId }]);
 
     activateVisit(next, owner);
-    discardVisit(next.localId, owner, endedAt + 5 * 60_000);
+    db.update(visits)
+      .set({ deletedAt: endedAt + 5 * 60_000 })
+      .where(eq(visits.localId, next.localId))
+      .run();
     expect(deactivateVisit(next.localId, owner, endedAt + 10 * 60_000)).toBe(endedAt + 5 * 60_000);
     expect(await getVisit(next.localId, owner, { discarded: true })).toMatchObject({ endedAt: null });
     expect(db.select().from(settings).all()).toEqual([{ key: keys.ended, value: next.localId }]);
@@ -171,5 +176,69 @@ describe("ending the open visit", () => {
     expect(() => deactivateVisit(previous.localId, "account:other", endedAt)).toThrow("not_found");
     expect(await getVisit(previous.localId, owner)).toMatchObject({ endedAt: null });
     expect(await getSetting(keys.current)).toBe(previous.localId);
+  });
+});
+
+describe("discarding the open visit", () => {
+  const discardedAt = startedAt + 30 * 60_000;
+  const rows = () => ({
+    visits: db.select().from(visits).all(),
+    links: db.select().from(artworkEncounters).all(),
+    settings: db.select().from(settings).all(),
+  });
+
+  beforeEach(async () => {
+    await patchVisit(previous.localId, { reflection: "Private words" }, owner);
+    await setSetting(keys.wrapUp, previous.localId);
+    await db.delete(savedWorks);
+    await db.insert(savedWorks).values({ owner, localId: "work", title: "Painting", artist: "Artist", savedAt: 1 });
+    await db.insert(artworkEncounters).values({ owner, savedLocalId: "work", visitLocalId: previous.localId });
+  });
+
+  it("deletes the visit, records it as ended and drops its review in one write, then publishes the discard", () => {
+    const synced = jest.fn(() => {
+      expect(rows()).toMatchObject({
+        visits: [{ deletedAt: discardedAt, reflection: null, syncedAt: null }],
+        links: [{ deletedAt: discardedAt, syncedAt: null }],
+        settings: [{ key: keys.ended, value: previous.localId }],
+      });
+    });
+    const unsubscribe = onCollectionChange(synced);
+    try {
+      discardVisit(previous.localId, owner, discardedAt);
+      expect(synced).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubscribe();
+    }
+    expect(() => validateVisit(visitInput(rows().visits[0]))).not.toThrow();
+  });
+
+  it.each([
+    ["the ending cannot be recorded", `UPDATE ON settings WHEN NEW.key = '${keys.ended}'`],
+    ["its review cannot be cleared", `DELETE ON settings WHEN OLD.key = '${keys.wrapUp}'`],
+  ])("leaves the visit open and unchanged when %s, and discards it on a retry", (_, write) => {
+    const before = rows();
+    const synced = jest.fn();
+    const unsubscribe = onCollectionChange(synced);
+    db.run(
+      sql.raw(`CREATE TEMP TRIGGER fail_discard BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'storage failure'); END`),
+    );
+    try {
+      expect(() => discardVisit(previous.localId, owner, discardedAt)).toThrow("storage failure");
+      expect(rows()).toEqual(before);
+      expect(synced).not.toHaveBeenCalled();
+    } finally {
+      db.run(sql`DROP TRIGGER fail_discard`);
+      unsubscribe();
+    }
+    discardVisit(previous.localId, owner, discardedAt);
+    expect(rows().visits).toMatchObject([{ deletedAt: discardedAt }]);
+  });
+
+  it("leaves the open visit, today's ending and a pending review of other visits alone", async () => {
+    await upsertVisit({ ...next, startedAt: null }, owner);
+    const before = rows().settings;
+    discardVisit(next.localId, owner, discardedAt);
+    expect(rows().settings).toEqual(before);
   });
 });

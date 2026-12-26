@@ -94,6 +94,8 @@ export function useCapture({
   const controller = useMemo(() => new CaptureController(), []);
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const mounted = useRef(true);
+  const inFront = useRef(focused);
+  const unsavedImport = useRef(false);
   const images = useRef<PresentationImages | undefined>(undefined);
   const pendingResult = useRef<Completed | undefined>(undefined);
   const revealed = useRef<CaptureAttempt | undefined>(undefined);
@@ -148,8 +150,10 @@ export function useCapture({
   }, [reset]);
 
   useEffect(() => {
+    inFront.current = focused;
     controller.setActive(active && focused);
-    if (!focused && controller.getSnapshot().phase !== "result") reset();
+    // Leaving Scan abandons its capture, except for a picked photo that is not saved yet.
+    if (!focused && controller.getSnapshot().phase !== "result" && !unsavedImport.current) reset();
     else if (active) navigate();
   }, [active, focused, controller, navigate, reset]);
 
@@ -168,6 +172,7 @@ export function useCapture({
     releasePresentation();
     pendingResult.current = undefined;
     setTimings(undefined);
+    unsavedImport.current = attempt.source === "library";
     let cameraPhotoUri: string | undefined;
     let failureMessage = attempt.source === "library" ? "Couldn’t use that photo." : "Couldn’t capture the painting.";
     try {
@@ -248,6 +253,11 @@ export function useCapture({
           isOnline: () => online.current,
           isCurrent: current,
           resolveVisitId: resolveScanVisit,
+          onStored: () => {
+            unsavedImport.current = false;
+            // Behind another screen, Recent Scans has the scan from here on: it can be opened or discarded there.
+            if (current() && !inFront.current) reset();
+          },
         },
         captureOptions,
       );
@@ -263,7 +273,7 @@ export function useCapture({
             source: "library",
           });
         }
-        if (!attempt.steady) playErrorHaptic();
+        if (!attempt.steady && inFront.current) playErrorHaptic();
         controller.fail(attempt, result.message);
       } else {
         pendingResult.current = { attempt, result };
@@ -284,12 +294,13 @@ export function useCapture({
         setPresentation((value) =>
           value?.source === "library" ? { attempt, photoUri: value.photoUri, source: "library" } : undefined,
         );
-        if (!attempt.steady) playErrorHaptic();
+        if (!attempt.steady && inFront.current) playErrorHaptic();
         controller.fail(attempt, isBackendError(error) ? failureCopy(errorMessage(error)) : failureMessage);
       }
     } finally {
       // Successful captures move the file into Documents; every other exit leaves it here.
       if (cameraPhotoUri) removeCameraTempFile(cameraPhotoUri);
+      unsavedImport.current = false;
       controller.finish(attempt);
     }
   }
