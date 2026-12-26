@@ -27,7 +27,7 @@ import {
 import { searchVectorIndex } from "./lib/vectorSearch";
 import { searchRecordId } from "./lib/vectorSyncQueue";
 import { requireEmbedding } from "./scanEmbeddings";
-import { harness, signIn, type SignedIn } from "./test.helpers";
+import { harness, signIn, stubSentry, type SignedIn } from "./test.helpers";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -514,32 +514,47 @@ describe("identify action", () => {
       await expect(identify(testVector(0), testVector())).rejects.toThrow("Search timed out");
     });
 
-    it.each(["missing", "invalid"])(
-      "keeps the primary match when an alternate-only ORB file is %s",
-      async (failure) => {
-        const { t, user, args, work } = await fixture();
-        const other = await t.run(async (ctx) => {
-          const entry = await seedArtworkWithObject(ctx, { descriptors: pair.ref });
-          const reference = (await readTestOrb(ctx, entry.objectId))!;
-          if (failure === "missing") {
-            await ctx.db.patch("files", reference.storageId, { state: "deleting" });
-          } else {
-            await patchObjectDetails(ctx, { _id: entry.objectId }, { orb: { ...reference, keypointCount: 1 } });
+    it.each([
+      ["missing", "alternate only"],
+      ["invalid", "alternate only"],
+      ["missing", "eleventh on primary"],
+      ["invalid", "eleventh on primary"],
+    ])("keeps the primary match when an extra ORB file is %s (%s)", async (failure, rank) => {
+      const sentry = stubSentry();
+      const { t, user, args, work } = await fixture();
+      const primary = [{ id: work!.recordId, score: 0.95 }];
+      const other = await t.run(async (ctx) => {
+        const entry = await seedArtworkWithObject(ctx, { descriptors: pair.ref });
+        const reference = (await readTestOrb(ctx, entry.objectId))!;
+        if (failure === "missing") {
+          await ctx.db.patch("files", reference.storageId, { state: "deleting" });
+        } else {
+          await patchObjectDetails(ctx, { _id: entry.objectId }, { orb: { ...reference, keypointCount: 1 } });
+        }
+        if (rank === "eleventh on primary") {
+          const { ref } = makeSyntheticPair({ count: 120, seed: 2 });
+          for (let i = 0; i < 9; i++) {
+            const wall = await seedArtworkWithObject(ctx, { descriptors: ref });
+            primary.push({ id: wall.recordId, score: 0.8 - i / 100 });
           }
-          return entry;
-        });
-        vi.mocked(searchVectorIndex).mockImplementation(async (_ctx, vector, partition) =>
-          partition.includes("established")
-            ? [{ id: vector[0] === 0 ? other.recordId : work!.recordId, score: 0.85 }]
-            : [],
-        );
-        const result = await user.as.action(api.identify.identify, {
-          ...args,
-          alternates: [{ ...alternate, vector: testVector(0) }],
-        });
-        expect(result).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId }, runnerUps: [] });
-      },
-    );
+          primary.push({ id: entry.recordId, score: 0.7 });
+        }
+        return entry;
+      });
+      vi.mocked(searchVectorIndex).mockImplementation(async (_ctx, vector, partition) => {
+        if (!partition.includes("established")) return [];
+        return vector[0] === 0 ? [{ id: other.recordId, score: 0.6 }] : primary;
+      });
+      const result = await user.as.action(api.identify.identify, {
+        ...args,
+        alternates: [{ ...alternate, vector: testVector(0) }],
+      });
+      expect(result).toMatchObject({ outcome: "confident", best: { objectId: work!.objectId } });
+      expect(result.runnerUps).toHaveLength(rank === "alternate only" ? 0 : 5);
+      expect(sentry.mock.calls.map(([, init]) => init?.body)).toEqual([
+        expect.stringContaining("identify.alternateOrb"),
+      ]);
+    });
 
     it("keeps distinct primary matches ambiguous when an alternate crowds out the sixth hit", async () => {
       const { t, user, args, work, venueId } = await fixture();

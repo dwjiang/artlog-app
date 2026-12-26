@@ -68,32 +68,34 @@ export function mergeCropScores(scores: (number | null)[], previous?: (number | 
   return { cropScores, similarity: Math.max(...cropScores.map((score) => score ?? -1)) };
 }
 
-/** Keep the primary shortlist intact if alternate hits fail verification. Allow at most half a pool of extra hits. */
-export function selectCropCandidates<T>(
+export function selectCropCandidates<T extends Pick<PipelineCandidate, "similarity" | "cropScores">>(
   items: T[],
   limit: number,
-  scores: (item: T) => Pick<PipelineCandidate, "similarity" | "cropScores">,
-): T[] {
-  const ranked = [...items].sort((a, b) => scores(b).similarity - scores(a).similarity);
-  if (ranked.length <= limit || !ranked.some((item) => (scores(item).cropScores?.length ?? 0) > 1)) {
-    return ranked.slice(0, limit);
+) {
+  const ranked = [...items].sort((a, b) => b.similarity - a.similarity);
+  const cropCount = Math.max(1, ...items.map((item) => item.cropScores?.length ?? 1));
+  if (cropCount === 1) {
+    const primary = ranked.slice(0, limit);
+    return { selected: primary, primary };
   }
-  const primary = (item: T) => {
-    const { cropScores, similarity } = scores(item);
-    return cropScores ? cropScores[0] : similarity;
+  const rankCrop = (index: number) => {
+    const score = (item: T) => (item.cropScores ?? [item.similarity])[index];
+    return ranked.filter((item) => score(item) != null).sort((a, b) => score(b)! - score(a)!);
   };
-  const selected = new Set(
-    ranked
-      .filter((item) => primary(item) != null)
-      .sort((a, b) => primary(b)! - primary(a)!)
-      .slice(0, limit),
-  );
+  const primary = rankCrop(0).slice(0, limit);
+  if (ranked.length <= limit) return { selected: ranked, primary };
+
+  // Scores aren't comparable across crops. Give each alternate a turn without displacing primary hits.
+  const selected = new Set(primary);
   const capacity = Math.max(limit, selected.size + Math.floor(limit / 2));
-  for (const item of ranked.slice(0, limit)) {
-    if (selected.size === capacity) break;
-    selected.add(item);
+  const alternates = Array.from({ length: cropCount - 1 }, (_, i) => rankCrop(i + 1));
+  for (let rank = 0; rank < limit && selected.size < capacity; rank++) {
+    for (const hits of alternates) {
+      if (selected.size === capacity) break;
+      if (rank < hits.length) selected.add(hits[rank]);
+    }
   }
-  return ranked.filter((item) => selected.has(item));
+  return { selected: ranked.filter((item) => selected.has(item)), primary };
 }
 
 function projectAlternates({ alternates = [], inputSize, contentBounds }: PipelineInput<PipelineCandidate>) {
@@ -146,8 +148,7 @@ function verifyCandidates<T extends PipelineCandidate>(input: PipelineInput<T>) 
     selectCropCandidates(
       input.candidates.filter((candidate) => candidate.descriptors && candidate.keypoints),
       MAX_ORB_VERIFICATIONS,
-      (candidate) => candidate,
-    ),
+    ).selected,
   );
   // Retrieval uses every crop. Only scores from the selected crop or a verified overlapping alternate may compete.
   const candidates: MatchedCandidate<T>[] = [];

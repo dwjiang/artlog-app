@@ -437,6 +437,33 @@ describe("other crops of the photo", () => {
     expect(result.verifications.size).toBe(10);
   });
 
+  it("checks each crop's closest work although another crop's lookalikes all score higher", () => {
+    // The whole view of a gallery wall resembles catalogue photos of gallery walls more than the crop resembles its work.
+    const other = makeSyntheticPair({ count: 120, seed: 2 });
+    const walls = Array.from({ length: 20 }, (_, i) => {
+      const score = 0.92 - i / 1000;
+      return {
+        ...candidate(`wall-${i}`, score, other.ref),
+        cropScores: i < 10 ? [score, null, null] : [null, score, null],
+      };
+    });
+    const match = { ...candidate("painting", 0.8, pair.ref), cropScores: [null, null, 0.8] };
+    const result = runPipeline({
+      query: blank,
+      candidates: [...walls, match],
+      capturedAt: now,
+      inputSize: 512,
+      alternates: [
+        { features: makeSyntheticPair({ count: 120, seed: 3 }).query, square: wide },
+        { features: pair.query, square: wide },
+      ],
+    });
+    expect(result.decision.outcome).toBe("confident");
+    expect(result.decision.best?.candidate.object._id).toBe("painting");
+    expect(result.verifications.has(walls[10].object._id)).toBe(true);
+    expect(result.verifications.size).toBeLessThanOrEqual(15);
+  });
+
   it("drops alternate-only hits without geometry before computing the primary margin", () => {
     const match = { ...candidate("one", 0.9, pair.ref), cropScores: [0.9, null] };
     const other = { ...candidate("two", 0.99), cropScores: [null, 0.99] };
