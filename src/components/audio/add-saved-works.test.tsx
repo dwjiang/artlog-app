@@ -4,6 +4,7 @@ import { ToastLayer } from "@/components/toast";
 import { db } from "@/db/client";
 import { settings, type SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
+import { rememberGuide } from "@/lib/audio/remembered-guide";
 import { playLightHaptic } from "@/lib/ui/haptics";
 import { dismissToast } from "@/lib/ui/toast";
 
@@ -106,6 +107,35 @@ it("queues a guide already on the phone at once while offline", async () => {
     }),
   });
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+describe("with a guide stored on the phone", () => {
+  beforeEach(() => {
+    mockStoredGuides.add("render-1");
+    rememberGuide(mockWorks[0].artworkId!, { facts: [], opening: narration.narrationOpening, renderId: "render-1" });
+  });
+
+  it("asks the server while it can be reached, because the guide may have been withdrawn", async () => {
+    mockQuery.mockResolvedValue({ narrationAvailable: false });
+    await render(list());
+    await fireEvent.press(addButtons()[0]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Narration isn’t available for Water Lilies yet.");
+    expect(mockEnqueue).not.toHaveBeenCalled();
+  });
+
+  it("queues it from Retry once the server has not answered", async () => {
+    jest.useFakeTimers();
+    mockQuery.mockReturnValue(new Promise(() => {}));
+    await render(list());
+    await fireEvent.press(addButtons()[0]);
+    await act(async () => {
+      jest.advanceTimersByTime(15_000);
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+    expect(mockEnqueue).toHaveBeenCalledWith({
+      work: expect.objectContaining({ artworkId: "artwork-lilies", renderId: "render-1" }),
+    });
+  });
 });
 
 it("says when a saved work has no narration yet", async () => {

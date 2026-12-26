@@ -31,10 +31,10 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
   const { data, updatedAt, error: loadError } = useLiveQuery(listSavedWorks(owner), [owner]);
   const works = data.filter((work) => work.owner === owner);
   const client = useConvex();
-  const unreachable = useServerUnreachable();
+  const serverUnreachable = useServerUnreachable();
   const audio = useListeningTracks();
   const [pending, setPending] = useState<string>();
-  const add = async (work: SavedWork) => {
+  const add = async (work: SavedWork, unreachable = serverUnreachable) => {
     const { artworkId } = work;
     if (!artworkId || pending) return;
     const scope = captureOwner();
@@ -47,7 +47,6 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
       setPending(undefined);
       if (message && wanted()) showErrorToast(message, onRetry);
     };
-    const retry = () => void add(work);
     try {
       let guide = unreachable ? rememberedGuide(artworkId) : undefined;
       let thumbnailUrl: string | undefined;
@@ -88,10 +87,10 @@ export const AddSavedWorks = memo(function AddSavedWorks() {
       const data = { artworkId };
       if (cause instanceof TimeoutError) {
         void reportWhenOnline(cause.message, operation, data);
-        settle("Couldn’t load narration. Check your connection and try again.", retry);
+        settle("Couldn’t load narration. Check your connection and try again.", () => void add(work, true));
       } else {
         reportError(cause, operation, { data });
-        settle("Narration is unavailable right now.", retry);
+        settle("Narration is unavailable right now.", () => void add(work));
       }
     }
   };
