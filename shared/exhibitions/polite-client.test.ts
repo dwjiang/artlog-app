@@ -1,4 +1,4 @@
-import { claimHostSlot, politeClient, PoliteResponseTooLargeError } from "./polite-client";
+import { claimHostSlot, politeClient, politeFailureDiagnostics, PoliteResponseTooLargeError } from "./polite-client";
 
 describe("host request slots", () => {
   it("claims a free slot that holds the host for a second, or for its longer crawl delay", () => {
@@ -111,7 +111,12 @@ describe("requests that take too long", () => {
     );
     await jest.advanceTimersByTimeAsync(15_000);
 
-    expect(await read).toMatchObject({ name: "AbortError" });
+    const error = await read;
+    expect(error).toMatchObject({ name: "AbortError" });
+    expect(politeFailureDiagnostics(error)).toEqual({
+      transportStage: _ === "answers too late" ? "headers" : "body",
+      timedOut: true,
+    });
     expect(abort.mock.contexts).toHaveLength(new Set(abort.mock.contexts).size);
   });
 
@@ -172,4 +177,38 @@ describe("response bodies", () => {
     });
     await expect(streamed(4).read(300, 150)).rejects.toThrow(PoliteResponseTooLargeError);
   });
+});
+
+it("preserves thrown values without reading or adding properties, and distinguishes cleanup from timeout", async () => {
+  const hidden = Object.freeze(
+    Object.defineProperty(new TypeError("private_error"), "cause", {
+      get() {
+        throw new Error("must not read cause");
+      },
+    }),
+  );
+  const opaque = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error("must not inspect thrown object");
+      },
+    },
+  );
+  for (const error of [hidden, opaque, "private_string", null, undefined, 7]) {
+    const { follow } = politeClient({
+      userAgent: "artlog-bot/test",
+      reserveHost: async () => 0,
+      fetchImpl: async (url) => {
+        if (url.endsWith("/robots.txt")) return new Response("", { status: 404 });
+        throw error;
+      },
+    });
+    const before = Object.getOwnPropertyDescriptors(hidden);
+    await expect(follow(new URL("https://museum.example/show"), "text/html", 1024, () => true)).rejects.toBe(error);
+    expect(politeFailureDiagnostics(error)).toEqual(
+      error === hidden || error === opaque ? { transportStage: "headers", timedOut: false } : undefined,
+    );
+    expect(Object.getOwnPropertyDescriptors(hidden)).toEqual(before);
+  }
 });
