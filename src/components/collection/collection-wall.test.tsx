@@ -67,6 +67,12 @@ jest.mock("expo-network", () => ({
 jest.mock("@/lib/wall/wall-transport", () => ({
   createWallTransport: () => mockTransport,
 }));
+let mockProfileId: string | null;
+jest.mock("@/lib/social/use-social-query", () => ({
+  useSocialQuery: (_query: unknown, args: object | "skip") => ({
+    data: args === "skip" ? undefined : { profileId: mockProfileId },
+  }),
+}));
 jest.mock("@/lib/files/photos");
 jest.mock("./wall-gallery", () => {
   const { View, Pressable, Text } = jest.requireActual("react-native");
@@ -123,9 +129,14 @@ jest.mock("./wall-gallery", () => {
 let mockFocused = true;
 jest.mock("expo-router/react-navigation", () => ({ useIsFocused: () => mockFocused }));
 jest.mock("./wall-profile-sheet", () => {
-  const { Text } = jest.requireActual("react-native");
+  const { Pressable, Text, View } = jest.requireActual("react-native");
   return {
-    WallProfileSheet: () => <Text accessibilityRole="header">Your Public Wall</Text>,
+    WallProfileSheet: ({ onCreated }: { onCreated: () => void }) => (
+      <View>
+        <Text accessibilityRole="header">Your Public Wall</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Create Profile" onPress={onCreated} />
+      </View>
+    ),
   };
 });
 let mockFocus: (() => void) | undefined;
@@ -185,6 +196,7 @@ beforeEach(() => {
   mockCollectionError = undefined;
   mockFocused = true;
   mockToken = "token";
+  mockProfileId = null;
   switchOwner("account:a", "scope-a");
   mockTransport.getMine.mockResolvedValue(published);
   mockTransport.setLayout.mockImplementation(async (input: Parameters<WallTransport["setLayout"]>[0]) => ({
@@ -988,10 +1000,50 @@ it("shows a blank wall to an account without a profile until it has art to hang"
 });
 
 it("asks an account without a profile to create one before choosing artworks", async () => {
-  mockTransport.getMine.mockRejectedValue(new ConvexError({ code: "profile_required" }));
-  await render(<CollectionWall works={libraryWorks} />);
+  mockTransport.getMine.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
+  const view = await render(<CollectionWall works={libraryWorks} />);
   await fireEvent.press(await screen.findByRole("button", { name: "Choose Artworks" }));
   expect(screen.getByRole("header", { name: "Your Public Wall" })).toBeOnTheScreen();
+  mockProfileId = published.profileId;
+  await view.rerender(<CollectionWall works={libraryWorks} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Create Profile" }));
+  expect(screen.queryByRole("header", { name: "Your Public Wall" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Edit Wall" })).toBeOnTheScreen();
+});
+
+async function openWallWithoutProfile() {
+  mockTransport.getMine.mockRejectedValueOnce(new ConvexError({ code: "profile_required" }));
+  const view = await render(<CollectionWall works={[]} />);
+  await screen.findByRole("button", { name: "Scan Artwork" });
+  expect(screen.queryByRole("button", { name: "Edit Wall" })).toBeNull();
+  return {
+    createProfileElsewhere: () => {
+      mockProfileId = published.profileId;
+      return view.rerender(<CollectionWall works={[]} />);
+    },
+  };
+}
+
+it("shows the new wall and its wallpaper once a profile is created on another screen or phone", async () => {
+  mockTransport.getMine.mockResolvedValue({ ...published, revision: 0, items: [] });
+  const { createProfileElsewhere } = await openWallWithoutProfile();
+  await createProfileElsewhere();
+  await fireEvent.press(await screen.findByRole("button", { name: "Edit Wall" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Wallpaper" }));
+  expect(screen.getByRole("button", { name: "Sage" })).toBeSelected();
+  expect(mockTransport.getMine).toHaveBeenCalledTimes(2);
+});
+
+it("says when a new profile's wall could not load, and shows it on the next try", async () => {
+  const { createProfileElsewhere } = await openWallWithoutProfile();
+  mockTransport.getMine.mockRejectedValueOnce(new Error("Network request failed"));
+  await createProfileElsewhere();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Your wall could not load. Check your connection and try again.",
+  );
+  await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Edit Wall" })).toBeOnTheScreen();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it.each([false, true])("loads local draft artwork proportions, tolerating a missing photo (%s)", async (missing) => {

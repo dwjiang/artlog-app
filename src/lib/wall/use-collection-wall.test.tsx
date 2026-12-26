@@ -11,6 +11,7 @@ let mockDraft: WallDraft | null = null;
 jest.mock("@convex-dev/auth/react", () => ({ useAuthToken: () => null }));
 jest.mock("@/db/use-live-query", () => ({ useLiveQuery: () => ({ data: [] }) }));
 jest.mock("@/db/repos/artwork-album", () => ({ selectAllArtworkPhotos: jest.fn() }));
+jest.mock("@/lib/social/use-social-query", () => ({ useSocialQuery: () => ({}) }));
 jest.mock("@/lib/files/photos", () => ({ captureFileUri: (path: string) => path }));
 jest.mock("@/lib/account/owner-store", () => ({
   captureOwner: jest.fn(),

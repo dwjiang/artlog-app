@@ -581,15 +581,7 @@ export function CollectionWallContent({
           onChange={(layout) => arrange(arrangeWall(pieces, { [sheetPiece.localId]: layout }, width))}
         />
       )}
-      {profile && (
-        <WallProfileSheet
-          onDismiss={() => setProfile(false)}
-          onCreated={() => {
-            setProfile(false);
-            void wall.refresh();
-          }}
-        />
-      )}
+      {profile && <WallProfileSheet onDismiss={() => setProfile(false)} onCreated={() => setProfile(false)} />}
     </GestureHandlerRootView>
   );
 }
