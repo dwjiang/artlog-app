@@ -3,7 +3,7 @@ import { reportError } from "@/lib/observability";
 import { showErrorToast } from "@/lib/ui/toast";
 
 import type { GuideSentence } from "../../../convex/lib/validators";
-import { reachedEnd, researchKey, trackKey, type ListeningTrack } from "./narration";
+import { reachedEnd, researchKey, scriptOpening, trackKey, type ListeningTrack } from "./narration";
 import { playbackDiagnostics, reportWhenOnline } from "./narration-diagnostics";
 import type { NarrationPreparationStage } from "./narration-preparation";
 import { DownloadTimeoutError, reportPreparationError, type createNarrationRenderer } from "./narration-renderer";
@@ -263,10 +263,8 @@ export class ListeningController {
         }
       }, 15000);
       const { facts = track.work.facts, researchUpdatedAt = track.work.researchUpdatedAt } = rendered;
-      // A script opens with its uncited label line, written from the work's record when it was scripted; a track
-      // queued before that record changed carries the old line.
-      const [first] = rendered.sentences;
-      const opening = first?.section === "hook" && first.factIds.length === 0 ? first.sentence : track.work.opening;
+      // A track queued before the work's record changed carries the old opening.
+      const opening = scriptOpening(rendered.sentences) ?? track.work.opening;
       const current = {
         ...track,
         work: { ...track.work, facts, researchUpdatedAt, opening, renderId: rendered.renderId },

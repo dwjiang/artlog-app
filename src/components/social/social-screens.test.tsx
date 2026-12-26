@@ -25,6 +25,7 @@ jest.mock("convex/react", () => ({
   useMutation: () => jest.fn(),
 }));
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => undefined }));
+jest.mock("@/lib/use-server-unreachable", () => ({ useServerUnreachable: () => false }));
 jest.mock("@/lib/account/use-account", () => ({
   useAccount: () => ({
     ready: true,

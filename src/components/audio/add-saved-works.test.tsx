@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { ToastLayer } from "@/components/toast";
-import type { SavedWork } from "@/db/schema";
+import { db } from "@/db/client";
+import { settings, type SavedWork } from "@/db/schema";
 import { getLocalOwner, invalidateOwnerIdentity, switchOwner } from "@/lib/account/owner-store";
 import { playLightHaptic } from "@/lib/ui/haptics";
 import { dismissToast } from "@/lib/ui/toast";
@@ -11,11 +12,24 @@ import * as thumbnail from "./artwork-thumbnail";
 
 const mockReportError = jest.fn();
 jest.mock("@/lib/observability", () => ({ reportError: (...args: unknown[]) => mockReportError(...args) }));
+jest.mock("@/db/client");
+let mockOnline: boolean;
 jest.mock("expo-network", () => ({
-  getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }),
+  getNetworkStateAsync: async () => ({ isConnected: mockOnline, isInternetReachable: mockOnline }),
+  useNetworkState: () => ({ isConnected: mockOnline, isInternetReachable: mockOnline }),
 }));
 const mockQuery = jest.fn();
-jest.mock("convex/react", () => ({ useConvex: () => ({ query: mockQuery }) }));
+const mockClient = {
+  query: mockQuery,
+  connectionState: () => ({ connectionRetries: 0 }),
+  subscribeToConnectionState: () => () => {},
+};
+jest.mock("convex/react", () => ({ useConvex: () => mockClient }));
+const mockStoredGuides = new Set<string>();
+jest.mock("@/lib/audio/narration-renderer", () => ({
+  cachedNarrationUri: (renderId: string) =>
+    mockStoredGuides.has(renderId) ? `file:///cache/narration/${renderId}.mp3` : undefined,
+}));
 let mockWorks: SavedWork[] = [];
 jest.mock("@/db/use-live-query", () => ({
   useLiveQuery: () => ({ data: mockWorks, updatedAt: new Date() }),
@@ -50,6 +64,9 @@ const addButtons = () => screen.getAllByRole("button", { name: "Add" });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOnline = true;
+  mockStoredGuides.clear();
+  db.delete(settings).run();
   mockPlaying = { work: { artworkId: "artwork-kiss" } };
   mockWorks = [savedWork("lilies", "Water Lilies"), savedWork("bridge", "The Japanese Footbridge")];
 });
@@ -65,6 +82,28 @@ it("queues a saved work once its narration is found", async () => {
   await fireEvent.press(addButtons()[0]);
   expect(mockEnqueue).toHaveBeenCalledWith({
     work: expect.objectContaining({ artworkId: "artwork-lilies", title: "Water Lilies", savedId: "lilies" }),
+  });
+  expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
+});
+
+it("queues a guide already on the phone at once while offline", async () => {
+  mockStoredGuides.add("render-1");
+  mockQuery.mockResolvedValue({ ...narration, narrationRenderId: "render-1" });
+  const view = await render(list());
+  await fireEvent.press(addButtons()[0]);
+  await view.unmount();
+  mockEnqueue.mockClear();
+  mockOnline = false;
+  mockQuery.mockReturnValue(new Promise(() => {}));
+  await render(list());
+  await fireEvent.press(addButtons()[0]);
+  expect(mockEnqueue).toHaveBeenCalledWith({
+    work: expect.objectContaining({
+      artworkId: "artwork-lilies",
+      savedId: "lilies",
+      opening: narration.narrationOpening,
+      renderId: "render-1",
+    }),
   });
   expect(screen.getAllByRole("button", { name: "Add", disabled: false })).toHaveLength(2);
 });

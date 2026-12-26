@@ -1,5 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import type { NetworkState } from "expo-network";
 
+import { db } from "@/db/client";
+import { settings } from "@/db/schema";
 import type { ListeningState } from "@/lib/audio/listening-controller";
 import type { ListeningTrack } from "@/lib/audio/narration";
 import { reportError } from "@/lib/observability";
@@ -29,15 +32,39 @@ const mockController = {
 const mockOpenPlayer = jest.fn();
 let mockAudio: ListeningState;
 let mockEnrichment:
-  | { narrationAvailable: boolean; narrationFacts?: typeof facts; narrationResearchUpdatedAt?: number }
+  | {
+      narrationAvailable: boolean;
+      narrationFacts?: typeof facts;
+      narrationResearchUpdatedAt?: number;
+      narrationRenderId?: string;
+    }
   | Error
+  | null
   | undefined;
 let mockCachedDuration: number | undefined;
+let mockNetwork: Partial<NetworkState>;
+let mockConnectionRetries: number;
+const mockConnectionListeners = new Set<() => void>();
+const mockClient = {
+  connectionState: () => ({ connectionRetries: mockConnectionRetries }),
+  subscribeToConnectionState(listener: () => void) {
+    mockConnectionListeners.add(listener);
+    return () => mockConnectionListeners.delete(listener);
+  },
+};
+const mockStoredGuides = new Set<string>();
 
 jest.mock("@/lib/use-device-ready", () => ({ useDeviceReady: () => true }));
 jest.mock("@/lib/observability", () => ({ reportError: jest.fn() }));
 jest.mock("@/lib/ui/haptics");
+jest.mock("@/db/client");
+jest.mock("expo-network", () => ({ useNetworkState: () => mockNetwork }));
+jest.mock("@/lib/audio/narration-renderer", () => ({
+  cachedNarrationUri: (renderId: string) =>
+    mockStoredGuides.has(renderId) ? `file:///cache/narration/${renderId}.mp3` : undefined,
+}));
 jest.mock("convex/react", () => ({
+  useConvex: () => mockClient,
   useQueries: () => ({
     enrichment:
       mockEnrichment instanceof Error
@@ -58,6 +85,10 @@ beforeEach(() => {
   mockController.progressFor.mockReturnValue(undefined);
   mockEnrichment = { narrationAvailable: true, narrationFacts: facts };
   mockCachedDuration = undefined;
+  mockNetwork = { isConnected: true, isInternetReachable: true };
+  mockConnectionRetries = 0;
+  mockStoredGuides.clear();
+  db.delete(settings).run();
   mockAudio = {
     queue: [],
     history: [],
@@ -289,4 +320,116 @@ it("keeps showing a first play's progress once the research it is writing lands"
   await renderActions();
   await fireEvent.press(screen.getByRole("button", { name: "Generating narration…" }));
   expect(mockController.play).not.toHaveBeenCalled();
+});
+
+describe("without a connection", () => {
+  const listenRow = () => (
+    <ListenActions artworkId={artworkId} title="Water Lilies" artist="Claude Monet" scanId="scan-1" />
+  );
+  const finished = {
+    narrationAvailable: true,
+    narrationFacts: facts,
+    narrationResearchUpdatedAt: 5,
+    narrationRenderId: "render-1",
+  };
+  /** Opens and leaves the page while the server answers `answer`, as in an earlier launch. */
+  async function visitedOnline(answer: typeof mockEnrichment) {
+    mockEnrichment = answer;
+    const view = await render(listenRow());
+    await view.unmount();
+    mockEnrichment = undefined;
+  }
+  function goOffline() {
+    mockNetwork = { isConnected: false, isInternetReachable: false };
+  }
+
+  it("plays the guide on the phone after a start offline, with its length and sources", async () => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    goOffline();
+    mockCachedDuration = 79.8;
+    await render(listenRow());
+    expect(screen.getByText("1:19 · AI-generated voice")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Play audio guide", disabled: false, busy: false }));
+    expect(mockController.play).toHaveBeenCalledWith({
+      work: expect.objectContaining({ artworkId, facts, opening, researchUpdatedAt: 5, renderId: "render-1" }),
+    });
+    expect(mockOpenPlayer).toHaveBeenCalledTimes(1);
+  });
+
+  it("queues the guide on the phone behind the one playing", async () => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    goOffline();
+    mockAudio = {
+      ...mockAudio,
+      current: { work: { ...track.work, artworkId: "artwork-2" as Id<"artworks"> } },
+      phase: "ready",
+      playing: true,
+    };
+    await render(listenRow());
+    await fireEvent.press(screen.getByRole("button", { name: "Add to queue" }));
+    expect(mockController.enqueue).toHaveBeenCalledWith({
+      work: expect.objectContaining({ artworkId, renderId: "render-1" }),
+    });
+  });
+
+  it("offers the guide on the phone when the server can't be reached over a network that looks fine", async () => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    await render(listenRow());
+    expect(screen.getByRole("button", { name: "Play audio guide" })).toBeDisabled();
+    await act(async () => {
+      mockConnectionRetries = 1;
+      mockConnectionListeners.forEach((listener) => listener());
+    });
+    expect(screen.getByRole("button", { name: "Play audio guide" })).toBeEnabled();
+  });
+
+  it("holds the row disabled when the phone doesn't have the guide", async () => {
+    await visitedOnline(finished);
+    goOffline();
+    await render(listenRow());
+    expect(screen.getByRole("button", { name: "Play audio guide" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
+  it.each([
+    ["withdrew the guide", { narrationAvailable: false }],
+    ["cleared the guide for a new one", { ...finished, narrationRenderId: undefined }],
+    ["replaced the guide with one the phone doesn't have", { ...finished, narrationRenderId: "render-2" }],
+    ["removed the artwork", null],
+  ])("no longer offers a stored guide once the server %s", async (_change, answer) => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    await visitedOnline(answer);
+    goOffline();
+    await render(listenRow());
+    expect(screen.getByRole("button", { name: "Play audio guide" })).toBeDisabled();
+  });
+
+  it("waits for the server's answer while it can be reached, because the stored guide may be out of date", async () => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    await render(listenRow());
+    expect(screen.getByRole("button", { name: "Play audio guide" })).toBeDisabled();
+  });
+
+  it("keeps the playing guide's row steady through reconnecting and the server's answer", async () => {
+    mockStoredGuides.add("render-1");
+    await visitedOnline(finished);
+    goOffline();
+    const view = await render(listenRow());
+    await fireEvent.press(screen.getByRole("button", { name: "Play audio guide" }));
+    const [playing] = mockController.play.mock.lastCall as [ListeningTrack];
+    mockAudio = { ...mockAudio, current: playing, phase: "ready", playing: true, position: 5, duration: 80 };
+    mockNetwork = { isConnected: true, isInternetReachable: true };
+    await act(() => view.rerender(listenRow()));
+    expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled();
+    mockEnrichment = finished;
+    await view.rerender(listenRow());
+    expect(screen.getByRole("button", { name: "Now playing" })).toBeEnabled();
+    expect(mockController.play).toHaveBeenCalledTimes(1);
+    expect(mockController.toggle).not.toHaveBeenCalled();
+  });
 });

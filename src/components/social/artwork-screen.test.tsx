@@ -11,6 +11,7 @@ import type { SocialSession } from "@/lib/social/use-social-session";
 import { ArtworkScreen } from "./artwork-screen";
 
 const mockQuery = jest.fn();
+jest.mock("@/db/client");
 let mockSession: SocialSession;
 jest.mock("@/lib/social/use-social-session", () => ({
   useSocialSession: () => mockSession,
@@ -35,6 +36,7 @@ jest.mock("@/lib/audio/use-listening");
 jest.mock("@/lib/audio/use-cached-narration-duration", () => ({ useCachedNarrationDuration: () => undefined }));
 const mockEnrichment = jest.fn();
 jest.mock("@/lib/use-artwork-enrichment", () => ({ useArtworkEnrichment: () => mockEnrichment() }));
+jest.mock("@/lib/use-server-unreachable", () => ({ useServerUnreachable: () => false }));
 const mockResearch = jest.fn();
 jest.mock("convex/react", () => ({ ...jest.requireActual("convex/react"), useMutation: () => mockResearch }));
 jest.mock("expo-image", () => jest.requireActual("@/components/expo-image-mock"));
