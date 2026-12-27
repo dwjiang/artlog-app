@@ -1,8 +1,7 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { FlatList, StyleSheet } from "react-native";
 
-import { Gallery } from "@/constants/theme";
 import { insertSavedWork } from "@/db/repos/saved-works";
 import { upsertVisit } from "@/db/repos/visits";
 import { anonymousOwner, switchOwner } from "@/lib/account/owner-store";
@@ -93,7 +92,7 @@ jest.mock("./collection-wall", () => {
       onEditingChange,
     }: {
       header: ReactNode;
-      controls: (wallpaper: { color: string }) => ReactNode;
+      controls: (actions: ReactNode) => ReactNode;
       paneRef: unknown;
       onEditingChange: (editing: boolean) => void;
     }) => {
@@ -103,7 +102,7 @@ jest.mock("./collection-wall", () => {
         <ScrollView ref={scroll} testID="wall" onLayout={room.onLayout} onScroll={room.onScroll}>
           {header}
           <View testID="wall-controls" onLayout={room.onPinnedLayout}>
-            {controls({ color: "#45524B" })}
+            {controls(null)}
           </View>
           <Text>Collection wall</Text>
           <Pressable accessibilityRole="button" onPress={() => onEditingChange(true)}>
@@ -115,12 +114,10 @@ jest.mock("./collection-wall", () => {
   };
 });
 
-it("joins the selected tab to its surface and gives feedback only when switching panes", async () => {
+it("switches between Wall and Visits and gives feedback only when the pane changes", async () => {
   await render(<CollectionScreen />);
   jest.mocked(playSelectionHaptic).mockClear();
-  const wall = screen.getByRole("button", { name: "Wall", selected: true });
-  expect(within(wall).getByText("Wall")).toHaveStyle({ color: Gallery.paper });
-  await fireEvent.press(wall);
+  await fireEvent.press(screen.getByRole("button", { name: "Wall", selected: true }));
   expect(playSelectionHaptic).not.toHaveBeenCalled();
 
   await fireEvent.press(screen.getByRole("button", { name: "Visits" }));

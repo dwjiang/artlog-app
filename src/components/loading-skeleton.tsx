@@ -35,7 +35,7 @@ export function Ghost({
 }
 
 export function ButtonGhost() {
-  return <Ghost height={44} style={{ borderRadius: Radius.full }} />;
+  return <Ghost width={142} height={44} round />;
 }
 
 /**

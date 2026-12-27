@@ -14,6 +14,7 @@ import { isVisitNew, useSeenVisits } from "@/lib/journal/visit-seen";
 import type { VisitSummary } from "@/lib/journal/visit-summaries";
 import { useSocialQuery } from "@/lib/social/use-social-query";
 import { useSocialSession } from "@/lib/social/use-social-session";
+import { useSafeAreaBleed } from "@/lib/ui/safe-area";
 import { useVenue } from "@/lib/venue/use-venue";
 
 import { api } from "../../../convex/_generated/api";
@@ -93,6 +94,8 @@ export function VisitTimeline({
   empty?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
+  const bleed = useSafeAreaBleed();
+  const top = [styles.top, bleed.style, bleed.contentContainerStyle];
   const list = useRef<FlatList<Row>>(null);
   const room = usePaneRoom(list, { handle: paneRef, empty });
   const session = useSocialSession();
@@ -131,13 +134,19 @@ export function VisitTimeline({
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
-      ListHeaderComponent={header && <View onLayout={room.onHeaderLayout}>{header}</View>}
+      ListHeaderComponent={
+        header && (
+          <View style={top} onLayout={room.onHeaderLayout}>
+            {header}
+          </View>
+        )
+      }
       stickyHeaderIndices={controls && fontScale < 1.5 ? [header ? 1 : 0] : undefined}
       contentContainerStyle={{ paddingBottom: empty ? 0 : 30, minHeight: room.minHeight }}
       ListFooterComponent={footer}
       renderItem={({ item, index }) =>
         item.kind === "element" ? (
-          item.element
+          <View style={top}>{item.element}</View>
         ) : item.kind === "month" ? (
           <Text accessibilityRole="header" variant="section" style={styles.section}>
             {item.title}
@@ -157,10 +166,11 @@ export function VisitTimeline({
 }
 const styles = StyleSheet.create({
   list: { backgroundColor: Gallery.paper },
+  top: { backgroundColor: Gallery.groupedBackground },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    marginHorizontal: 18,
+    marginHorizontal: Spacing.content,
   },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Gallery.separator },
   museum: { borderRadius: Radius.full, backgroundColor: Gallery.highlight },
@@ -175,5 +185,5 @@ const styles = StyleSheet.create({
   copy: { flex: 1, gap: Spacing.one },
   name: Typography.button,
   meta: { fontSize: 13, lineHeight: 18, color: Gallery.muted },
-  section: { paddingTop: 18, paddingBottom: Spacing.half, paddingHorizontal: 18 },
+  section: { paddingTop: 18, paddingBottom: Spacing.half, paddingHorizontal: Spacing.content },
 });

@@ -14,6 +14,7 @@ import {
   frame,
   matchedGeometryEffect,
   opacity,
+  padding,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
 import { useId } from "react";
@@ -33,6 +34,7 @@ export function NativeSegmentedPicker<T extends string>({
   disabled = false,
   grouped = false,
   singleRow = false,
+  compact = false,
 }: {
   label: string;
   value?: T;
@@ -46,6 +48,8 @@ export function NativeSegmentedPicker<T extends string>({
    * stop growing at the largest standard size.
    */
   singleRow?: boolean;
+  /** Makes the whole track one tap target tall, to line up with a button beside it. */
+  compact?: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -55,19 +59,28 @@ export function NativeSegmentedPicker<T extends string>({
   const selectedIndex = options.findIndex((option) => option.value === value);
   const track = grouped ? Gallery.separator : Gallery.segmentTrack;
   const inactiveColor = grouped ? Gallery.widgetCaption : Gallery.muted;
+  // A compact track's segments run to its edges, and only the selection inside them is inset.
+  const inset = compact ? 0 : Spacing.one;
   // Segments and the track's padding at their minimum, so Yoga reserves the control before SwiftUI first sizes it.
   const rows = stacked ? options.length : 1;
-  const minHeight = rows * SEGMENT_MIN_HEIGHT + (rows - 1) * Spacing.one + 2 * Spacing.one;
+  const minHeight = rows * SEGMENT_MIN_HEIGHT + (rows - 1) * inset + 2 * inset;
   return (
-    <Host key={fontScale} matchContents={{ vertical: true }} colorScheme="light" style={{ minHeight, width: "100%" }}>
+    // The enclosing screen handles insets; a native safe area would push the control down as it scrolls off the top.
+    <Host
+      key={fontScale}
+      matchContents={{ vertical: true }}
+      ignoreSafeArea="all"
+      colorScheme="light"
+      style={{ minHeight, width: "100%" }}
+    >
       <Namespace id={namespace}>
         <Layout
           alignment="center"
-          spacing={Spacing.one}
+          spacing={inset}
           style={{
             backgroundColor: track,
             borderRadius: stacked ? Radius.sheet : Radius.full,
-            padding: Spacing.one,
+            padding: inset,
           }}
           modifiers={[
             accessibilityElement("contain"),
@@ -130,6 +143,7 @@ export function NativeSegmentedPicker<T extends string>({
                         modifiers={[
                           foregroundStyle(Gallery.segmentSelection),
                           matchedGeometryEffect("selection", namespace),
+                          ...(compact ? [padding({ all: Spacing.one })] : []),
                         ]}
                       />
                     ) : (

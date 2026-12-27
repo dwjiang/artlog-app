@@ -88,30 +88,39 @@ it("unsends a sent friend request from the sent button", async () => {
   mockState = { state: "pending", requesterId: "me", blocked: false, revision: 1 };
   await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
   expect(screen.getAllByRole("button")).toHaveLength(1);
-  await fireEvent.press(screen.getByRole("button", { name: "Friend Request Sent" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Requested" }));
   expect(mockAct).toHaveBeenCalledWith("cancel");
 });
 
-it("labels the answers to a received request as accepting or ignoring a friend", async () => {
+it("offers Accept and Ignore on a received request", async () => {
   mockState = { state: "pending", requesterId: "friend", blocked: false, revision: 1 };
   await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
-  await fireEvent.press(screen.getByRole("button", { name: "Ignore" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Ignore request" }));
   expect(mockAct).toHaveBeenCalledWith("decline");
-  await fireEvent.press(screen.getByRole("button", { name: "Accept Friend" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Accept" }));
   expect(mockAct).toHaveBeenCalledWith("accept");
 });
 
-it("shows progress inside the answer being sent", async () => {
+it.each([
+  ["accept", "Accept"],
+  ["decline", "Ignore request"],
+])("announces only the pending %s action and disables both answers", async (action, label) => {
   const announce = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   mockState = { state: "pending", requesterId: "friend", blocked: false, revision: 1 };
-  mockPending = "accept";
-  await render(<FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />);
-  expect(screen.getByRole("button", { name: "Accept Friend" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Ignore" })).toBeDisabled();
-  expect(announce).toHaveBeenCalledWith("Accept Friend. In progress.");
-  expect(announce).not.toHaveBeenCalledWith("Ignore. In progress.");
-  expect(screen.queryByRole("progressbar")).toBeNull();
-  announce.mockRestore();
+  const controls = () => <FriendshipControls onUnblock={mockUnblock} profileId={"friend" as never} session={ready} />;
+  try {
+    const view = await render(controls());
+    expect(announce).not.toHaveBeenCalled();
+    mockPending = action;
+    await view.rerender(controls());
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Ignore request" })).toBeDisabled();
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith(`${label}. In progress.`);
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(action === "decline" ? 1 : 0);
+  } finally {
+    announce.mockRestore();
+  }
 });
 
 it("holds a loading action until the friendship loads, and offers Unblock while blocked", async () => {

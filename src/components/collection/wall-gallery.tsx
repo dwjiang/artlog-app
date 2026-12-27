@@ -108,13 +108,12 @@ export function WallGallery({
   locked = false,
   bottomInset = 0,
   backgroundBottomInset = 0,
-  joined = false,
+  square = false,
   onSelect,
   onArrange,
   selectedId,
   scrollGesture,
   onDeselect,
-  header,
   children,
 }: {
   pieces: WallPiece[];
@@ -129,12 +128,11 @@ export function WallGallery({
   minHeight?: number;
   bottomInset?: number;
   backgroundBottomInset?: number;
-  joined?: boolean;
+  /** Runs the wallpaper to its top corners, which are otherwise rounded. */
+  square?: boolean;
   onSelect: (piece: WallPiece) => void;
   // Returns whether the wall saved the arrangement; artworks in an unsaved one glide back.
   onArrange?: (arrangement: WallArrangement) => boolean;
-  /** Sits on the wallpaper above the artworks, which keep their positions below it. */
-  header?: ReactNode;
   children?: ReactNode;
 }) {
   const pieces = useUnchangedPieces(currentPieces);
@@ -145,7 +143,6 @@ export function WallGallery({
   }, [onSelect, onArrange]);
   const labelColor = wallpaperInk(wallpaper.color);
   const { left, right } = useSafeAreaInsets();
-  const [headerHeight, setHeaderHeight] = useState(0);
   // Placements the wall has not saved yet: a resting drag's preview, then the release until the save lands.
   const arrangement = useSharedValue<WallArrangement>({});
   const gesture = useSharedValue<WallGesture>({ kind: "idle" });
@@ -200,11 +197,10 @@ export function WallGallery({
 
   const rooms = pieces.map((piece) => labelRoom(piece, pieces, width) * width);
   // Kept out of the parameters: the React Compiler skips a component with a conditional default.
-  const canvasMinHeight = (minHeight ?? (pieces.length > 0 ? 580 : 440)) - (header ? headerHeight : 0);
+  const canvasMinHeight = minHeight ?? (pieces.length > 0 ? 580 : 440);
   return (
     <View style={{ width: left + width + right }}>
-      <WallBackdrop wallpaper={wallpaper} joined={joined} bottomInset={backgroundBottomInset} />
-      {header && <View onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>{header}</View>}
+      <WallBackdrop wallpaper={wallpaper} square={square} bottomInset={backgroundBottomInset} />
       <View
         style={{
           marginLeft: left,

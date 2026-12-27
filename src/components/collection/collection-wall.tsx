@@ -13,7 +13,7 @@ import { usePaneRoom, type PaneRoom } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { useHideTabBar } from "@/components/tab-bar-visibility";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, PinnedFooterBorder } from "@/constants/theme";
+import { Gallery, PinnedFooterBorder, Radius } from "@/constants/theme";
 import { firstWallPhotoId } from "@/db/repos/artwork-album";
 import type { SavedWork } from "@/db/schema";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -69,7 +69,8 @@ type CollectionWallProps = {
   hiddenIds?: string[];
   onEditingChange?: (editing: boolean) => void;
   header?: ReactElement;
-  controls?: (wallpaper: Wallpaper) => ReactElement;
+  /** Draws the pane switch with the wall's own actions beside it. */
+  controls?: (actions: ReactElement) => ReactElement;
   paneRef?: Ref<PaneRoom>;
   /** Whether this pane is on screen; only then may a dark wall turn the status bar light. */
   shown?: boolean;
@@ -151,7 +152,6 @@ export function CollectionWallContent({
   const blank = !wall.draft?.items.length && !editing && !opening && !wall.error;
   const room = usePaneRoom(scroll, { handle: paneRef, empty: blank });
   const wallInk = wallpaperInk(color);
-  const joined = !!controls && !editing;
   const loadRequired = !wall.draft && !wall.profileRequired;
   const { edge, darkTop } = useWallScrollEdge(scroll, color, !isLightWall(color));
   const focused = useIsFocused();
@@ -187,7 +187,8 @@ export function CollectionWallContent({
   function onWallLayout({ nativeEvent: { layout } }: LayoutChangeEvent) {
     setWallWidth(layout.width);
     wallTop.current = layout.y;
-    edge.wallTop.set(layout.y);
+    // The wall's color waits for the rounded corners to pass, or they would show the page through it.
+    edge.wallTop.set(layout.y + Radius.panel);
     setCanvasTop(layout.y);
   }
 
@@ -352,16 +353,15 @@ export function CollectionWallContent({
   }
 
   const toolbar = (
-    <View style={sides}>
-      <WallToolbar
-        works={available}
-        onEdit={wall.draft ? edit : undefined}
-        onAllArtworks={() => router.push("/all-artworks")}
-        disabled={busy}
-        refreshing={refreshing && slowRefresh}
-        saving={wall.savingElsewhere}
-      />
-    </View>
+    <WallToolbar
+      count={available.length}
+      onEdit={wall.draft ? edit : undefined}
+      onAllArtworks={() => router.push("/all-artworks")}
+      disabled={busy}
+      opening={opening}
+      refreshing={refreshing && slowRefresh}
+      saving={wall.savingElsewhere}
+    />
   );
 
   const failure = wall.error && (
@@ -440,21 +440,15 @@ export function CollectionWallContent({
             </View>
           )}
           {!editing && failure}
-          {joined && (
-            <View style={[sides, { zIndex: 1 }]} onLayout={room.onPinnedLayout}>
-              {controls(wallpaper)}
+          {!editing && (
+            <View style={sides} onLayout={room.onPinnedLayout}>
+              {controls?.(toolbar) ?? toolbar}
             </View>
           )}
           {opening || blank ? (
             <View style={{ flexGrow: 1 }} onLayout={onWallLayout}>
               {/* Cover the screen below short content without growing the scrollable area. */}
-              <WallBackdrop
-                wallpaper={wallpaper}
-                minHeight={room.viewport}
-                bottomInset={insets.bottom}
-                joined={joined}
-              />
-              {toolbar}
+              <WallBackdrop wallpaper={wallpaper} minHeight={room.viewport} bottomInset={insets.bottom} />
               {opening ? (
                 <WallSkeleton label="Opening your wall…" />
               ) : (
@@ -478,12 +472,7 @@ export function CollectionWallContent({
             </View>
           ) : (
             <View accessibilityLabel="Collection wall" style={{ flexGrow: 1 }} onLayout={onWallLayout}>
-              {width === 0 && (
-                <>
-                  <WallBackdrop wallpaper={wallpaper} joined={joined} />
-                  {!editing && toolbar}
-                </>
-              )}
+              {width === 0 && <WallBackdrop wallpaper={wallpaper} />}
               {width > 0 && (
                 <WallGallery
                   pieces={pieces}
@@ -492,11 +481,10 @@ export function CollectionWallContent({
                   minHeight={Math.max(280, room.viewport + (editing ? 0 : room.pinned) - canvasTop)}
                   bottomInset={editing && !wallpaperPreview ? paletteHeight + insets.bottom : 0}
                   backgroundBottomInset={insets.bottom}
-                  joined={joined}
+                  square={editing}
                   editing={editing && !wallpaperPreview}
                   locked={blocked}
                   scrollGesture={scrollGesture}
-                  header={!editing && toolbar}
                   selectedId={selectedId}
                   onDeselect={() => setFocus(undefined)}
                   onArrange={arrange}

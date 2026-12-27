@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 
 import { NativeLoadingRing } from "@/components/native-loading-ring";
 import { Gallery } from "@/constants/theme";
+import { useBusyAnnouncement } from "@/hooks/use-busy-announcement";
 
 export function GalleryIconButton({
   label,
@@ -26,6 +27,7 @@ export function GalleryIconButton({
   size?: number;
   iconModifiers?: ComponentProps<typeof Icon>["modifiers"];
 }) {
+  useBusyAnnouncement(busy, label);
   const color = Gallery[tone];
   return (
     // The enclosing screen handles insets: a native safe area overlapping the host, as at the top of a screen, would

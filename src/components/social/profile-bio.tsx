@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
@@ -12,41 +12,30 @@ export function ProfileBio({ text, mentions }: { text: string; mentions?: readon
   const [expanded, setExpanded] = useState(false);
   const [long, setLong] = useState(false);
   return (
-    <View style={{ gap: 4, alignSelf: "stretch", alignItems: "center" }}>
+    <View>
       <Text
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          opacity: 0,
-          fontSize: 16,
-          lineHeight: 24,
-          textAlign: "center",
-        }}
+        style={[styles.bio, { position: "absolute", left: 0, right: 0, opacity: 0 }]}
         accessibilityElementsHidden
         onTextLayout={(event) => setLong(event.nativeEvent.lines.length > 2)}
       >
         {text}
       </Text>
-      <TaggedText
-        selectable
-        mentions={mentions}
-        numberOfLines={expanded ? undefined : 2}
-        style={{ fontSize: 16, lineHeight: 24, color: Gallery.ink, textAlign: "center" }}
-      >
+      <TaggedText selectable mentions={mentions} numberOfLines={expanded ? undefined : 2} style={styles.bio}>
         {text}
       </TaggedText>
       {long && (
         <MotionPressable
-          style={{ minHeight: 44, justifyContent: "center" }}
+          style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}
           accessibilityRole="button"
           onPress={() => setExpanded(!expanded)}
         >
-          <Text style={{ color: Gallery.accent, fontSize: 13, paddingVertical: 5 }}>
-            {expanded ? "Show less" : "Read more"}
-          </Text>
+          <Text style={{ color: Gallery.accent, fontSize: 13 }}>{expanded ? "Show less" : "Read more"}</Text>
         </MotionPressable>
       )}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bio: { fontSize: 16, lineHeight: 22, color: Gallery.ink },
+});
