@@ -13,11 +13,13 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Sentry from "@sentry/react-native";
-import { type ComponentProps, useEffect } from "react";
-import { AccessibilityInfo, StyleSheet, View, useWindowDimensions } from "react-native";
+import type { ComponentProps } from "react";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { LoadingRing } from "@/components/loading-ring";
+import { NativeLoadingRing } from "@/components/native-loading-ring";
 import { Gallery, Radius, Spacing } from "@/constants/theme";
+import { useBusyAnnouncement } from "@/hooks/use-busy-announcement";
 
 export function GalleryButton({
   label,
@@ -29,6 +31,7 @@ export function GalleryButton({
   disabled,
   busy = false,
   busyLabel = "Working…",
+  progress,
   variant = "text",
   inverse = false,
   fullWidth,
@@ -49,6 +52,8 @@ export function GalleryButton({
   iconPosition?: "leading" | "trailing";
   contentAlignment?: "center" | "leading";
   busyLabel?: string;
+  /** Names background work, shown as a ring in the icon's place while the button keeps its label and size. */
+  progress?: string;
   variant?: ComponentProps<typeof Button>["variant"];
   inverse?: boolean;
   fullWidth?: boolean;
@@ -78,11 +83,7 @@ export function GalleryButton({
   const foreground =
     variant === "filled" && !highlighted ? (inverse || tone === "neutral" ? Gallery.ink : Gallery.surface) : accent;
   const minHeight = minHeightOverride ?? (variant === "filled" && expand ? (size === "compact" ? 48 : 52) : 44);
-  useEffect(() => {
-    if (busy) {
-      AccessibilityInfo.announceForAccessibility(`${accessibilityLabel}. In progress.`);
-    }
-  }, [busy, accessibilityLabel]);
+  useBusyAnnouncement(busy, accessibilityLabel);
   const Container = maskInReplay ? Sentry.Mask : View;
 
   // The row lets the inner view hug the native button so the overlay covers only it, while a centered parent can still center the whole row.
@@ -124,7 +125,7 @@ export function GalleryButton({
             }}
             modifiers={[
               accessibilityLabelModifier(accessibilityLabel),
-              accessibilityValue(busy ? busyLabel : ""),
+              accessibilityValue(busy ? busyLabel : (progress ?? "")),
               frame({ minHeight, ...(expand ? { maxWidth: Infinity } : {}) }),
               buttonStyle("plain"),
               tint(accent),
@@ -144,8 +145,13 @@ export function GalleryButton({
                 opacity(busy ? 0 : 1),
               ]}
             >
-              {icon && iconPosition === "leading" && (
-                <Icon name={icon} size={17} color={foreground} modifiers={[frame({ width: 24 }), ...iconModifiers]} />
+              {progress ? (
+                <NativeLoadingRing label={progress} color={foreground} />
+              ) : (
+                icon
+                && iconPosition === "leading" && (
+                  <Icon name={icon} size={17} color={foreground} modifiers={[frame({ width: 24 }), ...iconModifiers]} />
+                )
               )}
               {!iconOnly && (
                 <NativeText

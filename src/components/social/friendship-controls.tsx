@@ -1,18 +1,20 @@
 import { Host, Icon, Row, Text as NativeText } from "@expo/ui";
-import { Menu, Button, Spacer } from "@expo/ui/swift-ui";
+import { Menu, Button } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
   accessibilityValue,
   buttonStyle,
   contentShape,
   disabled,
+  font,
   frame,
   shapes,
 } from "@expo/ui/swift-ui/modifiers";
 import { router } from "expo-router";
-import { type ComponentProps, type ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { Alert, StyleSheet, View, useWindowDimensions } from "react-native";
 
+import { TabActions } from "@/components/collection/collection-tabs";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { ButtonGhost, LoadingSkeleton } from "@/components/loading-skeleton";
@@ -26,16 +28,6 @@ import { needsToJoin } from "@/lib/social/social-status";
 import type { FriendshipAction, PublicProfile } from "@/lib/social/types";
 import { useFriendship, type RelationshipSource } from "@/lib/social/use-friendship";
 import type { SocialSession } from "@/lib/social/use-social-session";
-
-import { socialStyles } from "./social-styles";
-
-const labels: Record<FriendshipAction, string> = {
-  request: "Add Friend",
-  accept: "Accept Friend",
-  decline: "Ignore",
-  cancel: "Friend Request Sent",
-  remove: "Remove Friend",
-};
 
 type CompactFriendshipProps = {
   onChanged?: () => void;
@@ -80,9 +72,7 @@ function CompactFriendshipAction({
   declinable = false,
 }: Omit<CompactFriendshipProps, "friend">) {
   const { state, pending, confirmations, error, act, refresh } = useFriendship(profileId, session, relationship);
-  const bounce = useSymbolBounce(confirmations);
   const { fontScale } = useWindowDimensions();
-  const busy = pending !== undefined;
   const allowed = state ? friendshipActions(state, session.profileId!) : [];
   // A row shows one answer; a blocked or loading row keeps a disabled Add in its place.
   const action = allowed.find((next) => next !== "decline") ?? "request";
@@ -97,27 +87,16 @@ function CompactFriendshipAction({
         <Text style={styles.friends}>Friends</Text>
       ) : (
         <View style={styles.actions}>
-          <GalleryButton
-            variant={action === "accept" ? "filled" : "outlined"}
-            label={action === "accept" ? "Accept" : action === "cancel" ? "Requested" : "Add"}
-            icon={action === "cancel" ? "checkmark" : undefined}
-            iconModifiers={bounce}
+          <RequestButtons
+            add={{ label: "Add", variant: "outlined" }}
+            action={action}
+            pending={pending}
+            confirmations={confirmations}
+            disabled={!allowed.includes(action)}
+            declinable={declinable}
             fullWidth={fullWidth}
-            busy={pending === action}
-            disabled={busy || !allowed.includes(action)}
-            onPress={() => run(action)}
+            onAction={run}
           />
-          {action === "accept" && declinable && (
-            <GalleryIconButton
-              label="Ignore request"
-              icon="xmark"
-              tone="muted"
-              size={13}
-              busy={pending === "decline"}
-              disabled={busy}
-              onPress={() => run("decline")}
-            />
-          )}
         </View>
       )}
       {error && <GalleryButton label="Retry" onPress={refresh} />}
@@ -125,17 +104,55 @@ function CompactFriendshipAction({
   );
 }
 
-/**
- * One row of profile actions that stacks at large text sizes. `secondary` takes a smaller share than the action,
- * so "Accept Friend" stays on one line beside it through XXXL text.
- */
-function ProfileActionRow({ action, secondary }: { action: ReactNode; secondary?: ReactNode }) {
-  const stacked = useWindowDimensions().fontScale >= 1.5;
+/** The one answer a friend request leaves open to the viewer, with Ignore beside Accept when `declinable`. */
+function RequestButtons({
+  add,
+  action,
+  pending,
+  confirmations,
+  disabled = false,
+  declinable,
+  onAction,
+  ...button
+}: Pick<ComponentProps<typeof GalleryButton>, "disabled" | "fullWidth" | "size"> & {
+  /** How Add looks; Accept and Requested are the same everywhere. */
+  add: Pick<ComponentProps<typeof GalleryButton>, "label" | "icon" | "variant">;
+  action: FriendshipAction;
+  pending?: FriendshipAction;
+  confirmations: number;
+  declinable: boolean;
+  onAction: (action: FriendshipAction) => void;
+}) {
+  const bounce = useSymbolBounce(confirmations);
+  const busy = pending !== undefined;
+  const look =
+    action === "accept"
+      ? ({ label: "Accept", variant: "filled" } as const)
+      : action === "cancel"
+        ? ({ label: "Requested", icon: "checkmark", variant: "outlined" } as const)
+        : add;
   return (
-    <View style={{ flexDirection: stacked ? "column" : "row", gap: Spacing.two }}>
-      {action && <View style={stacked ? undefined : { flex: 1 }}>{action}</View>}
-      {secondary && <View style={stacked ? undefined : { flex: 0.6 }}>{secondary}</View>}
-    </View>
+    <>
+      <GalleryButton
+        {...button}
+        {...look}
+        iconModifiers={bounce}
+        busy={pending === action}
+        disabled={busy || disabled}
+        onPress={() => onAction(action)}
+      />
+      {action === "accept" && declinable && (
+        <GalleryIconButton
+          label="Ignore request"
+          icon="xmark"
+          tone="muted"
+          size={13}
+          busy={pending === "decline"}
+          disabled={busy}
+          onPress={() => onAction("decline")}
+        />
+      )}
+    </>
   );
 }
 
@@ -148,11 +165,22 @@ function FriendsMenu({
   onRemove: () => void;
   checkmark: ComponentProps<typeof Icon>["modifiers"];
 }) {
+  const { fontScale } = useWindowDimensions();
+  const expand = fontScale >= 1.5;
   return (
     <Host
-      matchContents={{ vertical: true }}
+      key={fontScale}
+      matchContents={expand ? { vertical: true } : true}
+      ignoreSafeArea="all"
       colorScheme="light"
-      style={{ width: "100%", borderWidth: 1, borderColor: Gallery.accentBorder, borderRadius: Radius.full }}
+      style={{
+        minWidth: 44,
+        minHeight: 44,
+        ...(expand && { width: "100%" }),
+        borderWidth: 1,
+        borderColor: Gallery.accentBorder,
+        borderRadius: Radius.full,
+      }}
     >
       <Menu
         modifiers={[
@@ -163,18 +191,28 @@ function FriendsMenu({
         ]}
         label={
           <Row
-            spacing={0}
+            spacing={Spacing.two}
             alignment="center"
-            modifiers={[frame({ maxWidth: Infinity, minHeight: 44 }), contentShape(shapes.rectangle())]}
+            style={{ paddingHorizontal: Spacing.three }}
+            modifiers={[
+              frame({ minHeight: 44, ...(expand && { maxWidth: Infinity }) }),
+              contentShape(shapes.rectangle()),
+            ]}
           >
-            {/* Balances the chevron so the label centers on the whole button. */}
-            <Spacer modifiers={[frame({ width: 32 })]} />
-            <Row spacing={6} alignment="center" modifiers={[frame({ maxWidth: Infinity })]}>
-              {removing && <NativeLoadingRing label="Removing friend" color={Gallery.ink} />}
-              {!removing && <Icon name="checkmark" size={17} color={Gallery.ink} modifiers={checkmark} />}
-              {!removing && <NativeText textStyle={{ color: Gallery.ink, fontSize: 17 }}>Friends</NativeText>}
-            </Row>
-            <Icon name="chevron.down" size={12} color={Gallery.ink} modifiers={[frame({ width: 32 })]} />
+            {removing ? (
+              <NativeLoadingRing label="Removing friend" color={Gallery.ink} />
+            ) : (
+              <Icon
+                name="checkmark"
+                size={17}
+                color={Gallery.ink}
+                modifiers={[frame({ width: 24 }), ...(checkmark ?? [])]}
+              />
+            )}
+            <NativeText textStyle={{ color: Gallery.ink }} modifiers={[font({ textStyle: "callout" })]}>
+              Friends
+            </NativeText>
+            <Icon name="chevron.down" size={12} color={Gallery.ink} />
           </Row>
         }
       >
@@ -184,6 +222,10 @@ function FriendsMenu({
   );
 }
 
+/**
+ * The friendship with a profile's owner, as the actions beside the profile's Wall/Visits switch. A blocked profile has
+ * no switch, so its Unblock takes the full width.
+ */
 export function FriendshipControls({
   profileId,
   session,
@@ -200,25 +242,17 @@ export function FriendshipControls({
   const bounce = useSymbolBounce(confirmations);
   const busy = pending !== undefined;
   const ready = session.status === "ready";
-  const actionButton = (action: FriendshipAction, onPress?: () => void) => {
-    const primary = action === "request" || action === "accept";
-    return (
-      <GalleryButton
-        key={action}
-        label={labels[action]}
-        icon={action === "request" ? "plus" : action === "cancel" ? "checkmark" : undefined}
-        iconModifiers={bounce}
-        fullWidth
-        minHeight={48}
-        busy={pending === action}
-        disabled={busy}
-        variant={primary ? "filled" : "outlined"}
-        tone={action === "request" ? "highlight" : primary ? "accent" : "ink"}
-        onPress={onPress ?? (() => void act(action))}
-      />
-    );
-  };
-  const available = ready && state ? friendshipActions(state, session.profileId!) : [];
+  const requestButtons = (action: FriendshipAction, onAction: (action: FriendshipAction) => void) => (
+    <RequestButtons
+      add={{ label: "Add Friend", icon: "plus", variant: "filled" }}
+      action={action}
+      pending={pending}
+      confirmations={confirmations}
+      declinable
+      size="compact"
+      onAction={onAction}
+    />
+  );
   const loading = (
     <LoadingSkeleton label="Loading friendship…">
       <ButtonGhost />
@@ -226,22 +260,11 @@ export function FriendshipControls({
   );
   const action =
     session.status === "signed-out" || session.status === "profile-required" ? (
-      actionButton("request", () =>
+      requestButtons("request", () =>
         router.push(session.status === "signed-out" ? signInRoute("friends") : "/create-profile"),
       )
     ) : !ready ? (
       session.status === "loading" && loading
-    ) : state?.blocked ? (
-      <GalleryButton
-        key="unblock"
-        label="Unblock"
-        variant="outlined"
-        tone="ink"
-        fullWidth
-        minHeight={44}
-        busy={unblocking}
-        onPress={() => onUnblock(state.blockRevision)}
-      />
     ) : state?.state === "accepted" ? (
       <FriendsMenu
         checkmark={bounce}
@@ -266,28 +289,40 @@ export function FriendshipControls({
         }}
       />
     ) : state ? (
-      actionButton(available[0])
+      requestButtons(friendshipActions(state, session.profileId!)[0], (next) => void act(next))
     ) : (
       !error && loading
     );
   return (
-    <View style={{ gap: Spacing.two }}>
-      <ProfileActionRow action={action} secondary={available.includes("decline") && actionButton("decline")} />
+    <>
+      {state?.blocked ? (
+        <GalleryButton
+          label="Unblock"
+          variant="outlined"
+          tone="ink"
+          fullWidth
+          busy={unblocking}
+          onPress={() => onUnblock(state.blockRevision)}
+        />
+      ) : (
+        action && <TabActions>{action}</TabActions>
+      )}
       {error && (
-        <>
-          <Text selectable accessibilityRole="alert" style={socialStyles.body}>
+        <View style={styles.error}>
+          <Text selectable accessibilityRole="alert" variant="secondary" style={{ color: Gallery.muted }}>
             {error}
           </Text>
           <GalleryButton label="Refresh friendship" disabled={busy} onPress={refresh} />
-        </>
+        </View>
       )}
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   friends: { color: Gallery.muted, fontSize: 13 },
   card: { alignItems: "center" },
+  error: { width: "100%", gap: Spacing.two },
   inline: { maxWidth: 150, alignItems: "flex-end" },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", alignSelf: "stretch" },
 });

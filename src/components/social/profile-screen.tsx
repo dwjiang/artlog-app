@@ -13,7 +13,7 @@ import { usePaneRoom, usePaneSwitch } from "@/components/pane-scroll";
 import { usePullToRefresh } from "@/components/pull-to-refresh";
 import { SafeAreaScrollView } from "@/components/safe-area-scroll";
 import { VisitAudienceFilter, type VisitAudienceFilterValue } from "@/components/visits/visit-visibility-picker";
-import { Gallery, Spacing } from "@/constants/theme";
+import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 import { useScrollTitle } from "@/hooks/use-scroll-title";
 import { isIOS26OrLater } from "@/lib/ios-version";
 import { pageStatus } from "@/lib/social/cursor-pages";
@@ -163,6 +163,15 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
   const unblock = (blockRevision: number) => {
     if (person) blocking.unblock(person, blockRevision);
   };
+  const friendship = person && !own && (
+    <FriendshipControls
+      key={`${session.key}:${profileId}`}
+      profileId={person.profileId}
+      session={session}
+      unblocking={blocking.pending === person.profileId}
+      onUnblock={unblock}
+    />
+  );
   // Unrequested pages don't keep the header loading while pagination is idle.
   const countingVisits = !person || (canReadVisits && audience === "all" && visits.loading && !visits.error);
   return (
@@ -172,15 +181,17 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
       {own && (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button
+            icon="pencil"
+            accessibilityLabel="Edit Profile"
+            tintColor={Gallery.ink}
+            onPress={() => router.push("/edit-profile")}
+          />
+          <Stack.Toolbar.Button
             icon="square.and.arrow.up"
             accessibilityLabel="Share Profile"
             tintColor={Gallery.ink}
             onPress={() => router.push({ pathname: "/share-profile", params: { profileId } })}
           />
-          <Stack.Toolbar.Spacer width={8} />
-          <Stack.Toolbar.Button tintColor={Gallery.ink} onPress={() => router.push("/edit-profile")}>
-            Edit
-          </Stack.Toolbar.Button>
         </Stack.Toolbar>
       )}
       {person && session.status !== "loading" && !own && (
@@ -236,38 +247,27 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
             headingRef={headingRef}
             onHeadingLayout={measureHeading}
           >
-            {!own
-              && (person ? (
-                <>
-                  <MutualFriends friends={friends.data?.filter(isMutualFriend) ?? []} onPress={openFriends} />
-                  <FriendshipControls
-                    key={`${session.key}:${profileId}`}
-                    profileId={person.profileId}
-                    session={session}
-                    unblocking={blocking.pending === person.profileId}
-                    onUnblock={unblock}
-                  />
-                </>
-              ) : (
-                <ProfileActionsSkeleton />
-              ))}
+            {person && !own && (
+              <MutualFriends friends={friends.data?.filter(isMutualFriend) ?? []} onPress={openFriends} />
+            )}
+            {/* Without the panes there is no switch to sit beside. */}
+            {blocked && friendship}
           </ProfileHeader>
           {person && !own && !blocked && inCommon.data && <InCommonSection data={inCommon.data} />}
         </View>
         {blocked && person && <SocialState title={`You blocked ${person.name}.`} icon="hand.raised" />}
-        {/* The scroll view's top edge sits under the transparent bar, so a see-through spacer the bar's height puts the
-            pane switch's pinned point where Wall/Visits meet the bar. box-none keeps the header's buttons under the
-            spacer tappable. */}
         {!blocked && (
-          <View
-            style={{ pointerEvents: "box-none", marginTop: -headerHeight, paddingTop: headerHeight, zIndex: 1 }}
-            onLayout={room.onPinnedLayout}
-          >
-            <CollectionTabs
-              surface={tab === "wall" ? wallpaper : "visits"}
-              onSwitch={() => setTab(tab === "wall" ? "visits" : "wall")}
+          <>
+            {/* The scroll view's top edge sits under the transparent bar, so an empty spacer the bar's height, laid over
+                the header, puts the pane switch's pinned point where Wall/Visits meet the bar. */}
+            <View
+              style={{ pointerEvents: "none", marginTop: -headerHeight, height: headerHeight }}
+              onLayout={room.onPinnedLayout}
             />
-          </View>
+            <CollectionTabs pane={tab} onSwitch={() => setTab(tab === "wall" ? "visits" : "wall")}>
+              {!own && (person ? friendship : <ProfileActionsSkeleton />)}
+            </CollectionTabs>
+          </>
         )}
         {blocked ? null : tab === "wall" ? (
           <View style={fullBleed} onLayout={behindBar.onWallLayout}>
@@ -285,7 +285,7 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
               />
             ) : (
               <>
-                <WallBackdrop wallpaper={wallpaper} joined />
+                <WallBackdrop wallpaper={wallpaper} />
                 {wall.error ? (
                   <SocialState title="Couldn’t load this wall." action="Try again" onAction={wall.refresh} />
                 ) : (
@@ -304,6 +304,8 @@ export function ProfileScreen({ profileId }: { profileId: string }) {
                 paddingBottom: emptyVisits ? Spacing.five + bottom : 30,
                 marginBottom: emptyVisits ? -bottom : 0,
                 backgroundColor: Gallery.surface,
+                ...PanelCorners.first,
+                overflow: "hidden",
                 flexGrow: 1,
               },
             ]}

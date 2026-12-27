@@ -1,14 +1,15 @@
 import { Host, ProgressView } from "@expo/ui/swift-ui";
 import { tint } from "@expo/ui/swift-ui/modifiers";
 import { Stack } from "expo-router";
-import { useEffect, type ReactNode } from "react";
-import { AccessibilityInfo, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import type { ReactNode } from "react";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { GalleryIconButton } from "@/components/collection/gallery-icon-button";
 import { LoadingRing } from "@/components/loading-ring";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
 import { CompactBarMaxTextScale, Gallery, Radius, Spacing, Typography } from "@/constants/theme";
+import { useBusyAnnouncement } from "@/hooks/use-busy-announcement";
 
 type Commit = { label: string; onPress: () => void; disabled?: boolean; busy?: boolean; busyLabel?: string };
 
@@ -110,9 +111,7 @@ function BarButton({
   busyLabel = "Saving…",
   prominent = false,
 }: Commit & { prominent?: boolean }) {
-  useEffect(() => {
-    if (busy) AccessibilityInfo.announceForAccessibility(`${label}. In progress.`);
-  }, [busy, label]);
+  useBusyAnnouncement(busy, label);
   return (
     <MotionPressable
       accessibilityRole="button"

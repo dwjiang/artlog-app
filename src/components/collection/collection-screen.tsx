@@ -7,7 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { usePaneSwitch, type PaneRoom } from "@/components/pane-scroll";
 import { ThemedText as Text } from "@/components/themed-text";
 import { CollectionVisits } from "@/components/visits/collection-visits";
-import { Gallery, GroupedPanel } from "@/constants/theme";
+import { Gallery, GroupedPanel, Spacing } from "@/constants/theme";
 import { useLocalOwner } from "@/lib/account/owner-store";
 import { useCollectionData } from "@/lib/collection/use-collection-data";
 import { isOffline } from "@/lib/network-state";
@@ -93,8 +93,14 @@ function OwnedCollection({
     preparePane(next);
     setMode(next);
   }
+  // Both sections draw the same switch, so its selection slides in the one that opens.
+  const controls = (actions: ReactNode) => (
+    <CollectionTabs pane={mode === "collection" ? "wall" : "visits"} onSwitch={switchPane}>
+      {actions}
+    </CollectionTabs>
+  );
   const header = (
-    <View style={{ backgroundColor: Gallery.groupedBackground }}>
+    <View>
       <CollectionHeader
         loading={data.loading && data.works.length === 0 && data.visits.length === 0 && !data.error}
         artworkCount={data.works.length}
@@ -103,8 +109,8 @@ function OwnedCollection({
       {isOffline(network) && (
         <View
           style={{
-            marginHorizontal: 16,
-            marginBottom: 12,
+            marginHorizontal: Spacing.content,
+            marginBottom: Spacing.compact,
             ...GroupedPanel,
           }}
         >
@@ -127,20 +133,14 @@ function OwnedCollection({
         onEditingChange={setEditing}
         paneRef={wallPane}
         header={header}
-        controls={(wallpaper) => <CollectionTabs surface={wallpaper} onSwitch={switchPane} />}
+        controls={controls}
         shown={mode === "collection"}
       />
     </CollectionSection>
   );
   const visits = (
     <CollectionSection key="visits" shown={mode === "visits"}>
-      <CollectionVisits
-        {...data}
-        header={header}
-        collectionControls={<CollectionTabs surface="visits" onSwitch={switchPane} />}
-        paneRef={visitsPane}
-        onRetry={onRetry}
-      />
+      <CollectionVisits {...data} header={header} controls={controls} paneRef={visitsPane} onRetry={onRetry} />
     </CollectionSection>
   );
   return (

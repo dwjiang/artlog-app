@@ -1,71 +1,44 @@
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { View, useWindowDimensions, type ViewStyle } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 
+import { TabActions } from "@/components/collection/collection-tabs";
 import { ButtonGhost, Ghost, LoadingSkeleton } from "@/components/loading-skeleton";
 import { MotionPressable } from "@/components/motion-pressable";
 import { ThemedText as Text } from "@/components/themed-text";
-import { Gallery, GroupedPanel, Spacing } from "@/constants/theme";
+import { Gallery, Spacing } from "@/constants/theme";
 import { suggestionReasonText } from "@/lib/social/presentation";
 import type { Mention, PublicProfile } from "@/lib/social/types";
 import type { AvatarId } from "@/shared/social/avatars";
 
 import { ProfileAvatar } from "./profile-avatar";
 import { ProfileBio } from "./profile-bio";
-import { socialStyles } from "./social-styles";
 import { SuggestionReasonLine } from "./suggested-people";
 
 type ProfileIdentity = {
   name: string;
   subtitle?: string;
   avatarPhotoUrl?: string;
-  profile?: { photoUrl?: string; avatar: AvatarId; bio?: string; bioMentions?: readonly Mention[] };
+  profile?: { photoUrl?: string; avatar?: AvatarId; bio?: string; bioMentions?: readonly Mention[] };
 };
 /** A count left undefined is still loading. */
 type ProfileStat = { noun: string; count?: number; onPress?: () => void };
 
-const AVATAR_SIZE = 76;
+const AVATAR_SIZE = 72;
 
-export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[]; compact?: boolean }) {
-  const { fontScale } = useWindowDimensions();
-  const stack = compact && fontScale >= 1.6;
+function ProfileStats({ stats }: { stats: ProfileStat[] }) {
   const countsLoading = stats.some((stat) => stat.count === undefined);
-  const style: ViewStyle = compact
-    ? {
-        ...(!stack && { flex: 1 }),
-        flexDirection: "row",
-        flexWrap: "wrap",
-        gap: 5,
-        alignItems: "center",
-        alignContent: "center",
-        justifyContent: "center",
-        minHeight: 44,
-        minWidth: 44,
-      }
-    : { alignItems: "center", flexGrow: 1, flexBasis: 80 * fontScale, maxWidth: "100%" };
-  const statRow = (
-    <View
-      style={{
-        alignSelf: "stretch",
-        flexDirection: stack ? "column" : "row",
-        flexWrap: "wrap",
-        justifyContent: "center",
-        columnGap: compact ? 0 : 12,
-        rowGap: compact ? 0 : 12,
-      }}
-    >
-      {stats.map(({ noun, count, onPress }, index) => {
+  const row = (
+    <View style={styles.stats}>
+      {stats.map(({ noun, count, onPress }) => {
         const label = count === 1 ? noun : `${noun}s`;
         const content = (
           <>
-            {compact && !stack && index > 0 && (
-              <View
-                style={{ position: "absolute", left: 0, width: 1, height: 20, backgroundColor: Gallery.separator }}
-              />
-            )}
             {count === undefined ? (
-              <Ghost width={compact ? 22 : 32} height={compact ? 20 : 26} />
+              <Ghost width={16} height={14} />
             ) : (
-              <Text variant="section">{count}</Text>
+              <Text variant="secondary" style={{ fontWeight: "600" }}>
+                {count}
+              </Text>
             )}
             <Text variant="secondary" style={{ color: Gallery.muted }}>
               {label}
@@ -78,7 +51,7 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
             accessibilityRole="button"
             accessibilityLabel={`${count} ${label}`}
             onPress={onPress}
-            style={[style, { minWidth: 44 }]}
+            style={styles.stat}
           >
             {content}
           </MotionPressable>
@@ -87,7 +60,7 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
             key={noun}
             accessible={count !== undefined}
             accessibilityLabel={count === undefined ? undefined : `${count} ${label}`}
-            style={style}
+            style={styles.stat}
           >
             {content}
           </View>
@@ -95,13 +68,7 @@ export function ProfileStats({ stats, compact = false }: { stats: ProfileStat[];
       })}
     </View>
   );
-  return countsLoading ? (
-    <LoadingSkeleton label="Loading counts" style={{ alignSelf: "stretch" }}>
-      {statRow}
-    </LoadingSkeleton>
-  ) : (
-    statRow
-  );
+  return countsLoading ? <LoadingSkeleton label="Loading counts">{row}</LoadingSkeleton> : row;
 }
 
 /** Leaving `identity` undefined draws the loading state. */
@@ -119,64 +86,52 @@ export function ProfileHeader({
   children?: ReactNode;
 }) {
   const large = useWindowDimensions().fontScale >= 1.6;
+  const { bio, bioMentions } = identity?.profile ?? {};
   return (
-    <View
-      style={{
-        ...GroupedPanel,
-        marginHorizontal: Spacing.three,
-        marginVertical: Spacing.compact,
-        gap: Spacing.compact,
-        alignItems: "center",
-      }}
-    >
+    <View style={styles.header}>
       {identity ? (
-        <>
+        <View style={[styles.identity, large && styles.stacked]}>
           <ProfileAvatar
             name={identity.profile ? identity.name : undefined}
             photoUrl={identity.profile ? identity.profile.photoUrl : identity.avatarPhotoUrl}
             avatar={identity.profile?.avatar}
             size={AVATAR_SIZE}
           />
-          <View style={{ alignSelf: "stretch", alignItems: "center", gap: 6 }}>
-            <View style={{ alignItems: "center" }}>
-              <Text
-                ref={headingRef}
-                variant={large ? "section" : "display"}
-                accessibilityRole="header"
-                style={{ textAlign: "center" }}
-                onLayout={onHeadingLayout}
-              >
-                {identity.name}
+          <View style={!large && { flex: 1 }}>
+            <Text
+              ref={headingRef}
+              variant={large ? "section" : "display"}
+              accessibilityRole="header"
+              onLayout={onHeadingLayout}
+            >
+              {identity.name}
+            </Text>
+            {identity.subtitle && (
+              <Text variant="secondary" style={{ color: Gallery.muted }}>
+                {identity.subtitle}
               </Text>
-              {identity.subtitle && (
-                <Text style={[socialStyles.caption, { textAlign: "center" }]}>{identity.subtitle}</Text>
-              )}
-            </View>
-            {identity.profile
-              && (identity.profile.bio ? (
-                <ProfileBio text={identity.profile.bio} mentions={identity.profile.bioMentions} />
-              ) : (
-                <Text style={{ fontSize: 16, lineHeight: 24, fontStyle: "italic", color: Gallery.muted }}>No bio</Text>
-              ))}
+            )}
           </View>
-        </>
+        </View>
       ) : (
         <LoadingSkeleton label="Opening profile…">
           {/* Margins fill each ghost out to its text's line height, so loading and loaded headers match. */}
-          <View style={{ alignItems: "center", gap: 12 }}>
+          <View style={styles.identity}>
             <Ghost width={AVATAR_SIZE} height={AVATAR_SIZE} round />
-            <View style={{ alignItems: "center", gap: 6 }}>
-              <View style={{ alignItems: "center" }}>
-                <Ghost width={180} height={26} style={{ marginVertical: 6.5 }} />
-                <Ghost width={96} height={12} style={{ marginVertical: 3 }} />
-              </View>
-              <Ghost width={220} height={14} style={{ marginVertical: 5 }} />
+            <View style={{ flex: 1 }}>
+              <Ghost width="70%" height={27} style={{ marginVertical: 6 }} />
+              <Ghost width="40%" height={13} style={{ marginVertical: 4 }} />
             </View>
           </View>
         </LoadingSkeleton>
       )}
+      {bio && (
+        <View style={styles.bio}>
+          <ProfileBio text={bio} mentions={bioMentions} />
+        </View>
+      )}
       <ProfileStats stats={stats} />
-      {children && <View style={{ alignSelf: "stretch" }}>{children}</View>}
+      {children}
     </View>
   );
 }
@@ -198,7 +153,7 @@ export function MutualFriends({ friends, onPress }: { friends: PublicProfile[]; 
       accessibilityRole="button"
       accessibilityLabel={suggestionReasonText(reason)}
       onPress={onPress}
-      style={{ alignSelf: "center", minHeight: 44, justifyContent: "center" }}
+      style={{ alignSelf: "flex-start", minHeight: 44, justifyContent: "center" }}
     >
       <SuggestionReasonLine reason={reason} />
     </MotionPressable>
@@ -207,8 +162,20 @@ export function MutualFriends({ friends, onPress }: { friends: PublicProfile[]; 
 
 export function ProfileActionsSkeleton() {
   return (
-    <LoadingSkeleton label="Loading profile actions…">
-      <ButtonGhost />
-    </LoadingSkeleton>
+    <TabActions>
+      <LoadingSkeleton label="Loading profile actions…">
+        <ButtonGhost />
+      </LoadingSkeleton>
+    </TabActions>
   );
 }
+
+const styles = StyleSheet.create({
+  header: { paddingHorizontal: Spacing.content, paddingTop: Spacing.one },
+  identity: { flexDirection: "row", alignItems: "center", gap: 14 },
+  stacked: { flexDirection: "column", alignItems: "flex-start" },
+  bio: { marginTop: Spacing.compact },
+  stats: { flexDirection: "row", flexWrap: "wrap", columnGap: Spacing.three },
+  // A line of text in a tap target, whose empty height is the space above and below the counts.
+  stat: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 44, minHeight: 44 },
+});

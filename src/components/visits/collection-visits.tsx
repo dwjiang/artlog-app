@@ -1,16 +1,18 @@
 import { router } from "expo-router";
 import { useState, type ReactElement, type Ref } from "react";
-import { View, useWindowDimensions } from "react-native";
+import { StyleSheet, View } from "react-native";
 
+import { TabActions } from "@/components/collection/collection-tabs";
 import { GalleryButton } from "@/components/collection/gallery-button";
 import { SearchEmptyState } from "@/components/empty-state";
 import { CollectionEmptyState } from "@/components/guest/collection-empty-state";
 import { ListSkeleton } from "@/components/loading-skeleton";
 import type { PaneRoom } from "@/components/pane-scroll";
 import { SearchField } from "@/components/search-field";
-import { Gallery } from "@/constants/theme";
+import { Gallery, PanelCorners, Spacing } from "@/constants/theme";
 import { searchTerm } from "@/lib/journal/query";
 import { searchVisitSummaries, type VisitSummary } from "@/lib/journal/visit-summaries";
+import { useSafeAreaBleed } from "@/lib/ui/safe-area";
 import { LIMITS } from "@/shared/journal/limits";
 
 import { VisitTimeline } from "./visit-timeline";
@@ -20,7 +22,7 @@ export function CollectionVisits({
   owner,
   visits,
   header,
-  collectionControls,
+  controls,
   paneRef,
   loading,
   error,
@@ -29,14 +31,14 @@ export function CollectionVisits({
   owner: string;
   visits: VisitSummary[];
   header?: ReactElement;
-  collectionControls?: ReactElement;
+  /** Draws the pane switch with this pane's own action beside it. */
+  controls?: (action?: ReactElement) => ReactElement;
   paneRef?: Ref<PaneRoom>;
   loading: boolean;
   error?: Error;
   onRetry: () => void;
 }) {
-  const { width, fontScale } = useWindowDimensions();
-  const stacked = fontScale >= 1.5 || width < 340 * fontScale;
+  const sheet = useSafeAreaBleed(styles.sheet);
   const [search, setSearch] = useState("");
   const [loaded, setLoaded] = useState<{ owner: string; visits: VisitSummary[] }>();
   if (!loading && !error && (loaded?.owner !== owner || loaded.visits !== visits)) {
@@ -44,50 +46,24 @@ export function CollectionVisits({
   }
   const available = loading || error ? (loaded?.owner === owner ? loaded.visits : []) : visits;
   const shown = searchVisitSummaries(available, search);
+  const top = (action?: ReactElement, field?: ReactElement) => (
+    <>
+      {controls?.(action) ?? action}
+      <View style={[sheet.style, sheet.contentContainerStyle]}>{field}</View>
+    </>
+  );
   if (!loading && !error && visits.length === 0 && !search.trim()) {
     return (
       <VisitTimeline
         visits={[]}
         header={header}
-        controls={collectionControls}
+        controls={top()}
         paneRef={paneRef}
         footer={<CollectionEmptyState kind="visits" />}
         empty
       />
     );
   }
-  const controls = (
-    <View style={{ backgroundColor: Gallery.paper }}>
-      {collectionControls}
-      <View
-        style={{
-          flexDirection: stacked ? "column" : "row",
-          alignItems: stacked ? "stretch" : "center",
-          gap: 9,
-          paddingHorizontal: 17,
-          paddingTop: 14,
-          paddingBottom: 10,
-        }}
-      >
-        <SearchField
-          value={search}
-          label="Search your visits"
-          showLabel={false}
-          onChange={setSearch}
-          style={stacked ? undefined : { flex: 1 }}
-        />
-        <GalleryButton
-          label="Add Visit"
-          icon="plus"
-          variant="filled"
-          tone="highlight"
-          size="compact"
-          fullWidth={stacked}
-          onPress={() => router.push("/visit-add")}
-        />
-      </View>
-    </View>
-  );
   let message: ReactElement | undefined;
   if (error) {
     message = (
@@ -116,7 +92,19 @@ export function CollectionVisits({
     <VisitTimeline
       visits={showContent ? shown : []}
       header={header}
-      controls={controls}
+      controls={top(
+        <TabActions>
+          <GalleryButton
+            label="Add Visit"
+            icon="plus"
+            variant="filled"
+            tone="highlight"
+            size="compact"
+            onPress={() => router.push("/visit-add")}
+          />
+        </TabActions>,
+        <SearchField value={search} label="Search your visits" showLabel={false} onChange={setSearch} />,
+      )}
       paneRef={paneRef}
       empty={!showContent}
       footer={
@@ -128,3 +116,14 @@ export function CollectionVisits({
     />
   );
 }
+
+const styles = StyleSheet.create({
+  // The white page the visits sit on, rising to rounded corners under the pane switch.
+  sheet: {
+    ...PanelCorners.first,
+    backgroundColor: Gallery.paper,
+    paddingHorizontal: Spacing.content,
+    paddingTop: Spacing.three,
+    paddingBottom: 10,
+  },
+});

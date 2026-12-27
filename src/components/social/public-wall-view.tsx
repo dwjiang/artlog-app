@@ -31,7 +31,7 @@ export function PublicWallView({
           paddingVertical: Spacing.four,
         }}
       >
-        <WallBackdrop wallpaper={wall} joined minHeight={viewport} />
+        <WallBackdrop wallpaper={wall} minHeight={viewport} />
         <EmptyState
           compact
           title="No artworks on this wall yet."
@@ -45,9 +45,10 @@ export function PublicWallView({
     <View accessibilityLabel="Public collection wall" onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
       {width > 0 ? (
         <WallGallery
-          joined
           width={width - left - right}
           wallpaper={wall}
+          // Covers the screen below a short wall without growing the scrollable area.
+          backgroundBottomInset={viewport}
           pieces={wall.items.map((item) => ({
             localId: item.itemId,
             layout: item.layout,
@@ -59,7 +60,7 @@ export function PublicWallView({
           }}
         />
       ) : (
-        <WallBackdrop wallpaper={wall} joined />
+        <WallBackdrop wallpaper={wall} />
       )}
     </View>
   );

@@ -366,7 +366,7 @@ it("puts Share and Edit in your own profile’s bar, with nothing to report", as
   await render(<ProfileScreen profileId="owner" />);
   await fireEvent.press(screen.getByRole("button", { name: "Share Profile" }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/share-profile", params: { profileId: "owner" } });
-  await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Edit Profile" }));
   expect(mockPush).toHaveBeenLastCalledWith("/edit-profile");
   expect(screen.queryByRole("button", { name: "Report Profile…" })).toBeNull();
 });
@@ -374,7 +374,7 @@ it("puts Share and Edit in your own profile’s bar, with nothing to report", as
 it("shares and reports someone else’s profile from the header menu, not the body", async () => {
   await render(<ProfileScreen profileId="friend" />);
   expect(screen.queryByRole("button", { name: "Share Profile" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit Profile" })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Share Profile…" }));
   expect(mockPush).toHaveBeenLastCalledWith({ pathname: "/share-profile", params: { profileId: "friend" } });
   await fireEvent.press(screen.getByRole("button", { name: "Report Profile…" }));
@@ -400,6 +400,8 @@ it("blocks from the header menu, then hides the wall, visits, and In common unti
   mockRelationship = { state: "none", blocked: true, blockRevision: 3 };
   await view.rerender(<ProfileScreen profileId="friend" />);
   expect(screen.getByText("You blocked Jamie Chen.")).toBeOnTheScreen();
+  // They hold the page’s own Unblock.
+  expect(screen.getByText("Friendship controls")).toBeOnTheScreen();
   expect(screen.getByRole("header", { name: "Jamie Chen" })).toBeOnTheScreen();
   for (const hidden of ["No artworks on this wall yet.", "In common", "Museum of Modern Art"]) {
     expect(screen.queryByText(hidden)).toBeNull();
