@@ -5,6 +5,7 @@ import { normalizeEvidence, type ExhibitionCandidate } from "../shared/exhibitio
 import {
   claimHostSlot,
   politeClient,
+  politeFailureDiagnostics,
   PoliteResponseTooLargeError,
   sameSite,
 } from "../shared/exhibitions/polite-client";
@@ -606,7 +607,11 @@ async function readShowPage(client: PoliteClient, url: string): Promise<ListingP
     return page.text.length >= MIN_LISTING_CHARS ? { ...page, url: followed.url.href } : "failed";
   } catch (error) {
     await reportBackendError(error, "exhibitionRefresh.showPage", {
-      diagnostics: { step, failureKind: error instanceof PoliteResponseTooLargeError ? "size" : "other" },
+      diagnostics: {
+        step,
+        failureKind: error instanceof PoliteResponseTooLargeError ? "size" : "other",
+        ...politeFailureDiagnostics(error),
+      },
     });
     return "failed";
   }
