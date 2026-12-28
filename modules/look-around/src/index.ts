@@ -15,6 +15,7 @@ const EXPECTED_CODES = new Set([
   "ERR_LOOK_AROUND_UNREACHABLE",
   "ERR_LOOK_AROUND_NO_SCENE",
 ]);
+const STORAGE_FULL = "ERR_LOOK_AROUND_STORAGE_FULL";
 
 function errorCode(cause: unknown): unknown {
   return (cause as { code?: unknown } | undefined)?.code;
@@ -27,8 +28,8 @@ export function isExpectedLookAroundError(cause: unknown): boolean {
 }
 
 /** The phone has no room for the still, so further requests fail too until space is freed. */
-export function isLookAroundStorageError(cause: unknown): boolean {
-  return errorCode(cause) === "ERR_LOOK_AROUND_STORAGE_FULL";
+export function isLookAroundStorageError(cause: unknown): cause is { code: typeof STORAGE_FULL } {
+  return errorCode(cause) === STORAGE_FULL;
 }
 
 // Keeps absence too: every museum row asks on render, and Jest's lookup of a missing module is slow.

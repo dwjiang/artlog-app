@@ -616,7 +616,13 @@ describe("exhibition listing refresh", () => {
     expect((await t.query(api.exhibitions.atMuseum, { museumId, asOf: NOW })).exhibitions).toHaveLength(0);
   });
 
-  it("reads the dates of a show the listing names without them from the show's own page", async () => {
+  it.each([
+    ["the show's own page", ""],
+    [
+      "a show's page that carries its pictures inline",
+      `<img src="data:image/png;base64,${"A".repeat(4 * 1024 * 1024)}">`,
+    ],
+  ])("reads the dates of a show the listing names without them from %s", async (_page, pictures) => {
     const t = harness();
     const { museumId, url } = await listedMuseum(t, "museum.example");
     const showUrl = "https://museum.example/exhibitions/tides";
@@ -630,7 +636,7 @@ describe("exhibition listing refresh", () => {
       pages = descriptionData(request).pages;
       return describeAnswer([{ title: "Tides of Light", description: "Photographs." }]);
     };
-    web[showUrl] = { body: showDetail(TIDES.candidate(showUrl)) };
+    web[showUrl] = { body: showDetail(TIDES.candidate(showUrl)) + pictures };
     const undated = undatedShow(url);
     const ownDates = { ...TIDES.candidate(showUrl), dateEvidence: "October 1 – October 31, 2026" };
     answer = (request) => modelAnswer([request.messages[1].content.includes(showUrl) ? ownDates : undated]);
@@ -786,9 +792,9 @@ describe("exhibition listing refresh", () => {
       }
       if (String(input) !== showUrl) return fetchPage(input, init);
       if (failure === "declared_size") {
-        return Promise.resolve(new Response("private_body", { headers: { "content-length": "3145729" } }));
+        return Promise.resolve(new Response("private_body", { headers: { "content-length": "20971521" } }));
       }
-      if (failure === "actual_size") return Promise.resolve(new Response(new Uint8Array(3145729)));
+      if (failure === "actual_size") return Promise.resolve(new Response(new Uint8Array(20971521)));
       if (failure === "headers_timeout") {
         return new Promise<Response>((_resolve, reject) => {
           init!.signal!.addEventListener("abort", () => reject(new TypeError("private_error")));

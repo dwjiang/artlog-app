@@ -940,7 +940,10 @@ export function VenueResolver({ controller = venueController }: { controller?: V
     if (introduction === "pending") return;
     void controller
       .hydrate()
-      .then(() => controller.resolve())
+      .then(async () => {
+        // iOS can launch the app in the background, where it refuses the location; becoming active resolves instead.
+        if (AppState.currentState !== "background") await controller.resolve();
+      })
       .catch((error: unknown) => {
         reportError(error, "venue.visit.restore");
         console.warn("Could not restore the visit", error);

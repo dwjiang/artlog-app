@@ -79,6 +79,21 @@ it("reports distinct failures from the same operation within the retry window", 
   expect(Sentry.captureException).toHaveBeenCalledTimes(2);
 });
 
+it.each([
+  new Error("Call to function 'FileSystemFile.write' has been rejected", {
+    cause: new Error("You can’t save the file “scan.jpg” because the volume “Data” is out of space."),
+  }),
+  new Error("write failed: No space left on device"),
+  new Error("Error code 13: database or disk is full"),
+  Object.assign(new Error("Look Around still paused: insufficient storage"), { code: "ERR_LOOK_AROUND_STORAGE_FULL" }),
+])("groups failures of a full phone into one warning, whatever was being written (%#)", (error) => {
+  reportError(error, `test.full.${error.message.length}`);
+  expect(Sentry.captureException).toHaveBeenCalledWith(
+    expect.any(Error),
+    expect.objectContaining({ level: "warning", fingerprint: ["storage-full"] }),
+  );
+});
+
 it("does not include parsed content or custom credentials in diagnostics", () => {
   const error = new SyntaxError('Unexpected token in "private label draft"');
   reportError(error, "test.parse", {

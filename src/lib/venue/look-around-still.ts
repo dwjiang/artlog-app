@@ -1,8 +1,10 @@
+import { CodedError } from "expo";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { AppState } from "react-native";
 
 import { createListeners } from "@/lib/listeners";
 import { reportError } from "@/lib/observability";
-import { withTimeout } from "@/lib/with-timeout";
+import { TimeoutError, withTimeout } from "@/lib/with-timeout";
 
 import { getLookAround, isExpectedLookAroundError, isLookAroundStorageError } from "../../../modules/look-around/src";
 
@@ -30,6 +32,13 @@ const waiting: Job[] = [];
 const pending = new Map<string, Job>();
 let active = 0;
 let storageRetryAt = 0;
+let backgroundedAt = -Infinity;
+
+// A request does not finish while the app is in the background, so none starts there and one caught there starts over.
+AppState.addEventListener("change", (state) => {
+  if (state === "background") backgroundedAt = Date.now();
+  else if (state === "active") takeNext();
+});
 
 function fail(job: Job) {
   pending.delete(job.key);
@@ -37,6 +46,7 @@ function fail(job: Job) {
 }
 
 function takeNext() {
+  if (AppState.currentState === "background") return;
   if (Date.now() < storageRetryAt) {
     // Do not cache a temporary storage failure as permanently missing imagery.
     for (const job of waiting.splice(0)) fail(job);
@@ -46,6 +56,7 @@ function takeNext() {
   while (lookAround && active < MAX_ACTIVE && waiting.length > 0) {
     const job = waiting.shift()!;
     active += 1;
+    const startedAt = Date.now();
     const { width, height } = STILL_SIZES[job.size];
     withTimeout(
       // A call that throws before returning its promise still settles the job and frees the slot.
@@ -60,15 +71,22 @@ function takeNext() {
           listeners.emit();
         },
         (cause: unknown) => {
+          const interrupted = cause instanceof TimeoutError && backgroundedAt >= startedAt;
+          if (interrupted && job.onFailure.size > 0) {
+            waiting.unshift(job);
+            return;
+          }
           if (isLookAroundStorageError(cause)) {
             const now = Date.now();
             if (now >= storageRetryAt) {
               storageRetryAt = now + STORAGE_RETRY_MS;
-              reportError(new Error("Look Around still paused: insufficient storage"), "venue.look_around.still", {
-                level: "warning",
-              });
+              reportError(
+                new CodedError(cause.code, "Look Around still paused: insufficient storage"),
+                "venue.look_around.still",
+                { level: "warning" },
+              );
             }
-          } else if (!isExpectedLookAroundError(cause)) {
+          } else if (!interrupted && !isExpectedLookAroundError(cause)) {
             reportError(cause, "venue.look_around.still", { level: "warning" });
           }
           fail(job);

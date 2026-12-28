@@ -170,16 +170,16 @@ it("reports only allowlisted bounded model diagnostics", async () => {
     "exhibitionRefresh.extract",
   );
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.contexts.token_factory).toEqual({
+  expect(event.contexts.model_call).toEqual({
     version: 1,
     model: "nvidia/Nemotron-3.5-Super-VL",
     stage: "completion",
     finishReason: "length",
     fetchErrorName: "TypeError",
     previousHttpStatus: 529,
-    maxTokens: 12000,
-    promptTokens: 800,
-    completionTokens: 12000,
+    maxUnits: 12000,
+    promptUnits: 800,
+    completionUnits: 12000,
     calls: 2,
     elapsedMs: 1234,
     inputChars: 2000,
@@ -211,7 +211,7 @@ it("drops unknown diagnostic strings and invalid numeric values", async () => {
     "exhibitionRefresh.extract",
   );
   const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-  expect(event.contexts.token_factory).toEqual({ version: 1, model: "other", outputChars: 0 });
+  expect(event.contexts.model_call).toEqual({ version: 1, model: "other", outputChars: 0 });
   expect(JSON.stringify(event)).not.toContain("private");
 });
 
@@ -260,7 +260,7 @@ it.each([200, 499, 600, -1, 529.5, Infinity, "529"])(
       "docent.referenceReview",
     );
     const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body).split("\n")[2]);
-    expect(event.contexts.token_factory).toEqual({ version: 1, fetchErrorName: "other" });
+    expect(event.contexts.model_call).toEqual({ version: 1, fetchErrorName: "other" });
     expect(JSON.stringify(event)).not.toContain("private_error_name");
   },
 );

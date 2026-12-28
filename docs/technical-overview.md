@@ -99,7 +99,7 @@ vector retrieval. See [R2 setup and delivery](storage.md).
   app start and screen loads; request spans keep
   only the host.
   Backend actions send allowlisted error codes and code locations directly to Sentry (no Pro
-  integration needed). Model failures add a versioned `token_factory` context with
+  integration needed). Model failures add a versioned `model_call` context with
   allowlisted model/stage/finish-reason identifiers, bounded token counts, configured output limit,
   attempt count, character counts, and per-attempt timing. Unknown models become `other`; raw
   prompts, completions, provider payloads, and URLs are excluded. Usage describes only the final

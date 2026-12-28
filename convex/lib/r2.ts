@@ -109,7 +109,12 @@ export const r2 = {
   async get(key: string): Promise<Blob | null> {
     const url = await r2.downloadUrl(key);
     return withTimeLimit(REQUEST_TIMEOUT_MS, async (signal) => {
-      const response = await fetch(url, { signal });
+      let response = await fetch(url, { signal });
+      // The app shows a photo that failed as unavailable and does not ask again, so a 5xx gets one more request.
+      if (response.status >= 500) {
+        void response.body?.cancel().catch(() => {});
+        response = await fetch(url, { signal });
+      }
       if (response.status === 404) return null;
       if (!response.ok) {
         const error = storageError(`R2 download failed (${response.status})`, `http_${response.status}`);

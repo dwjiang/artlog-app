@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 
-import { DOCENT_FAILED, DOCENT_RETRY, DOCENT_WAIT_MS, DocentSection } from "./docent-section";
+import { DOCENT_WAIT_MS } from "@/shared/docent/timing";
+
+import { DOCENT_FAILED, DOCENT_RETRY, DocentSection } from "./docent-section";
 
 const mockOpenBrowser = jest.fn();
 const mockReportError = jest.fn();

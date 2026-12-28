@@ -15,8 +15,9 @@ const LOOKUP_TIMEOUT_MS = 10 * 60 * 1000;
 // One of Commons' standard thumbnail widths, as the catalog's page-wide pictures use.
 const PHOTO_WIDTH = 1280;
 const BACKFILL_PAGE = 50;
-const BACKFILL_ATTEMPTS = 3;
-const BACKFILL_RETRY_MS = 60 * 1000;
+// Every attempt and the waits between them fit inside `LOOKUP_TIMEOUT_MS`.
+const ATTEMPTS = 3;
+const RETRY_MS = 60 * 1000;
 
 const photoView = v.object({
   imageUrl: v.string(),
@@ -41,6 +42,26 @@ async function lookupId(ctx: QueryCtx, venue: Doc<"museums">): Promise<string | 
 /** Whether a finished check answers for the museum's lookup now: one without a photo only for the item it looked up. */
 function checkedFor(row: Doc<"museumPhotos"> | null, wikidataId: string | undefined): boolean {
   return row?.checkedAt !== undefined && (row.file !== undefined || row.wikidataId === wikidataId);
+}
+
+function pendingFor(row: Doc<"museumPhotos">, wikidataId: string | undefined, now: number) {
+  return (
+    wikidataId !== undefined
+    && row.wikidataId === wikidataId
+    && row.checkedAt === undefined
+    && now - row.requestedAt < LOOKUP_TIMEOUT_MS
+  );
+}
+
+async function pendingRequest(
+  ctx: QueryCtx,
+  row: Doc<"museumPhotos"> | null,
+  wikidataId: string | undefined,
+  now: number,
+) {
+  if (!row || !pendingFor(row, wikidataId, now)) return null;
+  const venue = await ctx.db.get("museums", row.venueId);
+  return venue && (await lookupId(ctx, venue)) === wikidataId ? row.requestedAt : null;
 }
 
 /** The museum's photo and its credit. `checked` is false until its lookup has finished; then `request` is a no-op. */
@@ -81,34 +102,73 @@ export const request = mutation({
     const row = await venueRow(ctx, venue._id);
     const wikidataId = await lookupId(ctx, venue);
     const now = Date.now();
-    const pending = !!row && row.checkedAt === undefined && now - row.requestedAt < LOOKUP_TIMEOUT_MS;
-    if (checkedFor(row, wikidataId) || pending) return null;
+    if (checkedFor(row, wikidataId) || (row && pendingFor(row, wikidataId, now))) return null;
     const fields = { requestedAt: now, checkedAt: wikidataId ? undefined : now, wikidataId };
     if (row) await ctx.db.patch("museumPhotos", row._id, fields);
     else await ctx.db.insert("museumPhotos", { venueId: venue._id, ...fields });
-    if (wikidataId) await ctx.scheduler.runAfter(0, internal.museumPhotos.lookUp, { venueId: venue._id, wikidataId });
+    if (wikidataId) {
+      await ctx.scheduler.runAfter(0, internal.museumPhotos.lookUp, {
+        venueId: venue._id,
+        wikidataId,
+        requestedAt: now,
+      });
+    }
     return null;
   },
+});
+
+export const pendingLookup = internalQuery({
+  args: { venueId: v.id("museums"), wikidataId: v.string(), now: v.number() },
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, { venueId, wikidataId, now }) =>
+    pendingRequest(ctx, await venueRow(ctx, venueId), wikidataId, now),
 });
 
 export const lookUp = internalAction({
-  args: { venueId: v.id("museums"), wikidataId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { venueId, wikidataId }) => {
-    // A failed lookup stays pending, so a view after the timeout asks again.
-    const photo = await withErrorReporting("museumPhotos.lookUp", () => findMuseumPhoto(wikidataId));
-    await ctx.runMutation(internal.museumPhotos.record, { photos: [{ venueId, wikidataId, ...photo }] });
-    return null;
+  args: {
+    venueId: v.id("museums"),
+    wikidataId: v.string(),
+    requestedAt: v.optional(v.number()),
+    attempt: v.optional(v.number()),
   },
+  returns: v.null(),
+  handler: (ctx, { venueId, wikidataId, requestedAt: original, attempt = 1 }) =>
+    withErrorReporting("museumPhotos.lookUp", async () => {
+      const requestedAt = await ctx.runQuery(internal.museumPhotos.pendingLookup, {
+        venueId,
+        wikidataId,
+        now: Date.now(),
+      });
+      if (requestedAt === null || (original !== undefined && requestedAt !== original)) return null;
+      let photo: MuseumPhoto | null;
+      try {
+        photo = await findMuseumPhoto(wikidataId);
+      } catch (error) {
+        // A failed lookup stays pending, so a view after the timeout asks again.
+        if (attempt >= ATTEMPTS) throw error;
+        // Wikidata refuses bursts, and a list of new museums asks for all of them at once, so the retries spread out.
+        await ctx.scheduler.runAfter(RETRY_MS * (attempt + Math.random()), internal.museumPhotos.lookUp, {
+          venueId,
+          wikidataId,
+          requestedAt,
+          attempt: attempt + 1,
+        });
+        return null;
+      }
+      await ctx.runMutation(internal.museumPhotos.record, { photos: [{ venueId, wikidataId, requestedAt, ...photo }] });
+      return null;
+    }),
 });
 
 export const record = internalMutation({
-  args: { photos: v.array(checkedPhoto) },
+  args: { photos: v.array(checkedPhoto.extend({ requestedAt: v.optional(v.number()) })) },
   returns: v.null(),
   handler: async (ctx, { photos }) => {
     const now = Date.now();
-    for (const { venueId, wikidataId, file, author, license } of photos) {
+    for (const { venueId, wikidataId, requestedAt, file, author, license } of photos) {
       const row = await venueRow(ctx, venueId);
+      // A backfill can finish or the museum can change while a first-view lookup is fetching.
+      if (requestedAt !== undefined && requestedAt !== (await pendingRequest(ctx, row, wikidataId, now))) continue;
       const fields = { checkedAt: now, wikidataId, file, author, license };
       if (row) await ctx.db.patch("museumPhotos", row._id, fields);
       else await ctx.db.insert("museumPhotos", { venueId, requestedAt: now, ...fields });
@@ -163,8 +223,8 @@ export const backfill = internalAction({
     try {
       found = await findMuseumPhotos(page.lookups.map((lookup) => lookup.wikidataId));
     } catch (error) {
-      if (attempt < BACKFILL_ATTEMPTS) {
-        await ctx.scheduler.runAfter(BACKFILL_RETRY_MS, internal.museumPhotos.backfill, {
+      if (attempt < ATTEMPTS) {
+        await ctx.scheduler.runAfter(RETRY_MS, internal.museumPhotos.backfill, {
           cursor,
           limit,
           attempt: attempt + 1,

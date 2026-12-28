@@ -1787,18 +1787,86 @@ describe("docent for confirmed scan details", () => {
 });
 
 describe("story states", () => {
-  it.each([2, 4])("respects a cap of %i calls when a non-English draft needs rewriting", async (cap) => {
-    const { t, work, artwork, spend, ensure } = await fixture();
-    await t.run(async (ctx) => {
+  async function researchedWork() {
+    const base = await fixture();
+    await base.t.run(async (ctx) => {
       await patchArtworkContent(
         ctx,
-        { _id: work.artworkId },
+        { _id: base.work.artworkId },
         {
           factSheet: [{ id: "f1", text: facts[0].text, sourceUrl: PAGE, sourceLabel: "Museum", sourceScore: 1 }],
         },
       );
-      await ctx.db.patch("artworks", work.artworkId, { factSheetUpdatedAt: 1 });
+      await ctx.db.patch("artworks", base.work.artworkId, { factSheetUpdatedAt: 1 });
     });
+    return base;
+  }
+
+  it.each([1, 2])("sends a story call that got no answer once more (%i unanswered)", async (unanswered) => {
+    const { artwork, spend, ensure } = await researchedWork();
+    vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", "2");
+    captureReports();
+    let requests = 0;
+    routes.push((url) => {
+      if (url.href !== TOKEN_FACTORY) return undefined;
+      if (++requests <= unanswered) throw new DOMException("The operation timed out", "TimeoutError");
+      return completion([prose[0]]);
+    });
+    const outcome = await ensure().catch((error: { data?: { reason?: string } }) => error.data?.reason);
+    expect(outcome).toBe(unanswered === 1 ? null : "fetch_failed");
+    expect(requests).toBe(2);
+    expect(await spend()).toMatchObject({ tokenFactoryCalls: 2 });
+    const stored = await artwork();
+    expect(stored?.docent?.en).toEqual(
+      unanswered === 1 ? [{ sentence: prose[0].sentence, factIds: ["f1"] }] : undefined,
+    );
+    expect(Boolean(stored?.docentFailedAt)).toBe(unanswered === 2);
+    expect(reported("docent.ensure").map((event) => event.tags.reason)).toEqual(
+      unanswered === 2 ? ["fetch_failed"] : [],
+    );
+  });
+
+  it("does not retry a story a second time when the retry after a 429 times out", async () => {
+    const { ensure, spend } = await researchedWork();
+    routes.push((url) => {
+      if (url.href !== TOKEN_FACTORY) return undefined;
+      if (calls(TOKEN_FACTORY).length === 1) {
+        return new Response("Busy", { status: 429, headers: { "retry-after": "0" } });
+      }
+      throw new DOMException("Timed out", "TimeoutError");
+    });
+    await expect(ensure()).rejects.toMatchObject({
+      data: { reason: "fetch_failed", calls: 2, diagnostics: { previousHttpStatus: 429 } },
+    });
+    expect(await spend()).toMatchObject({ tokenFactoryCalls: 2 });
+  });
+
+  it("releases the claim before the scan card offers a retry when both story requests stall", async () => {
+    vi.useFakeTimers();
+    const { t, work, deviceId, artwork, spend } = await researchedWork();
+    const { artworkId } = work;
+    const generation = await t.mutation(internal.docent.claim, { artworkId });
+    await vi.advanceTimersByTimeAsync(30_000);
+    fetchMock.mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")));
+        }),
+    );
+    const writing = t
+      .action(internal.docent.ensure, { artworkId, deviceId, generation: generation! })
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((await artwork())?.docentFailedAt).toBeDefined();
+    expect(await writing).toMatchObject({ data: { reason: "fetch_failed", calls: 2 } });
+    expect(await spend()).toMatchObject({ tokenFactoryCalls: 2 });
+    expect(await t.mutation(internal.docent.claim, { artworkId })).not.toBeNull();
+  });
+
+  it.each([2, 4])("respects a cap of %i calls when a non-English draft needs rewriting", async (cap) => {
+    const { artwork, spend, ensure } = await researchedWork();
     vi.stubEnv("DAILY_TOKEN_FACTORY_CALL_CAP", String(cap));
     let requests = 0;
     routes.push((url) => {
@@ -1906,6 +1974,7 @@ it("reports only reference rejection counts when research stays retryable", asyn
   await work.ensure();
   const envelopes = reported();
   const review = envelopes.find((event) => event.tags.operation === "docent.referenceReview");
+  expect(review.tags.artwork_id).toBe(work.artworkId);
   expect(review.contexts.operation).toEqual({
     referenceCount: 1,
     reviewCount: 1,

@@ -230,6 +230,77 @@ it("asks again after a failed lookup once the first has had time to finish, not 
   expect((await view(t, as, venueId)).photo?.imageUrl).toContain("Museum.jpg");
 });
 
+it.each([1, 3])(
+  "retries a refused lookup without another view, reporting only a last refusal (%i)",
+  async (refusals) => {
+    vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
+    world = { images: ["Museum.jpg"], files: { "Museum.jpg": {} } };
+    let refused = 0;
+    let reports = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.host === "example.ingest.sentry.io") {
+        reports++;
+        return new Response("{}");
+      }
+      if (refused === refusals) return answer(url);
+      refused++;
+      return new Response("Too many requests", { status: 429 });
+    });
+    const { t, as, venueId } = await setUp();
+    const { photo } = await view(t, as, venueId);
+    expect(refused).toBe(refusals);
+    expect(photo !== null).toBe(refusals === 1);
+    expect(reports).toBe(refusals === 1 ? 0 : 1);
+  },
+);
+
+it.each(["a changed item", "an opt-out", "a completed backfill", "a new request"])(
+  "skips a delayed retry after %s",
+  async (change) => {
+    const { t, as, venueId } = await setUp();
+    world = { images: ["Old.jpg"], files: { "Old.jpg": {} } };
+    fetchMock.mockResolvedValueOnce(new Response("Busy", { status: 429 }));
+    await as.mutation(api.museumPhotos.request, { venueId });
+    await vi.advanceTimersByTimeAsync(0);
+    await t.finishInProgressScheduledFunctions();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    if (change === "a completed backfill") {
+      await t.mutation(internal.museumPhotos.record, { photos: [{ venueId, wikidataId: "Q239303", file: "New.jpg" }] });
+    } else if (change === "a new request") {
+      const pending = (await rows(t)).get(venueId)!;
+      await t.run((ctx) => ctx.db.patch("museumPhotos", pending._id, { requestedAt: pending.requestedAt + 1 }));
+    } else {
+      await t.run((ctx) =>
+        ctx.db.patch("museums", venueId, change === "an opt-out" ? { optOut: true } : { wikidataId: "Q17" }),
+      );
+    }
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetchMock.mockClear();
+    await view(t, as, venueId);
+    const ids = fetchMock.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("ids"));
+    expect(ids).toEqual(change === "a changed item" ? ["Q17"] : []);
+  },
+);
+
+it("keeps the backfill's photo when a lookup already fetching finishes later", async () => {
+  const { t, as, venueId } = await setUp();
+  world = { images: ["Old.jpg"], files: { "Old.jpg": {} } };
+  fetchMock.mockImplementationOnce(async (input) => {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return answer(new URL(String(input)));
+  });
+  await as.mutation(api.museumPhotos.request, { venueId });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await t.mutation(internal.museumPhotos.record, { photos: [{ venueId, wikidataId: "Q239303", file: "New.jpg" }] });
+  await vi.advanceTimersByTimeAsync(1000);
+  await t.finishInProgressScheduledFunctions();
+  expect((await rows(t)).get(venueId)?.file).toBe("New.jpg");
+});
+
 async function backfill(t: Harness, args: { limit?: number } = {}) {
   await t.action(internal.museumPhotos.backfill, { cursor: null, ...args });
   await t.finishAllScheduledFunctions(vi.runAllTimers);

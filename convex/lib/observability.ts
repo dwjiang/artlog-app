@@ -242,6 +242,11 @@ function safeDiagnostics(values: ReportContext["diagnostics"]): Record<string, s
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
+// Sentry drops every field whose name contains "token", a context's own name included.
+function withoutTokenNames(values: Record<string, string | number>): Record<string, string | number> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key.replace("Tokens", "Units"), value]));
+}
+
 export async function reportBackendError(
   error: unknown,
   operation: string,
@@ -294,7 +299,7 @@ export async function reportBackendError(
       ...(modelDiagnostics || operationDiagnostics || storageDiagnostics
         ? {
             contexts: {
-              ...(modelDiagnostics ? { token_factory: modelDiagnostics } : {}),
+              ...(modelDiagnostics ? { model_call: withoutTokenNames(modelDiagnostics) } : {}),
               ...(operationDiagnostics ? { operation: operationDiagnostics } : {}),
               ...(storageDiagnostics ? { storage: storageDiagnostics } : {}),
             },

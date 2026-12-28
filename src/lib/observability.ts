@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/react-native";
 import { ConvexError } from "convex/values";
 
+import { isLookAroundStorageError } from "../../modules/look-around/src";
 import { appStateLabel } from "./app-state";
 import { isTransientError } from "./network-error";
 import { lastNetworkSignal } from "./network-state";
@@ -62,6 +63,8 @@ const expectedCodes = new Set([
   "recognition_model_retired",
   "saved_artwork_changed",
 ]);
+// When there's no native code, iOS wording depends on the phone's language. SQLite's wording is stable.
+const STORAGE_FULL = /\bis out of space\b|\bNo space left on device\b|\bdatabase or disk is full\b/;
 const reported = new WeakSet<object>();
 const recent = new Map<string, number>();
 const expectedMessages = new Set([
@@ -184,6 +187,8 @@ export function reportError(error: unknown, operation: string, options: ReportOp
     for (const entry of objects) reported.add(entry);
     const cause = chain.at(-1);
     const code = errorCode(cause) ?? errorCode(error);
+    // A full phone fails wherever it writes, naming a different file each time, so those failures share one issue.
+    const storageFull = chain.some((entry) => isLookAroundStorageError(entry) || STORAGE_FULL.test(message(entry)));
     const description =
       cause instanceof ConvexError
         ? (code ?? "Convex request failed")
@@ -208,7 +213,8 @@ export function reportError(error: unknown, operation: string, options: ReportOp
         .join("\n")}`;
     }
     Sentry.captureException(normalized, {
-      level: options.level ?? "error",
+      level: storageFull ? "warning" : (options.level ?? "error"),
+      ...(storageFull ? { fingerprint: ["storage-full"] } : {}),
       tags: {
         operation,
         ...(code ? { error_code: code } : {}),

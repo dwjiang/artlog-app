@@ -97,6 +97,19 @@ def test_accepts_a_caption_copied_without_its_punctuation_or_markdown():
 
 
 @pytest.mark.parametrize(
+    "evidence",
+    [
+        "Carnival and Lent\nOil on circular panel",
+        "Carnival and Lent... circular panel",
+        "Carnival … Lent.\n\nFollower of Pieter Brueghel II.",
+    ],
+)
+def test_accepts_lines_copied_in_the_pages_order_with_others_skipped(evidence):
+    provider = Mock(chat=Mock(return_value={"reviews": [{**ROW, "evidence": evidence}]}))
+    assert review_references(provider, [SOURCE], {})[0] == [SOURCE]
+
+
+@pytest.mark.parametrize(
     ("text", "evidence", "field", "conflict_text"),
     [
         ("この星月夜の制作年は1889年です。", "星月夜", "date", "1889年"),
@@ -155,6 +168,9 @@ def test_leaves_out_a_reference_quoted_with_partial_words_numbers_or_reordered_c
         {"reviews": [{**ROW, "relation": "unknown", "conflicts": []}]},
         {"reviews": [{**ROW, "evidence": "Invented passage"}]},
         {"reviews": [{**ROW, "evidence": "ollower of Pieter Brueg"}]},
+        {"reviews": [{**ROW, "evidence": "..."}]},
+        {"reviews": [{**ROW, "evidence": "Follower of Pieter Brueghel II\nOil on canvas"}]},
+        {"reviews": [{**ROW, "evidence": "Oil on circular panel\nFollower of Pieter Brueghel II"}]},
         {"reviews": [{**ROW, "conflicts": [{"field": "date", "text": "Made in 1612"}]}]},
         {
             "reviews": [

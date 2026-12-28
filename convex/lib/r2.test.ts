@@ -202,3 +202,18 @@ it("downloads a file with its content type", async () => {
   expect(file).toMatchObject({ size: 5, type: "image/jpeg" });
   expect(await file!.text()).toBe("photo");
 });
+
+it("asks once more for a download storage answers with a server error", async () => {
+  configure();
+  const cancel = vi.fn<() => Promise<void>>(() => new Promise(() => {}));
+  const fetcher = vi.fn<typeof fetch>(async () => new Response("down", { status: 500 }));
+  fetcher
+    .mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 503 }))
+    .mockResolvedValueOnce(new Response("photo"));
+  vi.stubGlobal("fetch", fetcher);
+  expect(await (await r2.get("file-id"))!.text()).toBe("photo");
+  expect(cancel).toHaveBeenCalledTimes(1);
+
+  await expect(r2.get("file-id")).rejects.toMatchObject({ code: "storage_failed", reason: "http_500" });
+  expect(fetcher).toHaveBeenCalledTimes(4);
+});

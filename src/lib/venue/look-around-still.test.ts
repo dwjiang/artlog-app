@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react-native";
+import { AppState, type AppStateStatus } from "react-native";
 
 import { reportError } from "@/lib/observability";
 
@@ -19,6 +20,14 @@ function pendingStills() {
   mockSnapshot.mockImplementation((lat) => new Promise((resolve, reject) => pending.set(lat, { resolve, reject })));
   return pending;
 }
+
+// The module listens from the moment it is imported.
+const [[, appStateChanged]] = jest.mocked(AppState.addEventListener).mock.calls;
+const enter = (state: AppStateStatus) =>
+  act(async () => {
+    Object.assign(AppState, { currentState: state });
+    appStateChanged(state);
+  });
 
 const requestedLats = () => mockSnapshot.mock.calls.map(([lat]) => lat);
 
@@ -156,10 +165,14 @@ it("settles queued stills on a full disk, preserves in-flight images, and retrie
     expect(requestedLats()).toEqual([31, 32]);
     expect(reportError).toHaveBeenCalledTimes(1);
     expect(reportError).toHaveBeenCalledWith(
-      new Error("Look Around still paused: insufficient storage"),
+      expect.objectContaining({
+        message: "Look Around still paused: insufficient storage",
+        code: "ERR_LOOK_AROUND_STORAGE_FULL",
+      }),
       "venue.look_around.still",
       { level: "warning" },
     );
+    expect(JSON.stringify(jest.mocked(reportError).mock.calls)).not.toContain("still.jpg");
 
     const during = await renderHook(() => useLookAroundStill(place("disk-queued", 33), "small"));
     expect(during.result.current).toEqual({ uri: undefined, settled: true });
@@ -198,6 +211,33 @@ it("gives up on stills that never arrive, settling their views and handing their
     await act(async () => pending.get(43)!.resolve("file:///after-hang.jpg"));
     expect(queued.result.current).toEqual({ uri: "file:///after-hang.jpg", settled: true });
   } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("starts a still over when the app comes back, and none while it is away, without reporting the interruption", async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = pendingStills();
+    const interrupted = await renderHook(() => useLookAroundStill(place("interrupted", 51), "small"));
+    const scrolledAway = await renderHook(() => useLookAroundStill(place("interrupted-unseen", 52), "small"));
+    await enter("background");
+    await renderHook(() => useLookAroundStill(place("shown-in-background", 53), "small"));
+    await scrolledAway.unmount();
+    await act(async () => jest.advanceTimersByTime(60_000));
+    expect(requestedLats()).toEqual([51, 52]);
+    expect(interrupted.result.current).toEqual({ uri: undefined, settled: false });
+
+    await enter("active");
+    expect(requestedLats()).toEqual([51, 52, 51, 53]);
+    await act(async () => {
+      pending.get(51)!.resolve("file:///started-over.jpg");
+      pending.get(53)!.resolve(null);
+    });
+    expect(interrupted.result.current).toEqual({ uri: "file:///started-over.jpg", settled: true });
+    expect(reportError).not.toHaveBeenCalled();
+  } finally {
+    await enter("active");
     jest.useRealTimers();
   }
 });
