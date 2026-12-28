@@ -7,16 +7,17 @@ import { r2 } from "./r2";
 
 vi.unmock("./r2");
 const ray = "230b030023ae2822-SJC";
-let response: Response;
 const fetcher = vi.fn<typeof fetch>();
 beforeEach(() => {
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/123");
   vi.spyOn(r2, "downloadUrl").mockResolvedValue("https://storage.invalid/private-key?secret=token");
-  fetcher
-    .mockReset()
-    .mockImplementation(async (url) => (String(url).includes("storage.invalid") ? response : new Response("{}")));
+  fetcher.mockReset().mockImplementation(async () => new Response("{}"));
   vi.stubGlobal("fetch", fetcher);
 });
+function storageReturns(response: Response) {
+  if (response.status >= 500) fetcher.mockResolvedValueOnce(new Response(null, { status: response.status }));
+  fetcher.mockResolvedValueOnce(response);
+}
 async function download() {
   const ctx = {
     runQuery: vi.fn<() => Promise<unknown>>().mockResolvedValue({ _id: "private-key", state: "ready", refCount: 1 }),
@@ -29,9 +30,11 @@ function event() {
 }
 
 it("reports bounded provider diagnostics through files.get without exposing them on the error", async () => {
-  response = new Response(
-    "<Error><Code>InternalError</Code><Message>private message token</Message><Resource>private-key</Resource></Error>",
-    { status: 500, headers: { "cf-ray": ray, "x-private": "secret" } },
+  storageReturns(
+    new Response(
+      "<Error><Code>InternalError</Code><Message>private message token</Message><Resource>private-key</Resource></Error>",
+      { status: 500, headers: { "cf-ray": ray, "x-private": "secret" } },
+    ),
   );
   const error = await download().catch((e: unknown) => e);
   expect(error).toMatchObject({ message: "R2 download failed (500)", code: "storage_failed", reason: "http_500" });
@@ -43,7 +46,7 @@ it("reports bounded provider diagnostics through files.get without exposing them
   for (const secret of ["private message", "private-key", "secret", "Resource", "<Error>"]) {
     expect(JSON.stringify(sent)).not.toContain(secret);
   }
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
 it.each([
@@ -51,13 +54,13 @@ it.each([
   "<Error><Code>UnknownPrivateCode</Code></Error>",
   "<Error><Code>InternalError</Code><Message>" + "x".repeat(4096) + "</Message></Error>",
 ])("omits unknown error codes and oversized XML", async (body) => {
-  response = new Response(body, { status: 500, headers: { "cf-ray": "private-value" } });
+  storageReturns(new Response(body, { status: 500, headers: { "cf-ray": "private-value" } }));
   await expect(download()).rejects.toMatchObject({ reason: "http_500" });
   expect(event().contexts?.storage).toBeUndefined();
 });
 
 it("retains a valid correlation header when the body is absent", async () => {
-  response = new Response(null, { status: 500, headers: { "cf-ray": ray } });
+  storageReturns(new Response(null, { status: 500, headers: { "cf-ray": ray } }));
   await expect(download()).rejects.toThrow("R2 download failed (500)");
   expect(event().contexts.storage).toEqual({ cf_ray: ray });
 });
@@ -65,7 +68,7 @@ it("retains a valid correlation header when the body is absent", async () => {
 it("stops waiting for a stalled body", async () => {
   vi.useFakeTimers();
   const cancel = vi.fn<() => void>();
-  response = new Response(new ReadableStream({ cancel }), { status: 500 });
+  storageReturns(new Response(new ReadableStream({ cancel }), { status: 500 }));
   const pending = download().catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(300);
   expect(await pending).toMatchObject({ message: "R2 download failed (500)" });
@@ -82,9 +85,9 @@ it("reports a download that runs out of time", async () => {
 });
 
 it("preserves successful downloads and missing objects without reporting", async () => {
-  response = new Response("mock bytes");
+  storageReturns(new Response("mock bytes"));
   expect(await (await download())?.text()).toBe("mock bytes");
-  response = new Response(null, { status: 404 });
+  storageReturns(new Response(null, { status: 404 }));
   expect(await download()).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
@@ -106,7 +109,7 @@ it.each([
     },
     cancel,
   });
-  response = new Response(body, { status: 500, headers: { "cf-ray": ray } });
+  storageReturns(new Response(body, { status: 500, headers: { "cf-ray": ray } }));
   await expect(download()).rejects.toMatchObject({ message: "R2 download failed (500)", reason: "http_500" });
   expect(event().contexts.storage).toEqual({ cf_ray: ray });
   expect(JSON.stringify(event())).not.toContain("private transport detail");
@@ -117,10 +120,12 @@ it.each([
 it.each(["230b030023ae2822-SJC-private", "230b030023ae2822", "230b030023ae2822-SJC,other", "https://private.invalid"])(
   "rejects malformed correlation headers",
   async (header) => {
-    response = new Response("<Error><Code>ServiceUnavailable</Code></Error>", {
-      status: 503,
-      headers: { "cf-ray": header },
-    });
+    storageReturns(
+      new Response("<Error><Code>ServiceUnavailable</Code></Error>", {
+        status: 503,
+        headers: { "cf-ray": header },
+      }),
+    );
     await expect(download()).rejects.toMatchObject({ reason: "http_503" });
     expect(event().contexts.storage).toEqual({ s3_code: "ServiceUnavailable" });
   },

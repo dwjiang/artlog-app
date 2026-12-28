@@ -1,6 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 
 import { guideResearch, narratable, THIN_RESEARCH_FACTS } from "../shared/audio/guide";
+import { DOCENT_WAIT_MS } from "../shared/docent/timing";
 import { matchingWebUrl } from "../shared/label/web-page";
 import referenceReview from "../shared/sources/reference-review.json";
 import { internal } from "./_generated/api";
@@ -65,8 +66,8 @@ const FAILED_RESEARCH_RETRY_MS = 60 * 60 * 1000;
 const NO_SOURCES_RETRY_MS = 30 * 24 * 60 * 60 * 1000;
 // Owner pages add several thousand input tokens, so the timeout allows for longer research inputs.
 const MODEL_TIMEOUT_MS = 20_000;
-// The scan card waits 60s from identification. Leave one full prose call plus time to save and display it.
-const BACKGROUND_CUTOFF_MS = 60_000 - MODEL_TIMEOUT_MS - 5_000;
+// Leave time to settle the claim and display the result before the card offers a manual retry.
+const PROSE_CUTOFF_MS = DOCENT_WAIT_MS - 5_000;
 const BACKGROUND_TIMEOUT_MS = 15_000;
 
 export async function clearDocent(
@@ -354,13 +355,14 @@ async function configuredModels(operation: string): Promise<Models | null> {
 
 type DocentTarget = Pick<Doc<"artworks">, "title" | "artist" | "date" | "wikidataId" | "yearStart" | "yearEnd">;
 type DocentContext = {
+  claimedAt: number;
+  // Only catalogued works can use background research for an audio guide.
+  artworkId?: Id<"artworks">;
   cachedFactSheet?: FactSheetEntry[];
   pageUrl?: string;
   webUrl?: string;
   accession?: string;
   owner: Doc<"museums"> | null;
-  // Catalogued works get an audio guide; a private scan's details never do.
-  backgroundDeadline?: number;
 };
 type Generated = {
   docentEn: DocentSentence[];
@@ -524,7 +526,7 @@ async function generate(
             await reportBackendError(
               new ConvexError({ code: "model_error", reason: "schema", schema: "referenceReview" }),
               "docent.referenceReview",
-              { diagnostics: review.diagnostics },
+              { artworkId: context.artworkId, diagnostics: review.diagnostics },
             );
           }
           if (review.conflicts.length > 0) {
@@ -536,7 +538,7 @@ async function generate(
           if (skipped(error)) throw error;
           // An unreadable review leaves its references out; the catalogue research stands on its own.
           sourcesUnavailable = true;
-          await reportBackendError(error, "docent.referenceReview");
+          await reportBackendError(error, "docent.referenceReview", { artworkId: context.artworkId });
         }
       }
       // Re-trimming the trimmed catalogue changes nothing, so the references follow it in the same budget.
@@ -564,7 +566,9 @@ async function generate(
       const essential = failed.find(({ source }) => source.firstParty || !gaveFacts);
       if (essential) throw essential.error;
       sourcesUnavailable ||= failed.length > 0;
-      for (const { error } of failed) await reportBackendError(error, "docent.factSheet");
+      for (const { error } of failed) {
+        await reportBackendError(error, "docent.factSheet", { artworkId: context.artworkId });
+      }
       factSheet = buildFactSheet(
         extracted.map((result) => (result.status === "fulfilled" ? result.value : [])),
         read,
@@ -580,13 +584,9 @@ async function generate(
         diagnostics: { stage: "catalogue", sourceCount: sources.length, gatherFailures: gathered?.failures ?? 0 },
       };
     }
-    if (
-      !cached
-      && context.backgroundDeadline !== undefined
-      && research.length < THIN_RESEARCH_FACTS
-      && narratable(research)
-    ) {
-      factSheet = await addBackground(ctx, models.factSheet, artwork, factSheet, context.backgroundDeadline);
+    const proseDeadline = context.claimedAt + PROSE_CUTOFF_MS;
+    if (!cached && context.artworkId && research.length < THIN_RESEARCH_FACTS && narratable(research)) {
+      factSheet = await addBackground(ctx, models.factSheet, artwork, factSheet, proseDeadline - MODEL_TIMEOUT_MS);
     }
     // Validated research survives an independent prose failure and can already feed the audio guide.
     if (!cached && !(await saveResearch(factSheet))) return null;
@@ -594,6 +594,10 @@ async function generate(
     if (research.length === 0) return { unwritten: "no_prose" };
     const factIds = aboutWork.map((fact) => fact.id);
     const write = async (reservation: typeof budget, previousAttemptProblems?: string) => {
+      const timeoutMs = previousAttemptProblems
+        ? Math.min(MODEL_TIMEOUT_MS, proseDeadline - Date.now())
+        : MODEL_TIMEOUT_MS;
+      if (timeoutMs <= 0) return [];
       const prose = await reservation.ask({
         model: models.docent,
         system: DOCENT_PROMPT,
@@ -602,7 +606,8 @@ async function generate(
         schema: docentSchema(factIds),
         maxTokens: DOCENT_MAX_TOKENS,
         parse: parseDocent,
-        timeoutMs: MODEL_TIMEOUT_MS,
+        timeoutMs,
+        retryFetchUntil: proseDeadline,
       });
       return validateDocent(
         prose.map(({ sentence, fact_ids }) => ({ sentence, factIds: fact_ids })),
@@ -658,11 +663,12 @@ export async function researchArtwork(
       models,
       context.artwork,
       {
+        artworkId,
         cachedFactSheet: context.content?.factSheet,
         pageUrl: context.pageUrl,
         accession: context.accession,
         owner: context.owner,
-        backgroundDeadline: (context.artwork.enrichClaimedAt ?? Date.now()) + BACKGROUND_CUTOFF_MS,
+        claimedAt: context.artwork.enrichClaimedAt ?? Date.now(),
       },
       (factSheet) => ctx.runMutation(internal.docent.saveResearch, { artworkId, generation, factSheet }),
     );
@@ -871,8 +877,12 @@ export const ensureForScan = internalAction({
       const models = await configuredModels("docent.ensureForScan");
       if (!models) return null;
       await limitDevice(ctx, "docent", deviceId);
-      const result = await generate(ctx, models, context.target, context, (factSheet) =>
-        ctx.runMutation(internal.docent.saveScanResearch, { ...claim, factSheet }),
+      const result = await generate(
+        ctx,
+        models,
+        context.target,
+        { ...context, claimedAt: claim.claimedAt },
+        (factSheet) => ctx.runMutation(internal.docent.saveScanResearch, { ...claim, factSheet }),
       );
       if (!result) return null;
       if ("unwritten" in result) {

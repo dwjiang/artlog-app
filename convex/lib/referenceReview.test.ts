@@ -54,6 +54,17 @@ it("accepts a caption copied without its punctuation or markdown", () => {
 });
 
 it.each([
+  "The Battle between Carnival and Lent\nOil on circular panel",
+  "The Battle between Carnival and Lent... 26.8 cm",
+  "The Battle … Lent.\n\nFollower of Pieter Brueghel II.",
+])("accepts lines copied in the page's order with others skipped: %s", (evidence) => {
+  expect(applyReferenceReview({ reviews: [{ ...row, evidence }] }, [source])).toMatchObject({
+    sources: [source],
+    incomplete: false,
+  });
+});
+
+it.each([
   ["この星月夜の制作年は1889年です。", "星月夜", "date", "1889年"],
   ["这幅神奈川冲浪里由葛饰北斋创作。", "神奈川冲浪里", "artist", "葛饰北斋"],
   ["このひまわりの作者はフィンセントファンゴッホです。", "ひまわり", "artist", "フィンセントファンゴッホ"],
@@ -88,6 +99,9 @@ it.each([
   { reviews: [] },
   { reviews: [{ ...row, evidence: "invented" }] },
   { reviews: [{ ...row, evidence: "ollower of Pieter Brueg" }] },
+  { reviews: [{ ...row, evidence: "..." }] },
+  { reviews: [{ ...row, evidence: "Follower of Pieter Brueghel II\nOil on canvas" }] },
+  { reviews: [{ ...row, evidence: "Oil on circular panel\nFollower of Pieter Brueghel II" }] },
   { reviews: [{ ...row, conflicts: [{ field: "artist", text: "invented" }] }] },
   { reviews: [{ ...row, conflicts: [{ field: "title", text: "Follower of Pieter Brueghel II." }] }] },
 ])("leaves out a reference whose review is missing or ungrounded, without failing the research", (value) => {

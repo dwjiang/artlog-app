@@ -13,8 +13,12 @@ it("reports private upstream identity through museumPhotos.lookUp without leakin
     );
   vi.stubGlobal("fetch", fetcher);
   const t = harness();
-  const venueId = await t.run((ctx) => seedMuseum(ctx, { wikidataId: "Q123456" }));
-  await expect(t.action(internal.museumPhotos.lookUp, { venueId, wikidataId: "Q123456" })).rejects.toThrow(
+  const venueId = await t.run(async (ctx) => {
+    const id = await seedMuseum(ctx, { wikidataId: "Q123456" });
+    await ctx.db.insert("museumPhotos", { venueId: id, wikidataId: "Q123456", requestedAt: Date.now() });
+    return id;
+  });
+  await expect(t.action(internal.museumPhotos.lookUp, { venueId, wikidataId: "Q123456", attempt: 3 })).rejects.toThrow(
     /wikidata_error/,
   );
   const call = fetcher.mock.calls.find(([url]) => String(url).includes("ingest.sentry.io"));

@@ -518,6 +518,19 @@ describe("resolving the museum", () => {
     expect(controller.getState().status).toBe("choose");
   });
 
+  it("waits for the app to become active before locating after a launch in the background", async () => {
+    Object.assign(AppState, { currentState: "background" });
+    mockNearest.mockResolvedValue([metRow, neueRow]);
+    await render(<VenueResolver controller={controller} />);
+    await act(async () => {});
+    expect(mockGetPosition).not.toHaveBeenCalled();
+
+    Object.assign(AppState, { currentState: "active" });
+    await act(async () => appStateListener?.("active"));
+    expect(mockGetPosition).toHaveBeenCalledTimes(1);
+    expect(controller.getState().status).toBe("choose");
+  });
+
   it("leaves the system location prompt to a scan: launch and foreground only check the answer", async () => {
     mockGetPermission.mockResolvedValue({ granted: false });
     await mountResolver();

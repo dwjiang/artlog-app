@@ -11,12 +11,11 @@ import { isNetworkError } from "@/lib/network-error";
 import { reportError } from "@/lib/observability";
 import type { ContentReportTarget } from "@/lib/social/report";
 import { showErrorToast } from "@/lib/ui/toast";
+import { DOCENT_WAIT_MS } from "@/shared/docent/timing";
 
 import type { DocentSentence, DocentStatus, FactChip } from "../../../../convex/lib/validators";
 import { type NumberedSource, SourceList, SourceNumber } from "./source-list";
 
-/** How long the card waits on a run before treating it as stalled and offering a retry. */
-export const DOCENT_WAIT_MS = 60_000;
 export const DOCENT_FAILED = "Couldn’t load background information.";
 export const DOCENT_RETRY = "Try again";
 

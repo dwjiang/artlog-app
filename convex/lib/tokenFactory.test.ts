@@ -135,6 +135,22 @@ describe("chatJson", () => {
     expect(retryDelayMs("Thu, 01 Jan 2026 00:00:03 GMT", Date.UTC(2026, 0, 1))).toBe(3000);
   });
 
+  it.each(["http_429", "fetch_failed"])(
+    "keeps the first %s if a retry cannot start before the deadline",
+    async (reason) => {
+      vi.useFakeTimers();
+      if (reason === "http_429") {
+        fetchMock.mockResolvedValueOnce(new Response("busy", { status: 429, headers: { "retry-after": "5" } }));
+      } else {
+        fetchMock.mockRejectedValueOnce(new TypeError("network failure"));
+      }
+      const retryFetchUntil = Date.now() + (reason === "http_429" ? 4000 : 0);
+      await expect(chatJson({ ...request, retryFetchUntil })).rejects.toMatchObject({ data: { reason, calls: 1 } });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it("stops waiting for a retry when the caller cancels", async () => {
     vi.useFakeTimers();
     fetchMock.mockResolvedValueOnce(new Response("busy", { status: 429, headers: { "retry-after": "5" } }));
@@ -265,8 +281,8 @@ it.each([
   expect(fetchMock).toHaveBeenCalledTimes(2);
   const envelope = String(fetchMock.mock.calls[1][1]?.body);
   const event = JSON.parse(envelope.split("\n")[2]);
-  expect(event.contexts.token_factory.trailingWhitespaceChars).toBe(count);
-  expect(event.contexts.token_factory.outputChars).toBe(typeof content === "string" ? content.length : undefined);
+  expect(event.contexts.model_call.trailingWhitespaceChars).toBe(count);
+  expect(event.contexts.model_call.outputChars).toBe(typeof content === "string" ? content.length : undefined);
   expect(event.tags).toMatchObject({ operation: "docent.ensureForScan", reason: "truncated", model_schema: "docent" });
   expect(event.fingerprint).toEqual(["convex", "docent.ensureForScan", "model_error"]);
   expect(envelope).not.toMatch(/private input|private output|test-key/);
@@ -325,8 +341,8 @@ it.each([
   expect(envelopes).toHaveLength(1);
   const event = JSON.parse(envelopes[0].split("\n")[2]);
   expect(event.tags).toMatchObject({ operation: "docent.referenceReview", reason: "fetch_failed" });
-  expect(event.contexts.token_factory).toMatchObject({ fetchErrorName, calls: 1, stage: "fetch" });
-  expect(event.contexts.token_factory).not.toHaveProperty("previousHttpStatus");
+  expect(event.contexts.model_call).toMatchObject({ fetchErrorName, calls: 1, stage: "fetch" });
+  expect(event.contexts.model_call).not.toHaveProperty("previousHttpStatus");
   for (const marker of ["private input", "private_error", "private.example", "private_token", "test-key"]) {
     expect(envelopes[0]).not.toContain(marker);
   }
@@ -355,7 +371,7 @@ it("retains the first HTTP 429 when the retry fails in transport", async () => {
   await reportBackendError(error, "docent.referenceReview");
   const envelope = String(fetchMock.mock.calls[2][1]?.body);
   const event = JSON.parse(envelope.split("\n")[2]);
-  expect(event.contexts.token_factory).toMatchObject({
+  expect(event.contexts.model_call).toMatchObject({
     fetchErrorName: "TypeError",
     previousHttpStatus: 429,
     calls: 2,

@@ -73,6 +73,8 @@ const MAX_LISTING_BYTES = 3 * 1024 * 1024;
 // Listings that give only titles link each show to a page leading with its dates; the rest is visits and related shows.
 const MAX_SHOW_PAGES = 8;
 const SHOW_PAGE_CHARS = 5_000;
+// Some of those pages carry their pictures inline. The dates come first, so only the listing limit's worth is kept.
+const MAX_SHOW_PAGE_BYTES = 20 * 1024 * 1024;
 // Sites asking for longer pauses between requests count as refusing rather than being waited on.
 const MAX_CRAWL_DELAY_S = 10;
 const PAGE_READERS = 8;
@@ -575,8 +577,12 @@ async function readShowPage(client: PoliteClient, url: string): Promise<ListingP
   const start = new URL(url);
   let step = "fetch";
   try {
-    const followed = await client.follow(start, "text/html, application/xhtml+xml;q=0.9", MAX_LISTING_BYTES, (next) =>
-      sameSite(next, start),
+    const followed = await client.follow(
+      start,
+      "text/html, application/xhtml+xml;q=0.9",
+      MAX_SHOW_PAGE_BYTES,
+      (next) => sameSite(next, start),
+      MAX_LISTING_BYTES,
     );
     if ("reason" in followed) return followed.reason === "robots" ? "blocked" : "failed";
     const { status, headers, body } = followed.response;

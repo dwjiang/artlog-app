@@ -105,6 +105,21 @@ def quote_words(text):
     return f" {' '.join(re.findall(r'[^\W_]+', text))} "
 
 
+def excerpts(text, page):
+    # Models skip lines between the ones they copy, so each line, and each side of an ellipsis, is a
+    # quote of its own. All must be on the page, in the page's order, as in referenceReview.ts.
+    words = quote_words(page)
+    parts = [part for part in map(quote_words, re.split(r"\n|\.{3}|…", text)) if part.strip()]
+    start = 0
+    for part in parts:
+        at = words.find(part, start)
+        if at == -1:
+            return False
+        # The space that ends one quote may start the next.
+        start = at + len(part) - 1
+    return bool(parts)
+
+
 # The review compares identifiers, which sit near the top of a page; the rest only makes the prompt
 # longer (convex/lib/referenceReview.ts).
 REVIEW_CATALOGUE_CHARS = 2500
@@ -228,7 +243,8 @@ def apply_review(value, sources, target=None):
         if (
             row.get("relation") != "same_artwork"
             or not isinstance(listed, list)
-            or not quoted(row.get("evidence"), source)
+            or not isinstance(row.get("evidence"), str)
+            or not excerpts(row["evidence"], source["text"])
         ):
             incomplete = True
             continue

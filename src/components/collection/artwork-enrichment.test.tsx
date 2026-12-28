@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
-import { DOCENT_FAILED, DOCENT_WAIT_MS } from "@/components/scan/result/docent-section";
+import { DOCENT_FAILED } from "@/components/scan/result/docent-section";
+import { DOCENT_WAIT_MS } from "@/shared/docent/timing";
 
 import type { Id } from "../../../convex/_generated/dataModel";
 import { ScanEnrichment } from "./artwork-enrichment";

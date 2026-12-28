@@ -21,6 +21,8 @@ export type ChatJsonRequest<T> = {
   maxTokens: number;
   parse: (value: unknown) => T | null;
   timeoutMs?: number;
+  /** Also retry transport failures, sharing the HTTP retry. Any retry must finish by this Unix time in ms. */
+  retryFetchUntil?: number;
   signal?: AbortSignal;
   /** Zero unless the caller wants drafts that differ from one another. */
   temperature?: number;
@@ -56,8 +58,8 @@ export function retryDelayMs(retryAfter: string | null, now = Date.now()): numbe
   return 1000;
 }
 
-async function waitForRetry(delay: number, signal?: AbortSignal) {
-  if (signal?.aborted) return;
+async function waitForRetry(delay: number, deadline: number, signal?: AbortSignal) {
+  if (signal?.aborted || Date.now() + delay >= deadline) return 0;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(finish, delay);
     function finish() {
@@ -67,6 +69,7 @@ async function waitForRetry(delay: number, signal?: AbortSignal) {
     }
     signal?.addEventListener("abort", finish);
   });
+  return deadline - Date.now();
 }
 
 // `schema` names the call that failed, so a report tells a fact sheet from a review or a guide.
@@ -178,6 +181,8 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
   };
   let calls = 0;
   let previousHttpStatus: number | undefined;
+  let timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const retryUntil = request.retryFetchUntil ?? Infinity;
   for (;;) {
     if (request.signal?.aborted) throw new Error("Model request cancelled");
     onAttempt?.();
@@ -187,27 +192,33 @@ export async function chatJson<T>(request: ChatJsonRequest<T>, onAttempt?: () =>
       model: request.model,
       maxTokens: request.maxTokens,
       inputChars: messages.reduce((total, { content }) => total + content.length, 0),
-      timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      timeoutMs,
       elapsedMs: Date.now() - started,
       stage,
       previousHttpStatus,
     });
     let page;
     try {
-      page = await fetchText(url, init, {
-        timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxBytes: MAX_RESPONSE_BYTES,
-      });
+      page = await fetchText(url, init, { timeoutMs, maxBytes: MAX_RESPONSE_BYTES });
     } catch (error) {
+      const remaining = retryUntil - Date.now();
+      if (calls < 2 && request.retryFetchUntil !== undefined && remaining > 0 && !request.signal?.aborted) {
+        timeoutMs = Math.min(timeoutMs, remaining);
+        continue;
+      }
       throw modelError("fetch_failed", calls, request.schemaName, {
         ...diagnostics("fetch"),
         fetchErrorName: error instanceof Error ? error.name : "other",
       });
     }
     if (calls < 2 && (page.status === 429 || page.status >= 500)) {
-      previousHttpStatus = page.status;
-      await waitForRetry(retryDelayMs(page.headers.get("retry-after")), request.signal);
-      continue;
+      const delay = retryDelayMs(page.headers.get("retry-after"));
+      const remaining = await waitForRetry(delay, retryUntil, request.signal);
+      if (remaining > 0) {
+        previousHttpStatus = page.status;
+        timeoutMs = Math.min(timeoutMs, remaining);
+        continue;
+      }
     }
     if (page.status !== 200) throw modelError(`http_${page.status}`, calls, request.schemaName, diagnostics("http"));
     let json: unknown;

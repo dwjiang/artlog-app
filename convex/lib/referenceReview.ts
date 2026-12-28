@@ -38,6 +38,26 @@ function quoteWords(text: string): string {
     .trim()} `;
 }
 
+// Models skip lines between the ones they copy, so each line, and each side of an ellipsis, is a quote of its own. All
+// must be on the page, in the page's order.
+function excerpts(text: string, page: string): boolean {
+  const words = quoteWords(page);
+  const parts = text
+    .split(/\n|\.{3}|…/)
+    .map(quoteWords)
+    .filter((part) => part.trim());
+  let from = 0;
+  return (
+    parts.length > 0
+    && parts.every((part) => {
+      const at = words.indexOf(part, from);
+      // The space that ends one quote may start the next.
+      from = at + part.length - 1;
+      return at !== -1;
+    })
+  );
+}
+
 export type ReviewTarget = { artist: string; date?: string; yearStart?: number; yearEnd?: number };
 
 const UNNAMED =
@@ -121,7 +141,7 @@ export function applyReferenceReview(
       diagnostics.invalidReviewCount++;
       continue;
     }
-    if (!quoted(row.evidence, source)) {
+    if (typeof row.evidence !== "string" || !excerpts(row.evidence, source.text)) {
       incomplete = true;
       diagnostics.ungroundedEvidenceCount++;
       continue;
